@@ -1,4 +1,4 @@
--- M_M Hub v2.3 | Smooth Mobile Blox Fruits PvP, Aimbot & Macro Suite
+-- M_M Hub v2.4 | Mobile Blox Fruits PvP, Aimbot, Macro & Server Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -6,10 +6,13 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Stats = game:GetService("Stats")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
+local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.3"
+local APP_VERSION = "v2.4"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 
@@ -104,6 +107,7 @@ _G.MMHub = {
 		ESP = {
 			Players = false,
 			NPCs = false,
+			StatsHUD = true,
 		},
 	}
 }
@@ -252,6 +256,78 @@ local function equipFirstToolIfNeeded()
 end
 
 -- ============================================================
+-- SERVER REJOIN & SERVER HOP HELPERS
+-- ============================================================
+local function httpGetJson(url)
+	local raw = nil
+	if syn and type(syn.request) == "function" then
+		local res = syn.request({ Url = url, Method = "GET" })
+		if res and res.Body then raw = res.Body end
+	elseif type(http_request) == "function" then
+		local res = http_request({ Url = url, Method = "GET" })
+		if res and res.Body then raw = res.Body end
+	elseif type(request) == "function" then
+		local res = request({ Url = url, Method = "GET" })
+		if res and res.Body then raw = res.Body end
+	elseif type(game.HttpGet) == "function" then
+		raw = game:HttpGet(url)
+	end
+	if not raw then return nil end
+	local ok, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+	return ok and decoded or nil
+end
+
+local Notify -- forward declaration
+
+local function rejoinServer()
+	if not lp then return end
+	Notify("Server", "Rejoining current server...", 2)
+	local ok, err = pcall(function()
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
+	end)
+	if not ok then
+		pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+		warn("[M_M Hub] Rejoin fallback: " .. tostring(err))
+	end
+end
+
+local function serverHop()
+	if not lp then return end
+	Notify("Server", "Searching for another server...", 2)
+	local cursor = ""
+	for _ = 1, 4 do
+		local url = string.format(
+			"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+			game.PlaceId,
+			cursor ~= "" and ("&cursor=" .. cursor) or ""
+		)
+		local data = httpGetJson(url)
+		if data and type(data.data) == "table" then
+			for _, srv in ipairs(data.data) do
+				if type(srv.id) == "string"
+					and srv.id ~= game.JobId
+					and tonumber(srv.playing)
+					and tonumber(srv.maxPlayers)
+					and srv.playing < srv.maxPlayers then
+					local ok = pcall(function()
+						TeleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, lp)
+					end)
+					if ok then return end
+				end
+			end
+			if data.nextPageCursor then
+				cursor = tostring(data.nextPageCursor)
+			else
+				break
+			end
+		else
+			break
+		end
+	end
+	pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+end
+
+-- ============================================================
 -- THEME SYSTEM
 -- ============================================================
 local THEMES = {
@@ -345,7 +421,6 @@ local function isEnemyPlayer(plr)
 	return plr.Character ~= nil and isAliveHumanoid(plr.Character)
 end
 
--- Lightweight child-based NPC cache (avoids heavy full-workspace GetDescendants scans)
 local NPCModels = {}
 local npcDirty = true
 local lastNPCScan = 0
@@ -467,6 +542,20 @@ end
 
 local cachedPing = 0
 local lastPingRead = 0
+local function getPingMs()
+	local now = os.clock()
+	if now - lastPingRead > 1.0 then
+		lastPingRead = now
+		pcall(function()
+			local v = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+			if tonumber(v) then
+				cachedPing = math.clamp(v, 0, 2000)
+			end
+		end)
+	end
+	return math.floor(cachedPing + 0.5)
+end
+
 local function getAimPosition(model)
 	if not model then return nil end
 	local part = model:FindFirstChild(S.Aim.TargetPart) or getRoot(model)
@@ -475,14 +564,8 @@ local function getAimPosition(model)
 	local pos = part.Position
 	if S.Aim.Prediction then
 		local vel = part.AssemblyLinearVelocity or Vector3.zero
-		local now = os.clock()
-		if now - lastPingRead > 1.0 then
-			lastPingRead = now
-			pcall(function()
-				cachedPing = math.clamp(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() / 1000, 0, 0.25)
-			end)
-		end
-		local leadTime = math.clamp((S.Aim.PredictionAmount or 0.13) + (cachedPing * 0.35), 0, 0.45)
+		local pingSec = math.clamp(getPingMs() / 1000, 0, 0.25)
+		local leadTime = math.clamp((S.Aim.PredictionAmount or 0.13) + (pingSec * 0.35), 0, 0.45)
 		pos = pos + (vel * leadTime)
 	end
 	return pos
@@ -558,7 +641,7 @@ local function ensureSilentHook()
 end
 
 -- ============================================================
--- GUI CONSTRUCTION (PRESERVES MOBILE GAME UI)
+-- GUI CONSTRUCTION (PRESERVES MOBILE GAME UI & PREVENTS ZOOM)
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MMHub_UI"
@@ -569,13 +652,13 @@ ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = parentGui
 
 local ToastHolder = Instance.new("Frame", ScreenGui)
-ToastHolder.Size = UDim2.new(0, 210, 0, 60)
-ToastHolder.Position = UDim2.new(1, -222, 1, -74)
+ToastHolder.Size = UDim2.new(0, 210, 0, 52)
+ToastHolder.Position = UDim2.new(1, -222, 1, -64)
 ToastHolder.BackgroundTransparency = 1
 ToastHolder.ZIndex = 200
 
 local activeToast, activeToastTask
-local function Notify(title, msg, dur)
+Notify = function(title, msg, dur)
 	dur = dur or 1.8
 	if activeToastTask then pcall(task.cancel, activeToastTask); activeToastTask = nil end
 	if activeToast and activeToast.Parent then pcall(function() activeToast:Destroy() end); activeToast = nil end
@@ -605,6 +688,31 @@ local function Notify(title, msg, dur)
 		end
 	end)
 end
+
+-- Toggleable Draggable FPS & Ping Showcase HUD
+local StatsHud = Instance.new("Frame", ScreenGui)
+StatsHud.Name = "MMHub_StatsHUD"
+StatsHud.Size = UDim2.new(0, 138, 0, 24)
+StatsHud.Position = UDim2.new(0.5, -69, 0, 8)
+StatsHud.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
+StatsHud.BackgroundTransparency = 0.22
+StatsHud.Active = true
+StatsHud.ZIndex = 110
+StatsHud.Visible = S.ESP.StatsHUD == true
+Instance.new("UICorner", StatsHud).CornerRadius = UDim.new(0, 8)
+local statsStroke = Instance.new("UIStroke", StatsHud); statsStroke.Thickness = 1; statsStroke.Transparency = 0.35; registerStroke(statsStroke)
+
+local StatsHudLbl = Instance.new("TextLabel", StatsHud)
+StatsHudLbl.Size = UDim2.new(1, -12, 1, 0)
+StatsHudLbl.Position = UDim2.new(0, 6, 0, 0)
+StatsHudLbl.BackgroundTransparency = 1
+StatsHudLbl.Text = "FPS: -- | Ping: --ms"
+StatsHudLbl.Font = Enum.Font.GothamBold
+StatsHudLbl.TextSize = 9.5
+StatsHudLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+StatsHudLbl.ZIndex = 111
+
+makeDraggable(StatsHud, nil)
 
 -- FOV Circle & 2D Tracer
 local FOVCircle = Instance.new("Frame", ScreenGui)
@@ -661,6 +769,7 @@ local mobMacroStroke = Instance.new("UIStroke", MobileMacroBtn); mobMacroStroke.
 
 local AimbotToggleSync = nil
 local MacroToggleSync = nil
+local StatsHudToggleSync = nil
 
 local function syncFloatingButtons()
 	MobileAimBtn.Visible = S.Aim.ShowAimButton == true
@@ -674,6 +783,10 @@ local function syncFloatingButtons()
 	MobileMacroBtn.Text = macroActive and "MACRO: ON" or "MACRO: OFF"
 	MobileMacroBtn.BackgroundColor3 = macroActive and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
 	if MacroToggleSync then MacroToggleSync(macroActive, false) end
+
+	local hudActive = S.ESP.StatsHUD == true
+	StatsHud.Visible = hudActive
+	if StatsHudToggleSync then StatsHudToggleSync(hudActive, false) end
 end
 
 local function toggleAimbot()
@@ -705,7 +818,7 @@ ReopenBtn.ZIndex = 100
 Instance.new("UICorner", ReopenBtn).CornerRadius = UDim.new(0, 10)
 local rStroke = Instance.new("UIStroke", ReopenBtn); rStroke.Thickness = 1.6; registerStroke(rStroke)
 
--- Main Window
+-- Main Window (fixed initial scale so screen never pulses/zooms)
 local Main = Instance.new("Frame", ScreenGui)
 Main.Size = UDim2.new(0, 440, 0, 295)
 Main.Position = UDim2.new(0.5, -220, 0.5, -147)
@@ -718,12 +831,10 @@ Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local mainStroke = Instance.new("UIStroke", Main); mainStroke.Thickness = 1.2; mainStroke.Transparency = 0.35; registerStroke(mainStroke)
 
 local MainScale = Instance.new("UIScale", Main)
-local function fitScreen()
+do
 	local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
 	MainScale.Scale = math.clamp(math.min((vp.X - 24) / 440, (vp.Y - 24) / 295), 0.65, 1.0)
 end
-fitScreen()
-if camera then trackConn(camera:GetPropertyChangedSignal("ViewportSize"):Connect(fitScreen)) end
 
 -- Header
 local Header = Instance.new("Frame", Main)
@@ -1059,7 +1170,10 @@ do
 	tgtLbl.Size = UDim2.new(1, 0, 0, 14); tgtLbl.BackgroundTransparency = 1; tgtLbl.TextXAlignment = Enum.TextXAlignment.Left
 	tgtLbl.Font = Enum.Font.Gotham; tgtLbl.TextSize = 9; tgtLbl.TextColor3 = Color3.fromRGB(190, 185, 210); tgtLbl.Text = "Target: None"
 
-	addButton(c, "Copy Server JobId", function()
+	local cSrv = createCard(Pages.Home, "Server Controls")
+	addButton(cSrv, "Rejoin Server", rejoinServer)
+	addButton(cSrv, "Server Hop", serverHop)
+	addButton(cSrv, "Copy Server JobId", function()
 		if setclipboard then setclipboard(tostring(game.JobId)); Notify("Server", "Copied JobId") end
 	end)
 
@@ -1072,7 +1186,7 @@ do
 				end
 				tgtLbl.Text = CurrentTargetModel and ("Target: " .. CurrentTargetModel.Name) or "Target: None"
 			end)
-			task.wait(0.4)
+			task.wait(0.45)
 		end
 	end)
 end
@@ -1290,7 +1404,7 @@ do
 	addToggle(c, "Anti-AFK", "Prevent idle kick", true, function(s) S.Mobility.AntiAFK = s end)
 end
 
--- VISUALS (INCREMENTAL ESP)
+-- VISUALS (INCREMENTAL ESP & FPS/PING SHOWCASE)
 do
 	local espFolder = Instance.new("Folder", ScreenGui)
 	espFolder.Name = "MMHub_ESP"
@@ -1344,6 +1458,13 @@ do
 		end
 	end
 
+	local cHud = createCard(Pages.Visuals, "Performance Showcase")
+	local _, applyHudToggle = addToggle(cHud, "FPS & Ping Showcase", "Toggle live FPS and Ping display", true, function(s)
+		S.ESP.StatsHUD = s
+		StatsHud.Visible = s
+	end)
+	StatsHudToggleSync = applyHudToggle
+
 	local c = createCard(Pages.Visuals, "ESP Highlights")
 	addToggle(c, "Player ESP", "Highlight enemy players", false, function(s) S.ESP.Players = s; refreshESP() end)
 	addToggle(c, "NPC ESP", "Highlight active NPCs", false, function(s) S.ESP.NPCs = s; refreshESP() end)
@@ -1391,10 +1512,24 @@ end
 -- ============================================================
 local waterPart = nil
 local lastPhysicsStep = 0
+local frameCount = 0
+local lastFpsClock = os.clock()
+local currentFps = 60
 
 trackConn(RunService.RenderStepped:Connect(function()
 	if not IsScriptRunning then return end
 	if not camera and Workspace.CurrentCamera then camera = Workspace.CurrentCamera end
+
+	frameCount = frameCount + 1
+	local now = os.clock()
+	if now - lastFpsClock >= 0.5 then
+		currentFps = math.floor((frameCount / (now - lastFpsClock)) + 0.5)
+		frameCount = 0
+		lastFpsClock = now
+		if S.ESP.StatsHUD then
+			StatsHudLbl.Text = string.format("FPS: %d | Ping: %dms", currentFps, getPingMs())
+		end
+	end
 
 	if S.Aim.FOVEnabled and camera then
 		FOVCircle.Visible = true
@@ -1497,9 +1632,10 @@ end))
 
 if lp then
 	trackConn(lp.Idled:Connect(function()
-		if S.Mobility.AntiAFK and camera then
+		if S.Mobility.AntiAFK and VirtualUser then
 			pcall(function()
-				camera.CFrame = camera.CFrame * CFrame.Angles(0, math.rad(0.01), 0)
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton2(Vector2.zero)
 			end)
 		end
 	end))
