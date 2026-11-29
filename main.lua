@@ -1,4 +1,4 @@
--- M_M Hub v3.2 | Buso Toggle Fix, Full Shake Kill, Safe Non-Blocking Aimbot
+-- M_M Hub v3.3 | Working Aimbot, Native Shake Toggle + Anti-Shake, Stronger Unbreakable Skills
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -17,7 +17,7 @@ local VirtualUser = nil
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v3.2"
+local APP_VERSION = "v3.3"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local SAVE_FILE = "MMHub_Settings.json"
@@ -312,6 +312,13 @@ local function releaseAllHeld()
 	heldTool = nil
 end
 
+local function activateToolNow()
+	local tool = heldTool or (lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool"))
+	if tool and tool.Parent == (lp and lp.Character) then
+		pcall(function() tool:Activate() end)
+	end
+end
+
 local function triggerSkillKey(kc)
 	if not kc then return end
 	if S.PvP.UnbreakableSkills then
@@ -319,6 +326,7 @@ local function triggerSkillKey(kc)
 		local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
 		if tool then heldTool = tool end
 		keyDown(kc)
+		activateToolNow()
 		return
 	end
 	keyDown(kc)
@@ -334,6 +342,7 @@ on(UserInputService.InputBegan:Connect(function(inp, gp)
 				local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
 				if tool then heldTool = tool end
 				keyDown(kc)
+				activateToolNow()
 			end
 		end
 	end
@@ -408,7 +417,7 @@ local function attackOnce()
 end
 
 -- ============================================================
--- 3. TARGETING & NON-BLOCKING AIMBOT (NO MOVEMENT/JUMP/DASH/CAM BREAKAGE)
+-- 3. TARGETING & SAFE AIMBOT REDIRECTION
 -- ============================================================
 local function getRoot(model)
 	if not model then return nil end
@@ -563,18 +572,103 @@ end
 _G.MMHub.GetTarget = function() return bestTargetModel, bestTargetPos end
 _G.MMHub.GetAimPosition = function() return bestTargetPos end
 
+local function isSafeCombatRay(origin, dir)
+	local char = lp and lp.Character
+	local root = getRoot(char)
+	local camPos = camera and camera.CFrame.Position
+	-- Never alter ground/jump/dash-floor rays near the character pointing down
+	if root and (origin - root.Position).Magnitude < 10 and dir.Y < -0.3 then
+		return false
+	end
+	-- Never alter camera obstruction/zoom rays
+	if camPos and (origin - camPos).Magnitude < 6 then
+		return false
+	end
+	return true
+end
+
+local hookReady = false
+local function installAimHook()
+	if hookReady then return true end
+	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then return false end
+	local ok = pcall(function()
+		local orig
+		orig = hookmetamethod(game, "__namecall", function(self, ...)
+			if not Running or not S.Aim.Enabled or not bestTargetPos or self ~= Workspace then
+				return orig(self, ...)
+			end
+			if type(checkcaller) == "function" then
+				local okC, fromExploit = pcall(checkcaller)
+				if okC and fromExploit then
+					return orig(self, ...)
+				end
+			end
+			local m = getnamecallmethod()
+			if m == "Raycast" then
+				local args = { ... }
+				if typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" and isSafeCombatRay(args[1], args[2]) then
+					local d = bestTargetPos - args[1]
+					if d.Magnitude > 0.05 then
+						args[2] = d.Unit * math.min(d.Magnitude + 15, S.Aim.Range)
+						return orig(self, table.unpack(args))
+					end
+				end
+			elseif m == "FindPartOnRay" or m == "FindPartOnRayWithIgnoreList" then
+				local args = { ... }
+				if typeof(args[1]) == "Ray" then
+					local r = args[1]
+					if isSafeCombatRay(r.Origin, r.Direction) then
+						local d = bestTargetPos - r.Origin
+						if d.Magnitude > 0.05 then
+							args[1] = Ray.new(r.Origin, d.Unit * math.min(d.Magnitude + 15, S.Aim.Range))
+							return orig(self, table.unpack(args))
+						end
+					end
+				end
+			end
+			return orig(self, ...)
+		end)
+	end)
+	hookReady = ok
+	return ok
+end
+
 -- ============================================================
--- 4. FULL CAMERA SHAKE KILLER (ONLY ACTIVE WHEN TOGGLED ON)
+-- 4. FULL CAMERA SHAKE KILLER (GAME SETTING + OFFSET + ROLL DAMP)
 -- ============================================================
+local function disableGameCameraShakeSetting()
+	if not guiParent then return end
+	for _, d in ipairs(guiParent:GetDescendants()) do
+		if d:IsA("GuiButton") then
+			local n = d.Name:lower()
+			local t = d:IsA("TextButton") and d.Text:lower() or ""
+			if n:find("shake") or t:find("camera shake") then
+				-- If text/label clearly indicates ON, click it to turn OFF
+				if t:find("on") and not t:find("off") then
+					if type(getconnections) == "function" then
+						pcall(function()
+							for _, ev in ipairs({ "Activated", "MouseButton1Click" }) do
+								if d[ev] then
+									for _, c in ipairs(getconnections(d[ev])) do
+										if c.Function then task.spawn(c.Function) end
+									end
+								end
+							end
+						end)
+					end
+				end
+			end
+		end
+	end
+end
+
 local lastCleanCamCF = nil
 local lastCamPos = nil
-local lastShakeDelta = Vector3.zero
 
 local function suppressCameraShake()
 	if not S.Visual.NoShake then
 		lastCleanCamCF = nil
 		lastCamPos = nil
-		lastShakeDelta = Vector3.zero
 		return
 	end
 
@@ -589,11 +683,10 @@ local function suppressCameraShake()
 	local curPos = curCF.Position
 	if lastCleanCamCF and lastCamPos then
 		local posMove = (curPos - lastCamPos).Magnitude
-		-- Rapid sub-stud high-frequency jitter while character/camera isn't dashing/moving far
-		if posMove < 0.35 then
+		if posMove < 0.3 then
+			local _, yaw, pitch = curCF:ToOrientation()
 			local _, _, roll = curCF:ToOrientation()
-			if math.abs(roll) > 0.015 then
-				local _, yaw, pitch = curCF:ToOrientation()
+			if math.abs(roll) > 0.01 then
 				camera.CFrame = CFrame.new(curPos) * CFrame.fromOrientation(pitch, yaw, 0)
 			end
 		end
@@ -856,6 +949,7 @@ end
 
 makeDrag(AimFloat, function()
 	S.Aim.Enabled = not S.Aim.Enabled
+	if S.Aim.Enabled then installAimHook() else bestTargetModel, bestTargetPos = nil, nil end
 	maybeSave()
 	refreshFloats()
 	toast("Aimbot", S.Aim.Enabled and "ON" or "OFF", 1.1)
@@ -917,7 +1011,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Buso, Shake & Aim Fix"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Aim & Shake Fix"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1230,9 +1324,9 @@ end
 
 do
 	local c0 = card(Pages.Aimbot, "Aimbot")
-	local _, aSync = toggle(c0, "Aimbot", "Tracks target cleanly without locking cam/jump/dash", S.Aim.Enabled, function(v)
+	local _, aSync = toggle(c0, "Aimbot", "Redirects combat hits without blocking jump/dash", S.Aim.Enabled, function(v)
 		S.Aim.Enabled = v
-		if not v then bestTargetModel, bestTargetPos = nil, nil end
+		if v then installAimHook() else bestTargetModel, bestTargetPos = nil, nil end
 		refreshFloats()
 	end)
 	syncAimUI = aSync
@@ -1279,7 +1373,6 @@ do
 			busoWasActive = isBusoActive()
 			ensureBusoOn()
 		elseif busoWasActive and isBusoActive() then
-			-- Turn Buso back off cleanly when user toggles Auto Buso OFF
 			local cf = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
 			if cf then pcall(function() cf:InvokeServer("Buso") end) end
 			busoWasActive = false
@@ -1291,7 +1384,7 @@ do
 
 	local c2 = card(Pages.PvP, "Skills & Combo")
 	toggle(c2, "Anti-Stun", "Clear stun/sit/platform states", S.PvP.AntiStun, function(v) S.PvP.AntiStun = v end)
-	local _, uSync = toggle(c2, "Unbreakable Skills", "Hold & protect active skills until released", S.PvP.UnbreakableSkills, function(v)
+	local _, uSync = toggle(c2, "Unbreakable Skills", "Hold & keep active skills engaged until released", S.PvP.UnbreakableSkills, function(v)
 		S.PvP.UnbreakableSkills = v
 		if not v then releaseAllHeld() end
 	end)
@@ -1551,9 +1644,12 @@ do
 	local _, hSync = toggle(c1, "FPS & Ping HUD", nil, S.Visual.StatsHUD, function(v) S.Visual.StatsHUD = v; HudFrame.Visible = v end)
 	syncHudUI = hSync
 	toggle(c1, "Clean Camera", "Keep FOV steady & disable blur/DOF", S.Visual.CleanCam, function(v) S.Visual.CleanCam = v end)
-	toggle(c1, "Stop Camera Shake", "Turns camera shake off when toggled ON", S.Visual.NoShake, function(v)
+	toggle(c1, "Stop Camera Shake", "Turns off in-game shake & clears camera jitter", S.Visual.NoShake, function(v)
 		S.Visual.NoShake = v
-		suppressCameraShake()
+		if v then
+			disableGameCameraShakeSetting()
+			suppressCameraShake()
+		end
 	end)
 	toggle(c1, "Mute Background Music", "Mute BGM/ambience sounds", S.Visual.MuteMusic, function(v)
 		S.Visual.MuteMusic = v
@@ -1753,6 +1849,7 @@ on(RunService.RenderStepped:Connect(function()
 			for kc in pairs(heldKeys) do
 				keyDown(kc)
 			end
+			activateToolNow()
 		end
 		if S.Move.SpeedOn then hum.WalkSpeed = S.Move.Speed end
 		if S.Move.JumpOn then hum.UseJumpPower = true; hum.JumpPower = S.Move.Jump end
@@ -1809,7 +1906,11 @@ if lp then
 end
 
 applyTheme(S.Theme)
-if S.Visual.NoShake then suppressCameraShake() end
+if S.Aim.Enabled then installAimHook() end
+if S.Visual.NoShake then
+	disableGameCameraShakeSetting()
+	suppressCameraShake()
+end
 refreshFloats()
 openTab("Home")
 maybeSave()
