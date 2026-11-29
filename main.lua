@@ -1,4 +1,4 @@
--- M_M-HUB (Nil-Call Fix + Anti-AFK + No Camera Shake + Mute BGM + SafeZone Check + Modern UI + Live Wallpapers + PvP Lock UI)
+-- M_M-HUB (Clean Rewrite + Bug Audit + Safe Executor Guards)
 local function startMMHub()
 	local Players = game:GetService("Players")
 	local Workspace = game:GetService("Workspace")
@@ -75,7 +75,12 @@ local function startMMHub()
 		end
 		for _, container in ipairs(containers) do
 			for _, old in ipairs(container:GetChildren()) do
-				if old:IsA("ScreenGui") and (old.Name:find("MMHub_") or old.Name:find("DarlingX") or old.Name:find("DarlingHub_") or old.Name:find("DarlingPvPESPOverlay")) then
+				if old:IsA("ScreenGui") and (
+					old.Name:find("MMHub_")
+					or old.Name:find("DarlingX")
+					or old.Name:find("DarlingHub_")
+					or old.Name:find("DarlingPvPESPOverlay")
+				) then
 					pcall(function()
 						old:Destroy()
 					end)
@@ -138,8 +143,32 @@ local function startMMHub()
 	end
 
 	-- ============================================================
-	-- SHARED HELPERS, SAFE-ZONE CHECK & DISTRACTION FILTER
+	-- SHARED CONFIG, HELPERS, SAFE-ZONE CHECK & DISTRACTION FILTER
 	-- ============================================================
+	local PvPConfig = {
+		CamlockWidget = false,
+		CamlockRange = 800,
+		Smooth = 0.85,
+		FastAttack = false,
+		AttackRange = 85,
+		AttackDelay = 0.08,
+		GunAutoFire = false,
+		GunWidget = false,
+		GunRange = 450,
+		AutoBuso = false,
+		AutoKen = false,
+		AutoV3 = false,
+		AutoV4 = false,
+		SoruCooldownReset = false,
+		AntiStun = false,
+		ComboIncludeV = false,
+		AutoCombo = false,
+		ComboDelay = 0.25,
+		ShowStatsHud = false,
+		ShowLockHud = false,
+		AutoSaveEnabled = false,
+	}
+
 	local IgnoredPlayers = {}
 
 	local function isAlive(char)
@@ -168,8 +197,10 @@ local function startMMHub()
 		local ms = 0
 		pcall(function()
 			local netStats = Stats and Stats:FindFirstChild("Network")
-			local item = netStats and netStats:FindFirstChild("ServerStatsItem") and netStats.ServerStatsItem:FindFirstChild("Data Ping")
-			if item then
+			local item = netStats
+				and netStats:FindFirstChild("ServerStatsItem")
+				and netStats.ServerStatsItem:FindFirstChild("Data Ping")
+			if item and type(item.GetValue) == "function" then
 				ms = math.floor(item:GetValue() + 0.5)
 			end
 		end)
@@ -179,7 +210,7 @@ local function startMMHub()
 	local function getMemoryMb()
 		local mb = 0
 		pcall(function()
-			if Stats then
+			if Stats and type(Stats.GetTotalMemoryUsageMb) == "function" then
 				mb = math.floor(Stats:GetTotalMemoryUsageMb() + 0.5)
 			end
 		end)
@@ -241,7 +272,7 @@ local function startMMHub()
 			if ls then
 				local b = ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty")
 				if b then
-					bounty = b.Value
+					bounty = tonumber(b.Value) or 0
 				end
 			end
 		end)
@@ -254,7 +285,8 @@ local function startMMHub()
 		end
 		local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
 		local main = pg and pg:FindFirstChild("Main")
-		local frame = main and main:FindFirstChild("Allies")
+		local frame = main
+			and main:FindFirstChild("Allies")
 			and main.Allies:FindFirstChild("Container")
 			and main.Allies.Container:FindFirstChild("Allies")
 			and main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
@@ -269,7 +301,9 @@ local function startMMHub()
 		if IgnoredPlayers[player.UserId] == true then
 			return true
 		end
-		return _G.MMHubBlacklistedPlayers and (_G.MMHubBlacklistedPlayers[player.UserId] == true or _G.MMHubBlacklistedPlayers[player.Name] == true)
+		local globalBlacklist = _G.MMHubBlacklistedPlayers
+		return type(globalBlacklist) == "table"
+			and (globalBlacklist[player.UserId] == true or globalBlacklist[player.Name] == true)
 	end
 
 	-- ============================================================
@@ -314,7 +348,9 @@ local function startMMHub()
 			return
 		end
 		for _, entry in ipairs(group) do
-			entry.applyVisual(state)
+			if type(entry.applyVisual) == "function" then
+				entry.applyVisual(state)
+			end
 		end
 		if runCb and type(group.callback) == "function" then
 			group.callback(state)
@@ -490,7 +526,9 @@ local function startMMHub()
 		if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] == true then
 			return true
 		end
-		return (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true
+		return (key == "V" or key == "F" or key == "TAP")
+			and Core.BlacklistedKeys.Fruit
+			and Core.BlacklistedKeys.Fruit[key] == true
 	end
 
 	local function isSwordTool()
@@ -630,8 +668,11 @@ local function startMMHub()
 			if not entity or not entity:IsA("Model") or Players:GetPlayerFromCharacter(entity) or not isAlive(entity) then
 				return
 			end
-			if entity:FindFirstChildWhichIsA("Dialog") or entity:FindFirstChildWhichIsA("ClickDetector")
-				or entity:FindFirstChild("Quest") or entity:FindFirstChild("QuestGiver") or entity:FindFirstChild("Dialogue") then
+			if entity:FindFirstChildWhichIsA("Dialog")
+				or entity:FindFirstChildWhichIsA("ClickDetector")
+				or entity:FindFirstChild("Quest")
+				or entity:FindFirstChild("QuestGiver")
+				or entity:FindFirstChild("Dialogue") then
 				return
 			end
 			local lowerName = string.lower(entity.Name)
@@ -746,7 +787,8 @@ local function startMMHub()
 					if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
 						return oldIndex(self, key)
 					end
-					if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and not Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey) then
+					if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled)
+						and not Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey) then
 						local target, tp = getSilentAimPos()
 						if target and tp and tp.X == tp.X then
 							local cam = Camera or Workspace.CurrentCamera
@@ -790,7 +832,8 @@ local function startMMHub()
 					end
 					local activeKey = skillKey or Core.CurrentSkillKey
 					if not Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey)
-						and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+						and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled)
+						and Core.CurrentTargetPart then
 						local _, targetPos = getSilentAimPos()
 						if targetPos and (method == "FireServer" or method == "InvokeServer") then
 							local sName = tostring(self)
@@ -806,7 +849,7 @@ local function startMMHub()
 							end
 						end
 					end
-					return oldNamecall(self, unpack(args))
+					return oldNamecall(self, table.unpack(args))
 				end))
 			end)
 		end
@@ -951,9 +994,18 @@ local function startMMHub()
 		tracer.AnchorPoint, tracer.Visible = Vector2.new(0.5, 0.5), false
 
 		return {
-			Player = player, Container = container, BoxOutline = boxOutline, Box = box,
-			HealthBarBg = hpBg, HealthBar = hpFill, NameLabel = nameLbl, InfoLabel = infoLbl,
-			Billboard = bbg, BillLabel = bLbl, TracerLine = tracer, Highlight = nil,
+			Player = player,
+			Container = container,
+			BoxOutline = boxOutline,
+			Box = box,
+			HealthBarBg = hpBg,
+			HealthBar = hpFill,
+			NameLabel = nameLbl,
+			InfoLabel = infoLbl,
+			Billboard = bbg,
+			BillLabel = bLbl,
+			TracerLine = tracer,
+			Highlight = nil,
 		}
 	end
 
@@ -1270,8 +1322,15 @@ local function startMMHub()
 					pcall(setfflag, "FIntRenderShadowIntensity", "0")
 					pcall(setfflag, "FFlagGlobalWindRendering", "False")
 				end
-				settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-				settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Disabled
+				if type(settings) == "function" then
+					local s = settings()
+					if s and s.Rendering then
+						s.Rendering.QualityLevel = Enum.QualityLevel.Level01
+					end
+					if s and s.Physics then
+						s.Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Disabled
+					end
+				end
 				local terrain = Workspace:FindFirstChildOfClass("Terrain")
 				if terrain then
 					terrain.WaterWaveSize, terrain.WaterWaveSpeed, terrain.WaterReflectance, terrain.WaterTransparency = 0, 0, 0, 0
@@ -1308,8 +1367,15 @@ local function startMMHub()
 			end
 			pcall(function()
 				Lighting.GlobalShadows, Lighting.Brightness = true, 2
-				settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
-				settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default
+				if type(settings) == "function" then
+					local s = settings()
+					if s and s.Rendering then
+						s.Rendering.QualityLevel = Enum.QualityLevel.Automatic
+					end
+					if s and s.Physics then
+						s.Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default
+					end
+				end
 				if type(setfpscap) == "function" then
 					pcall(setfpscap, 60)
 				end
@@ -1726,30 +1792,6 @@ local function startMMHub()
 	SubTitle.BackgroundTransparency, SubTitle.Text = 1, "RightShift / Insert to Hide  •  SafeZone & Lock Ready"
 	SubTitle.Font, SubTitle.TextSize, SubTitle.TextColor3 = Enum.Font.GothamMedium, 8.5, Color3.fromRGB(185, 182, 210)
 	SubTitle.TextXAlignment, SubTitle.ZIndex = Enum.TextXAlignment.Left, 16
-
-	local PvPConfig = {
-		CamlockWidget = false,
-		CamlockRange = 800,
-		Smooth = 0.85,
-		FastAttack = false,
-		AttackRange = 85,
-		AttackDelay = 0.08,
-		GunAutoFire = false,
-		GunWidget = false,
-		GunRange = 450,
-		AutoBuso = false,
-		AutoKen = false,
-		AutoV3 = false,
-		AutoV4 = false,
-		SoruCooldownReset = false,
-		AntiStun = false,
-		ComboIncludeV = false,
-		AutoCombo = false,
-		ComboDelay = 0.25,
-		ShowStatsHud = false,
-		ShowLockHud = false,
-		AutoSaveEnabled = false,
-	}
 
 	local function setFastAttack(state)
 		PvPConfig.FastAttack = (state == true)
@@ -2171,30 +2213,6 @@ local function startMMHub()
 		end
 		refreshLockLabels()
 	end
-
-	local PvPConfig = {
-		CamlockWidget = false,
-		CamlockRange = 800,
-		Smooth = 0.85,
-		FastAttack = false,
-		AttackRange = 85,
-		AttackDelay = 0.08,
-		GunAutoFire = false,
-		GunWidget = false,
-		GunRange = 450,
-		AutoBuso = false,
-		AutoKen = false,
-		AutoV3 = false,
-		AutoV4 = false,
-		SoruCooldownReset = false,
-		AntiStun = false,
-		ComboIncludeV = false,
-		AutoCombo = false,
-		ComboDelay = 0.25,
-		ShowStatsHud = false,
-		ShowLockHud = false,
-		AutoSaveEnabled = false,
-	}
 
 	local function setCamlock(state)
 		if state then
@@ -3232,7 +3250,10 @@ local function startMMHub()
 		else
 			local activePl = Core.CurrentTargetCharacter and Players:GetPlayerFromCharacter(Core.CurrentTargetCharacter)
 			local safeBlocked = activePl and Core.SafeZoneCheck and isInSafeZone(activePl)
-			local stillValid = (not safeBlocked) and Core.CurrentTargetPart and Core.CurrentTargetPart.Parent and isAlive(Core.CurrentTargetCharacter)
+			local stillValid = (not safeBlocked)
+				and Core.CurrentTargetPart
+				and Core.CurrentTargetPart.Parent
+				and isAlive(Core.CurrentTargetCharacter)
 				and ((Core.CurrentTargetPart.Position - lpHRP.Position).Magnitude <= (Core.MaxRange + 50))
 			if not stillValid or (now - lastTargetScanTick) >= 0.08 then
 				lastTargetScanTick = now
