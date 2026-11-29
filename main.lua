@@ -739,7 +739,7 @@ local SoruController = (function()
 end)()
 
 -- ============================================================
--- FAST ATTACK ENGINE
+-- FAST ATTACK ENGINE (NPC + PLAYER SUPPORT)
 -- ============================================================
 local FastAttackEngine = {
     Enabled = false,
@@ -748,6 +748,7 @@ local FastAttackEngine = {
     _loopThread = nil,
     _registerAttack = nil,
     _registerHit = nil,
+    _activeTargetPart = nil,
 }
 
 local function resolveNetRemotes()
@@ -775,41 +776,55 @@ local function resolveNetRemotes()
     return FastAttackEngine._registerAttack, FastAttackEngine._registerHit
 end
 
+local function isAlliedPlayer(plr)
+    if not plr or not lp then return false end
+    local main = lp:FindFirstChild("PlayerGui") and lp.PlayerGui:FindFirstChild("Main")
+    local frame = main and main:FindFirstChild("Allies")
+        and main.Allies:FindFirstChild("Container")
+        and main.Allies.Container:FindFirstChild("Allies")
+        and main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
+        and main.Allies.Container.Allies.ScrollingFrame:FindFirstChild("Frame")
+    return (frame and frame:FindFirstChild(plr.Name)) ~= nil
+end
+
 local function collectAttackTargets(originPos, maxRange)
     local targets = {}
     local myChar = lp and lp.Character
+    local maxSq = maxRange * maxRange
 
+    local function tryAddModel(model, isPlayer)
+        if not model or not model:IsA("Model") or model == myChar then return end
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local hrp = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("Head")
+        if hum and hum.Health > 0 and hrp and hrp:IsA("BasePart") then
+            local diff = hrp.Position - originPos
+            local dSq = diff:Dot(diff)
+            if dSq <= maxSq then
+                table.insert(targets, { model = model, part = hrp, distSq = dSq, isPlayer = isPlayer })
+            end
+        end
+    end
+
+    -- Players (including players in safe zones; only skip allies if TeamCheck is on)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= lp and plr.Character then
+            if not (lp:GetAttribute("TeamCheck") == true and isAlliedPlayer(plr)) then
+                tryAddModel(plr.Character, true)
+            end
+        end
+    end
+
+    -- NPCs / Enemies
     local enemiesFolder = Workspace:FindFirstChild("Enemies")
     if enemiesFolder then
         for _, mob in ipairs(enemiesFolder:GetChildren()) do
-            if mob:IsA("Model") and mob ~= myChar then
-                local hum = mob:FindFirstChildOfClass("Humanoid")
-                local hrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("UpperTorso") or mob:FindFirstChild("Head")
-                if hum and hum.Health > 0 and hrp and hrp:IsA("BasePart") then
-                    local dist = (hrp.Position - originPos).Magnitude
-                    if dist <= maxRange then
-                        table.insert(targets, { model = mob, part = hrp, dist = dist })
-                    end
-                end
+            if not Players:GetPlayerFromCharacter(mob) then
+                tryAddModel(mob, false)
             end
         end
     end
 
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= lp and plr.Character then
-            local mob = plr.Character
-            local hum = mob:FindFirstChildOfClass("Humanoid")
-            local hrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("UpperTorso") or mob:FindFirstChild("Head")
-            if hum and hum.Health > 0 and hrp and hrp:IsA("BasePart") then
-                local dist = (hrp.Position - originPos).Magnitude
-                if dist <= maxRange then
-                    table.insert(targets, { model = mob, part = hrp, dist = dist })
-                end
-            end
-        end
-    end
-
-    table.sort(targets, function(a, b) return a.dist < b.dist end)
+    table.sort(targets, function(a, b) return a.distSq < b.distSq end)
     return targets
 end
 
@@ -821,15 +836,24 @@ local function fireFastAttackBurst()
     if not hum or hum.Health <= 0 or not root then return end
 
     local tool = char:FindFirstChildOfClass("Tool")
-    if not tool then return end
+    if not tool then
+        FastAttackEngine._activeTargetPart = nil
+        return
+    end
 
     local toolTip = tostring(tool.ToolTip or "")
     local targets = collectAttackTargets(root.Position, FastAttackEngine.Range)
-    if #targets == 0 then return end
+    if #targets == 0 then
+        FastAttackEngine._activeTargetPart = nil
+        return
+    end
+
+    local primary = targets[1]
+    FastAttackEngine._activeTargetPart = primary.part
 
     pcall(function()
-        if tool:GetAttribute("Cooldown") then tool:SetAttribute("Cooldown", 0) end
-        if tool:GetAttribute("AttackCooldown") then tool:SetAttribute("AttackCooldown", 0) end
+        if tool:GetAttribute("Cooldown") ~= nil then tool:SetAttribute("Cooldown", 0) end
+        if tool:GetAttribute("AttackCooldown") ~= nil then tool:SetAttribute("AttackCooldown", 0) end
     end)
 
     if toolTip == "Gun" then
@@ -840,7 +864,7 @@ local function fireFastAttackBurst()
             tool:SetAttribute("LocalOverheat", 0)
             tool:SetAttribute("LocalTotalShots", (tool:GetAttribute("LocalTotalShots") or 0) + 1)
             if shootEvent then
-                shootEvent:FireServer(targets[1].part.Position, { targets[1].part })
+                shootEvent:FireServer(primary.part.Position, { primary.part })
             else
                 tool:Activate()
             end
@@ -849,8 +873,6 @@ local function fireFastAttackBurst()
     end
 
     local regAttack, regHit = resolveNetRemotes()
-    local primaryPart = targets[1].part
-
     if regAttack then
         pcall(function() regAttack:FireServer(0) end)
     end
@@ -858,10 +880,10 @@ local function fireFastAttackBurst()
     if regHit then
         pcall(function()
             local hitList = {}
-            for i = 1, math.min(#targets, 5) do
+            for i = 1, math.min(#targets, 6) do
                 table.insert(hitList, { targets[i].model, targets[i].part })
             end
-            regHit:FireServer(primaryPart, hitList)
+            regHit:FireServer(primary.part, hitList)
         end)
     end
 
@@ -879,12 +901,14 @@ function FastAttackEngine.enable()
             pcall(fireFastAttackBurst)
             task.wait(FastAttackEngine.Cooldown)
         end
+        FastAttackEngine._activeTargetPart = nil
         FastAttackEngine._loopThread = nil
     end)
 end
 
 function FastAttackEngine.disable()
     FastAttackEngine.Enabled = false
+    FastAttackEngine._activeTargetPart = nil
     _G.MMHub_FastAttack = false
     _G.DarlingX_FastAttack = false
     if FastAttackEngine._loopThread then
@@ -903,7 +927,7 @@ local AimbotCore = (function()
     local Core = {
         PlayerAimEnabled = false,
         NPCAimEnabled = false,
-        TeamCheck = false,
+        TeamCheck = false, -- Allied-only check when enabled
 
         AimMode = "360",
         TargetPriority = "Nearest",
@@ -955,7 +979,7 @@ local AimbotCore = (function()
         LastDirection = nil,
     }
 
-    local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
+    local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP", "M1" }
 
     local function getSettingsAim()
         return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim)
@@ -976,13 +1000,13 @@ local AimbotCore = (function()
 
     function Core.getToolCategory(tool)
         if not tool or not tool:IsA("Tool") then return "Melee" end
-        pcall(function()
-            local tip = string.lower(tool.ToolTip or "")
-            if string.find(tip, "melee") then return "Melee" end
-            if string.find(tip, "sword") then return "Sword" end
-            if string.find(tip, "fruit") then return "Fruit" end
-            if string.find(tip, "gun") then return "Gun" end
-        end)
+        local tip = ""
+        pcall(function() tip = string.lower(tool.ToolTip or "") end)
+        if string.find(tip, "melee") then return "Melee" end
+        if string.find(tip, "sword") then return "Sword" end
+        if string.find(tip, "fruit") then return "Fruit" end
+        if string.find(tip, "gun") then return "Gun" end
+
         local name = string.lower(tool.Name)
 
         local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow" }
@@ -990,7 +1014,7 @@ local AimbotCore = (function()
             if string.find(name, g) then return "Gun" end
         end
 
-        local meleeNames = { "claw", "godhuman", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine" }
+        local meleeNames = { "godhuman", "god human", "claw", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine" }
         for _, m in ipairs(meleeNames) do
             if string.find(name, m) then return "Melee" end
         end
@@ -1008,7 +1032,7 @@ local AimbotCore = (function()
         if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] == true then
             return true
         end
-        if (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then
+        if (key == "V" or key == "F" or key == "TAP" or key == "M1") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then
             return true
         end
         local b = getSettingsBlacklist()
@@ -1066,17 +1090,11 @@ local AimbotCore = (function()
         return false
     end
 
+    -- Team Check is ONLY for players who are allied; safe zones do NOT block targets
     local function isEnemy(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if Core.isPlayerBlacklisted(targetPlayer) then return false end
-        if isSilentAimAlly(targetPlayer) then return false end
-
-        local myTeam = LocalPlayer and LocalPlayer.Team
-        local targetTeam = targetPlayer.Team
-        if Core.TeamCheck and myTeam and targetTeam and myTeam == targetTeam then
-            return false
-        end
-        if myTeam and targetTeam and myTeam.Name == "Marines" and targetTeam.Name == "Marines" then
+        if Core.TeamCheck and isSilentAimAlly(targetPlayer) then
             return false
         end
         return true
@@ -1109,18 +1127,14 @@ local AimbotCore = (function()
         local char = targetPart.Parent
         if not isAlive(char) then return targetPart.Position end
 
-        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-        if isSword then
-            return targetPart.Position
-        end
-
         local aimCfg = getSettingsAim()
         if aimCfg.Prediction == false or Core.PredictionEnabled == false then
             return targetPart.Position
         end
 
         local hrp = char:FindFirstChild("HumanoidRootPart") or targetPart
-        local vel = hrp.Velocity
+        local vel = hrp.AssemblyLinearVelocity
+        if vel.Magnitude < 1 then vel = hrp.Velocity end
         local speed = vel.Magnitude
 
         if speed < 4 then
@@ -1132,7 +1146,7 @@ local AimbotCore = (function()
         local currentDir = vel.Unit
         if Core.LastDirection then
             local dot = Core.LastDirection:Dot(currentDir)
-            if dot < 0.65 then
+            if dot < 0.55 then
                 Core.LastVelocity = nil
                 Core.LastDirection = nil
                 return targetPart.Position
@@ -1339,7 +1353,7 @@ local AimbotCore = (function()
     function Core.faceTarget(targetPos)
         if not targetPos then return end
         local now = os.clock()
-        if (now - lastFaceTargetTick) < 0.1 then return end
+        if (now - lastFaceTargetTick) < 0.08 then return end
         lastFaceTargetTick = now
         pcall(function()
             local char = LocalPlayer and LocalPlayer.Character
@@ -1361,10 +1375,10 @@ local AimbotCore = (function()
         Core.CurrentSkillKey = key
         Core.LastSkillTime = os.clock()
 
-        if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-            local targetPart = Core.CurrentTargetPart
-            if targetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
-                task.spawn(function() Core.faceTarget(targetPart.Position) end)
+        local tp = Core.CurrentTargetPosition or Core.CurrentTargetRawPosition or (Core.CurrentTargetPart and Core.CurrentTargetPart.Position)
+        if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer) and tp then
+            if not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+                task.spawn(function() Core.faceTarget(tp) end)
             end
         end
 
@@ -1379,11 +1393,26 @@ local AimbotCore = (function()
 
     local function getSkillKeyFromArgs(args)
         for _, arg in ipairs(args) do
-            if type(arg) == "string" and table.find(SKILL_KEYS, arg) then
-                return arg
+            if type(arg) == "string" then
+                local upper = arg:upper()
+                if table.find(SKILL_KEYS, upper) then
+                    return upper
+                end
             end
         end
         return nil
+    end
+
+    local function getActiveAimTarget()
+        if Core.CurrentTargetPart and Core.CurrentTargetPart.Parent then
+            local pos = Core.CurrentTargetPosition or Core.CurrentTargetRawPosition or Core.CurrentTargetPart.Position
+            return Core.CurrentTargetPart, pos
+        end
+        if FastAttackEngine.Enabled and FastAttackEngine._activeTargetPart and FastAttackEngine._activeTargetPart.Parent then
+            local pt = FastAttackEngine._activeTargetPart
+            return pt, Core.predictPosition(pt) or pt.Position
+        end
+        return nil, nil
     end
 
     function Core.installHooks()
@@ -1401,15 +1430,13 @@ local AimbotCore = (function()
                     if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
                         return oldIndex(self, key)
                     end
-                    local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+                    local target, tp = getActiveAimTarget()
+                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or FastAttackEngine.Enabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target and tp then
                         local activeKey = Core.CurrentSkillKey
                         if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
                             return oldIndex(self, key)
                         end
-                        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-                        local tp = (isSword and Core.CurrentTargetRawPosition) or (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
-                        if tp and (tp.X == tp.X) then
+                        if tp.X == tp.X then
                             local cam = Camera or Workspace.CurrentCamera
                             local cp = cam and cam.CFrame.Position or Vector3.zero
                             if key == "Hit" then
@@ -1442,44 +1469,38 @@ local AimbotCore = (function()
                 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
                     if not IsScriptRunning then return oldNamecall(self, ...) end
                     local method = getnamecallmethod()
-                    local args = { ... }
-
-                    if args[1] == "TAP" then
+                    if method ~= "FireServer" and method ~= "InvokeServer" then
                         return oldNamecall(self, ...)
                     end
 
+                    local args = { ... }
                     local skillKey = getSkillKeyFromArgs(args)
                     if skillKey then
                         Core.setCurrentSkillKey(skillKey)
                     end
 
                     local activeKey = skillKey or Core.CurrentSkillKey
-                    local isBlacklisted = false
                     if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-                        isBlacklisted = true
+                        return oldNamecall(self, ...)
                     end
 
-                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-                        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-                        local targetPos = (isSword and Core.CurrentTargetRawPosition) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
-                        if targetPos then
-                            if method == "FireServer" or method == "InvokeServer" then
-                                local sName = tostring(self)
-                                if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
-                                    for i, v in ipairs(args) do
-                                        if typeof(v) == "Vector3" then
-                                            args[i] = targetPos
-                                        end
-                                    end
-                                    if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
-                                        args[2] = targetPos
-                                    end
-                                end
+                    local target, targetPos = getActiveAimTarget()
+                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or FastAttackEngine.Enabled) and target and targetPos then
+                        for i, v in ipairs(args) do
+                            if typeof(v) == "Vector3" then
+                                args[i] = targetPos
+                            elseif typeof(v) == "CFrame" then
+                                local _, _, z = v:ToEulerAnglesXYZ()
+                                args[i] = CFrame.new(targetPos) * CFrame.Angles(0, 0, z)
                             end
                         end
+                        if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]:upper())) then
+                            args[2] = targetPos
+                        end
+                        return oldNamecall(self, unpack(args))
                     end
 
-                    return oldNamecall(self, unpack(args))
+                    return oldNamecall(self, ...)
                 end))
             end)
         end
@@ -1585,6 +1606,11 @@ local AimbotCore = (function()
                 table.insert(Core.CharConnections, child.AncestryChanged:Connect(function(_, parent)
                     if not parent then Core.CurrentTool = nil end
                 end))
+                table.insert(Core.CharConnections, child.Activated:Connect(function()
+                    if Core.CurrentToolCategory == "Fruit" then
+                        Core.setCurrentSkillKey("M1")
+                    end
+                end))
             end
         end
 
@@ -1615,6 +1641,11 @@ local AimbotCore = (function()
             if input and input.KeyCode then
                 local mapped = keyMap[input.KeyCode]
                 if mapped then Core.setCurrentSkillKey(mapped) end
+            end
+            if input and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                if Core.CurrentToolCategory == "Fruit" then
+                    Core.setCurrentSkillKey("M1")
+                end
             end
         end)
     end
@@ -1669,7 +1700,10 @@ local PlayerAimbotModule = (function()
             end
         end
     end
-    function PlayerAimbot.setTeamCheck(state) AimbotCore.TeamCheck = (state == true) end
+    function PlayerAimbot.setTeamCheck(state)
+        AimbotCore.TeamCheck = (state == true)
+        if lp then pcall(function() lp:SetAttribute("TeamCheck", AimbotCore.TeamCheck) end) end
+    end
     function PlayerAimbot.setPriority(prio)
         if type(prio) == "string" then
             AimbotCore.TargetPriority = prio
@@ -4125,10 +4159,10 @@ pcall(function()
         ClientTweaks.SetNoAnimations(state)
         Notify("Client Tweaks", "No Animations: " .. (state and "Enabled" or "Disabled"))
     end)
-    AddToggle(quickCard, "Fast Attack", "Rapid weapon hit bursts", false, function(state)
+    AddToggle(quickCard, "Fast Attack", "Rapid weapon hit bursts (NPCs & Players)", false, function(state)
         if state then FastAttackEngine.enable() else FastAttackEngine.disable() end
     end)
-    AddToggle(quickCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
+    AddToggle(quickCard, "Player Silent Aim", "Redirect skills & M1s toward players", false, function(state)
         if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
     end)
 
@@ -4213,10 +4247,10 @@ end)
 local AimbotPage = Pages["Aimbot"]
 pcall(function()
     local aimCard = CreateCard(AimbotPage, "Silent Aim")
-    AddToggle(aimCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
+    AddToggle(aimCard, "Player Silent Aim", "Redirect skills & M1s toward players (incl. SafeZone)", false, function(state)
         if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
     end)
-    AddToggle(aimCard, "NPC Silent Aim", "Redirect skills toward mobs and bosses", false, function(state)
+    AddToggle(aimCard, "NPC Silent Aim", "Redirect skills & M1s toward mobs and bosses", false, function(state)
         if state then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
     end)
     AddToggle(aimCard, "Show FOV Circle", "Display aim boundary circle when Aim Mode is FOV", false, function(state)
@@ -4228,7 +4262,7 @@ pcall(function()
     AddToggle(aimCard, "Velocity Prediction", "Lead moving targets with ping compensation", true, function(state)
         PlayerAimbotModule.setPrediction(state)
     end)
-    AddToggle(aimCard, "Team Check", "Ignore same-team players", false, function(state)
+    AddToggle(aimCard, "Team Check (Allies Only)", "Ignore players who are on your allies list", false, function(state)
         PlayerAimbotModule.setTeamCheck(state)
     end)
     AddChoice(aimCard, "Target Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(val)
@@ -4255,7 +4289,7 @@ end)
 local PvPPage = Pages["PvP"]
 pcall(function()
     local combatCard = CreateCard(PvPPage, "Fast Attack")
-    AddToggle(combatCard, "Fast Attack", "Rapid melee, sword, and fruit attack bursts", false, function(state)
+    AddToggle(combatCard, "Fast Attack", "Rapid melee, sword, and fruit bursts on NPCs & Players", false, function(state)
         if state then FastAttackEngine.enable() else FastAttackEngine.disable() end
     end)
     AddSlider(combatCard, "Fast Attack Delay (ms)", 20, 250, 45, 5, function(val)
