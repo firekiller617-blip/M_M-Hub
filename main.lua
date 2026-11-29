@@ -1,4 +1,4 @@
--- M_M Hub v2.4 | Mobile Blox Fruits PvP, Aimbot, Macro & Server Suite
+-- M_M Hub v2.5 | Blox Fruits PvP, Aimbot, Custom Macro, Fly & Auto-Save Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -6,15 +6,17 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Stats = game:GetService("Stats")
+local SoundService = game:GetService("SoundService")
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.4"
+local APP_VERSION = "v2.5"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
+local SAVE_FILE_PATH = "MMHub_v25_Config.json"
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -46,79 +48,184 @@ local function trackConn(conn)
 	return conn
 end
 
+local baseFOV = (camera and camera.FieldOfView) or 70
 trackConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	if Workspace.CurrentCamera then
 		camera = Workspace.CurrentCamera
+		if camera.FieldOfView > 0 and camera.FieldOfView <= 120 then
+			baseFOV = camera.FieldOfView
+		end
 	end
 end))
 
 -- ============================================================
--- STATE & SETTINGS
+-- STATE & AUTO-SAVE SETTINGS
 -- ============================================================
+local DEFAULT_SETTINGS = {
+	Aim = {
+		Enabled = true,
+		ShowAimButton = true,
+		LockUIPositions = false,
+		PlayerAim = true,
+		NPCAim = true,
+		LockPlayer = false,
+		Priority = "Nearest", -- "Nearest" | "Low HP" | "Looking At Me"
+		Mode = "360", -- "360" | "FOV" | "180"
+		TargetPart = "HumanoidRootPart", -- "HumanoidRootPart" | "Head" | "UpperTorso"
+		MaxRange = 1400,
+		Prediction = true,
+		PredictionAmount = 0.13,
+		FOVEnabled = false,
+		FOVRadius = 150,
+		FOVMode = "Center", -- "Center" | "Mouse"
+		TracersEnabled = false,
+	},
+	PvP = {
+		Camlock = false,
+		CamlockSmoothness = 0.35,
+		FastAttack = false,
+		FastAttackDelay = 0.12,
+		AutoBuso = false,
+		AutoKen = false,
+		AutoV3 = false,
+		AutoV4 = false,
+		AntiStun = false,
+		UnbreakableSkills = false,
+		BlacklistZ = false,
+		BlacklistX = false,
+		BlacklistC = false,
+		BlacklistV = false,
+		BlacklistF = false,
+		ComboEnabled = false,
+		ComboDelay = 0.22,
+	},
+	Macro = {
+		Enabled = false,
+		ShowMacroButton = true,
+		SelectedSlot = "Slot 1", -- "Equipped" | "Slot 1" | "Slot 2" | "Slot 3" | "Slot 4"
+		SelectedMove = "Z", -- "Z" | "X" | "C" | "V" | "F" | "M1"
+		Steps = {
+			{ slot = "Slot 1", move = "Z" },
+			{ slot = "Slot 1", move = "X" },
+			{ slot = "Slot 2", move = "Z" },
+			{ slot = "Slot 2", move = "X" },
+		},
+		StepDelay = 0.24,
+		Loop = true,
+		AutoEquipTool = true,
+	},
+	Mobility = {
+		WalkSpeedEnabled = false,
+		WalkSpeed = 28,
+		JumpPowerEnabled = false,
+		JumpPower = 50,
+		FlyEnabled = false,
+		FlySpeed = 65,
+		InfJump = false,
+		Noclip = false,
+		WalkOnWater = false,
+		SoruDistance = 20,
+		AntiAFK = true,
+	},
+	Visuals = {
+		Players = false,
+		NPCs = false,
+		StatsHUD = true,
+		CleanCamera = true,
+		NoCameraShake = true,
+		MuteMusic = false,
+		FPSBoost = false,
+	},
+}
+
+local function deepCopy(tbl)
+	if type(tbl) ~= "table" then return tbl end
+	local out = {}
+	for k, v in pairs(tbl) do
+		out[k] = deepCopy(v)
+	end
+	return out
+end
+
+local function mergeDefaults(target, defaults)
+	for k, v in pairs(defaults) do
+		if type(v) == "table" then
+			if type(target[k]) ~= "table" then
+				target[k] = deepCopy(v)
+			else
+				mergeDefaults(target[k], v)
+			end
+		elseif target[k] == nil then
+			target[k] = v
+		end
+	end
+end
+
+local function loadSavedSettings()
+	local loaded = nil
+	if _G.MMHubSavedSettings and type(_G.MMHubSavedSettings) == "table" then
+		loaded = deepCopy(_G.MMHubSavedSettings)
+	elseif type(isfile) == "function" and type(readfile) == "function" then
+		local ok, raw = pcall(function()
+			if isfile(SAVE_FILE_PATH) then
+				return readfile(SAVE_FILE_PATH)
+			end
+			return nil
+		end)
+		if ok and type(raw) == "string" and #raw > 2 then
+			local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+			if decOk and type(decoded) == "table" then
+				loaded = decoded
+			end
+		end
+	end
+
+	local merged = deepCopy(DEFAULT_SETTINGS)
+	if loaded then
+		mergeDefaults(merged, loaded)
+	end
+	return merged
+end
+
 _G.MMHub = {
-	Settings = {
-		Aim = {
-			Enabled = true,
-			ShowAimButton = true,
-			LockUIPositions = false,
-			PlayerAim = true,
-			NPCAim = true,
-			LockPlayer = false,
-			Priority = "Nearest", -- "Nearest" | "Low HP" | "Looking At Me"
-			Mode = "360", -- "360" | "FOV" | "180"
-			TargetPart = "HumanoidRootPart", -- "HumanoidRootPart" | "Head" | "UpperTorso"
-			MaxRange = 1400,
-			Prediction = true,
-			PredictionAmount = 0.13,
-			FOVEnabled = false,
-			FOVRadius = 150,
-			FOVMode = "Center", -- "Center" | "Mouse"
-			TracersEnabled = false,
-		},
-		PvP = {
-			Camlock = false,
-			CamlockSmoothness = 0.35,
-			FastAttack = false,
-			FastAttackDelay = 0.12,
-			AutoBuso = false,
-			AutoKen = false,
-			ComboEnabled = false,
-			ComboDelay = 0.22,
-		},
-		Macro = {
-			Enabled = false,
-			ShowMacroButton = true,
-			Preset = "Z-X-C-V", -- "Z-X-C-V" | "Z-X-C" | "1-2-3-4" | "F-Z-X-C"
-			StepDelay = 0.22,
-			Loop = true,
-			AutoEquipTool = true,
-		},
-		Mobility = {
-			WalkSpeedEnabled = false,
-			WalkSpeed = 16,
-			JumpPowerEnabled = false,
-			JumpPower = 50,
-			InfJump = false,
-			Noclip = false,
-			WalkOnWater = false,
-			SoruDistance = 20,
-			AntiAFK = true,
-		},
-		ESP = {
-			Players = false,
-			NPCs = false,
-			StatsHUD = true,
-		},
-	}
+	Settings = loadSavedSettings()
 }
 _G.DarlingX = _G.MMHub
 _G.DarlingHub = _G.MMHub
 
 local S = _G.MMHub.Settings
 
+local function saveSettings()
+	pcall(function()
+		_G.MMHubSavedSettings = deepCopy(S)
+		if type(writefile) == "function" then
+			writefile(SAVE_FILE_PATH, HttpService:JSONEncode(S))
+		end
+	end)
+end
+
 -- ============================================================
--- FAST INPUT & UTILITY HELPERS
+-- FAST INPUT, SKILLS & UTILITY HELPERS
 -- ============================================================
+local KEY_MAP = {
+	Z = Enum.KeyCode.Z,
+	X = Enum.KeyCode.X,
+	C = Enum.KeyCode.C,
+	V = Enum.KeyCode.V,
+	F = Enum.KeyCode.F,
+	T = Enum.KeyCode.T,
+	Y = Enum.KeyCode.Y,
+}
+
+local function isSkillBlacklisted(moveName)
+	if moveName == "Z" then return S.PvP.BlacklistZ == true end
+	if moveName == "X" then return S.PvP.BlacklistX == true end
+	if moveName == "C" then return S.PvP.BlacklistC == true end
+	if moveName == "V" then return S.PvP.BlacklistV == true end
+	if moveName == "F" then return S.PvP.BlacklistF == true end
+	return false
+end
+
 local function ConnectButton(button, callback)
 	if not button or not callback then return end
 	pcall(function()
@@ -215,7 +322,7 @@ local function makeDraggable(guiObj, onTap)
 end
 
 local function pressKey(keyCode)
-	if not VirtualInputManager then return end
+	if not VirtualInputManager or not keyCode then return end
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
 		task.wait(0.02)
@@ -233,25 +340,58 @@ local function clickCenter()
 	end)
 end
 
-local MACRO_PRESETS = {
-	["Z-X-C-V"] = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V },
-	["Z-X-C"]   = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C },
-	["1-2-3-4"] = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four },
-	["F-Z-X-C"] = { Enum.KeyCode.F, Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C },
-}
-
-local function equipFirstToolIfNeeded()
-	if not S.Macro.AutoEquipTool or not lp then return end
-	local char = lp.Character
-	if not char then return end
-	if char:FindFirstChildOfClass("Tool") then return end
+local function getBackpackTools()
+	local list = {}
+	if not lp then return list end
 	local bp = lp:FindFirstChildOfClass("Backpack")
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if bp and hum then
-		local firstTool = bp:FindFirstChildOfClass("Tool")
-		if firstTool then
-			pcall(function() hum:EquipTool(firstTool) end)
+	if bp then
+		for _, item in ipairs(bp:GetChildren()) do
+			if item:IsA("Tool") then
+				table.insert(list, item)
+			end
 		end
+	end
+	local char = lp.Character
+	if char then
+		for _, item in ipairs(char:GetChildren()) do
+			if item:IsA("Tool") then
+				local exists = false
+				for _, t in ipairs(list) do
+					if t == item then exists = true break end
+				end
+				if not exists then table.insert(list, item) end
+			end
+		end
+	end
+	return list
+end
+
+local function equipSlot(slotName)
+	if not lp or not slotName or slotName == "Equipped" then return end
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum then return end
+
+	local slotNum = tonumber(slotName:match("Slot%s*(%d+)"))
+	if not slotNum then return end
+
+	local tools = getBackpackTools()
+	local targetTool = tools[slotNum]
+	if targetTool and targetTool.Parent ~= char then
+		pcall(function() hum:EquipTool(targetTool) end)
+		task.wait(0.05)
+	end
+end
+
+local function executeMove(moveName)
+	if not moveName or isSkillBlacklisted(moveName) then return end
+	if moveName == "M1" then
+		local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
+		if tool then pcall(function() tool:Activate() end) end
+		clickCenter()
+	else
+		local kc = KEY_MAP[moveName]
+		if kc then pressKey(kc) end
 	end
 end
 
@@ -325,6 +465,78 @@ local function serverHop()
 		end
 	end
 	pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+end
+
+-- ============================================================
+-- CLEAN CAMERA, MUSIC & FPS BOOST HELPERS
+-- ============================================================
+local savedVolumes = {}
+local fpsBoostApplied = false
+
+local function applyCleanCamera()
+	if not S.Visuals.CleanCamera then return end
+	pcall(function()
+		if camera and baseFOV > 0 then
+			camera.FieldOfView = baseFOV
+		end
+		for _, inst in ipairs(Lighting:GetChildren()) do
+			if inst:IsA("BlurEffect") or inst:IsA("DepthOfFieldEffect") then
+				inst.Enabled = false
+			end
+		end
+		if camera then
+			for _, inst in ipairs(camera:GetChildren()) do
+				if inst:IsA("BlurEffect") or inst:IsA("DepthOfFieldEffect") then
+					inst.Enabled = false
+				end
+			end
+		end
+	end)
+end
+
+local function applyMuteMusic(mute)
+	pcall(function()
+		local containers = { SoundService, Workspace }
+		for _, root in ipairs(containers) do
+			for _, snd in ipairs(root:GetDescendants()) do
+				if snd:IsA("Sound") then
+					local n = snd.Name:lower()
+					local isMusic = n:find("music") or n:find("bgm") or n:find("theme") or n:find("ambience") or n:find("ambient") or (snd.Parent == SoundService)
+					if mute and isMusic then
+						if savedVolumes[snd] == nil then
+							savedVolumes[snd] = snd.Volume
+						end
+						snd.Volume = 0
+					elseif (not mute) and savedVolumes[snd] ~= nil then
+						snd.Volume = savedVolumes[snd]
+						savedVolumes[snd] = nil
+					end
+				end
+			end
+		end
+	end)
+end
+
+local function applyFPSBoost(enabled)
+	if not enabled or fpsBoostApplied then return end
+	fpsBoostApplied = true
+	pcall(function()
+		Lighting.GlobalShadows = false
+		Lighting.FogEnd = 1e6
+		for _, inst in ipairs(Lighting:GetChildren()) do
+			if inst:IsA("PostEffect") or inst:IsA("Atmosphere") then
+				inst.Enabled = false
+			end
+		end
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("BasePart") then
+				obj.Material = Enum.Material.SmoothPlastic
+				obj.Reflectance = 0
+			elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+				obj.Enabled = false
+			end
+		end
+	end)
 end
 
 -- ============================================================
@@ -698,7 +910,7 @@ StatsHud.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
 StatsHud.BackgroundTransparency = 0.22
 StatsHud.Active = true
 StatsHud.ZIndex = 110
-StatsHud.Visible = S.ESP.StatsHUD == true
+StatsHud.Visible = S.Visuals.StatsHUD == true
 Instance.new("UICorner", StatsHud).CornerRadius = UDim.new(0, 8)
 local statsStroke = Instance.new("UIStroke", StatsHud); statsStroke.Thickness = 1; statsStroke.Transparency = 0.35; registerStroke(statsStroke)
 
@@ -714,7 +926,7 @@ StatsHudLbl.ZIndex = 111
 
 makeDraggable(StatsHud, nil)
 
--- FOV Circle & 2D Tracer
+-- FOV Circle & Clean Tracer Line (Drawing API if available, otherwise compact non-blocking line)
 local FOVCircle = Instance.new("Frame", ScreenGui)
 FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
 FOVCircle.BackgroundTransparency = 1
@@ -724,16 +936,54 @@ FOVCircle.ZIndex = 20
 Instance.new("UICorner", FOVCircle).CornerRadius = UDim.new(1, 0)
 local fovStroke = Instance.new("UIStroke", FOVCircle); fovStroke.Thickness = 2; fovStroke.Transparency = 0.2; registerStroke(fovStroke)
 
-local TracerLine = Instance.new("Frame", ScreenGui)
-TracerLine.AnchorPoint = Vector2.new(0.5, 0.5)
-TracerLine.Size = UDim2.new(0, 0, 0, 2)
-TracerLine.BorderSizePixel = 0
-TracerLine.Visible = false
-TracerLine.Active = false
-TracerLine.ZIndex = 19
-registerFill(TracerLine)
+local drawTracer = nil
+if type(Drawing) == "table" and type(Drawing.new) == "function" then
+	pcall(function()
+		local line = Drawing.new("Line")
+		line.Thickness = 2
+		line.Visible = false
+		drawTracer = line
+	end)
+end
 
--- Floating Draggable Aimbot Button
+local TracerFallback = Instance.new("Frame", ScreenGui)
+TracerFallback.AnchorPoint = Vector2.new(0.5, 0.5)
+TracerFallback.Size = UDim2.new(0, 0, 0, 2)
+TracerFallback.BorderSizePixel = 0
+TracerFallback.Visible = false
+TracerFallback.Active = false
+TracerFallback.ZIndex = 19
+registerFill(TracerFallback)
+
+local function setTracerVisible(vis, p1, p2)
+	if drawTracer then
+		if vis and p1 and p2 then
+			drawTracer.From = p1
+			drawTracer.To = p2
+			drawTracer.Color = CurrentAccent
+			drawTracer.Visible = true
+		else
+			drawTracer.Visible = false
+		end
+		TracerFallback.Visible = false
+	else
+		if vis and p1 and p2 then
+			local delta = p2 - p1
+			if delta.Magnitude > 4 and delta.Magnitude < 2500 then
+				TracerFallback.Visible = true
+				TracerFallback.Size = UDim2.new(0, delta.Magnitude, 0, 2)
+				TracerFallback.Position = UDim2.new(0, (p1.X + p2.X) * 0.5, 0, (p1.Y + p2.Y) * 0.5)
+				TracerFallback.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+			else
+				TracerFallback.Visible = false
+			end
+		else
+			TracerFallback.Visible = false
+		end
+	end
+end
+
+-- Floating Draggable Aimbot & Macro Buttons
 local MobileAimBtn = Instance.new("TextButton", ScreenGui)
 MobileAimBtn.Name = "MMHub_MobileAimBtn"
 MobileAimBtn.Size = UDim2.new(0, 82, 0, 30)
@@ -750,7 +1000,6 @@ MobileAimBtn.ZIndex = 120
 Instance.new("UICorner", MobileAimBtn).CornerRadius = UDim.new(0, 8)
 local mobAimStroke = Instance.new("UIStroke", MobileAimBtn); mobAimStroke.Thickness = 1.2; registerStroke(mobAimStroke)
 
--- Floating Draggable Macro Button
 local MobileMacroBtn = Instance.new("TextButton", ScreenGui)
 MobileMacroBtn.Name = "MMHub_MobileMacroBtn"
 MobileMacroBtn.Size = UDim2.new(0, 82, 0, 30)
@@ -770,6 +1019,7 @@ local mobMacroStroke = Instance.new("UIStroke", MobileMacroBtn); mobMacroStroke.
 local AimbotToggleSync = nil
 local MacroToggleSync = nil
 local StatsHudToggleSync = nil
+local FlyToggleSync = nil
 
 local function syncFloatingButtons()
 	MobileAimBtn.Visible = S.Aim.ShowAimButton == true
@@ -784,22 +1034,26 @@ local function syncFloatingButtons()
 	MobileMacroBtn.BackgroundColor3 = macroActive and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
 	if MacroToggleSync then MacroToggleSync(macroActive, false) end
 
-	local hudActive = S.ESP.StatsHUD == true
+	local hudActive = S.Visuals.StatsHUD == true
 	StatsHud.Visible = hudActive
 	if StatsHudToggleSync then StatsHudToggleSync(hudActive, false) end
+
+	if FlyToggleSync then FlyToggleSync(S.Mobility.FlyEnabled == true, false) end
 end
 
 local function toggleAimbot()
 	S.Aim.Enabled = not S.Aim.Enabled
 	if S.Aim.Enabled then ensureSilentHook() end
+	saveSettings()
 	syncFloatingButtons()
 	Notify("Aimbot", S.Aim.Enabled and "Aimbot enabled" or "Aimbot disabled", 1.2)
 end
 
 local function toggleMacro()
 	S.Macro.Enabled = not S.Macro.Enabled
+	saveSettings()
 	syncFloatingButtons()
-	Notify("Macro", S.Macro.Enabled and ("Running " .. S.Macro.Preset) or "Macro stopped", 1.2)
+	Notify("Macro", S.Macro.Enabled and "Custom macro running" or "Macro stopped", 1.2)
 end
 
 makeDraggable(MobileAimBtn, toggleAimbot)
@@ -820,8 +1074,8 @@ local rStroke = Instance.new("UIStroke", ReopenBtn); rStroke.Thickness = 1.6; re
 
 -- Main Window (fixed initial scale so screen never pulses/zooms)
 local Main = Instance.new("Frame", ScreenGui)
-Main.Size = UDim2.new(0, 440, 0, 295)
-Main.Position = UDim2.new(0.5, -220, 0.5, -147)
+Main.Size = UDim2.new(0, 446, 0, 300)
+Main.Position = UDim2.new(0.5, -223, 0.5, -150)
 Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
 Main.BackgroundTransparency = 0.14
 Main.BorderSizePixel = 0
@@ -833,7 +1087,7 @@ local mainStroke = Instance.new("UIStroke", Main); mainStroke.Thickness = 1.2; m
 local MainScale = Instance.new("UIScale", Main)
 do
 	local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	MainScale.Scale = math.clamp(math.min((vp.X - 24) / 440, (vp.Y - 24) / 295), 0.65, 1.0)
+	MainScale.Scale = math.clamp(math.min((vp.X - 24) / 446, (vp.Y - 24) / 300), 0.65, 1.0)
 end
 
 -- Header
@@ -855,8 +1109,8 @@ TitleLbl.Font = Enum.Font.GothamBold; TitleLbl.TextSize = 13; TitleLbl.TextColor
 TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
-SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 220, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Mobile Blox Fruits PvP"
+SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Auto-Save Enabled"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -880,6 +1134,9 @@ end)
 
 makeHdrBtn("X", -28, Color3.fromRGB(255, 80, 80), function()
 	IsScriptRunning = false
+	saveSettings()
+	setTracerVisible(false)
+	if drawTracer then pcall(function() drawTracer:Remove() end) end
 	for _, c in ipairs(ActiveConnections) do pcall(function() c:Disconnect() end) end
 	pcall(function() ScreenGui:Destroy() end)
 end)
@@ -1019,7 +1276,7 @@ local function addButton(card, text, cb)
 end
 
 local function addToggle(card, title, desc, default, cb)
-	local state = default or false
+	local state = default == true
 	local row = Instance.new("TextButton", card)
 	row.Size = UDim2.new(1, 0, 0, desc and 35 or 27)
 	row.BackgroundColor3 = Color3.fromRGB(20, 17, 30); row.BackgroundTransparency = 0.55
@@ -1056,9 +1313,10 @@ local function addToggle(card, title, desc, default, cb)
 		sw.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(34, 30, 48)
 		knob.Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 		if runCb and cb then pcall(cb, state) end
+		if runCb then saveSettings() end
 	end
 
-	table.insert(ResetCallbacks, function() apply(default or false, true) end)
+	table.insert(ResetCallbacks, function() apply(default == true, true) end)
 	ConnectButton(row, function() apply(not state, true) end)
 	return row, apply
 end
@@ -1095,6 +1353,7 @@ local function addSlider(card, title, minV, maxV, defaultV, stepV, cb)
 		fill.Size = UDim2.new((val - minV) / (maxV - minV), 0, 1, 0)
 		vLbl.Text = tostring(val)
 		if runCb and cb then pcall(cb, val) end
+		if runCb then saveSettings() end
 	end
 
 	local draggingSlider = false
@@ -1120,7 +1379,7 @@ local function addSlider(card, title, minV, maxV, defaultV, stepV, cb)
 	end)
 
 	table.insert(ResetCallbacks, function() setVal(defaultV or minV, true) end)
-	return box
+	return box, setVal
 end
 
 local function addChoice(card, label, options, defaultIdx, cb)
@@ -1144,11 +1403,12 @@ local function addChoice(card, label, options, defaultIdx, cb)
 		idx = ((nextIdx - 1) % #options) + 1
 		v.Text = tostring(options[idx]) .. " ›"
 		if runCb and cb then pcall(cb, options[idx], idx) end
+		if runCb then saveSettings() end
 	end
 
 	table.insert(ResetCallbacks, function() setIdx(defaultIdx or 1, true) end)
 	ConnectButton(row, function() setIdx(idx + 1, true) end)
-	return row
+	return row, setIdx
 end
 
 -- ============================================================
@@ -1194,67 +1454,84 @@ end
 -- AIMBOT
 do
 	local c0 = createCard(Pages.Aimbot, "Aimbot & Floating Controls")
-	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", true, function(s)
+	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", S.Aim.Enabled, function(s)
 		S.Aim.Enabled = s
 		if s then ensureSilentHook() end
 		syncFloatingButtons()
 	end)
 	AimbotToggleSync = applyAimbotToggle
 
-	addToggle(c0, "Show Aim Button", "Display floating AIM button on screen", true, function(s)
+	addToggle(c0, "Show Aim Button", "Display floating AIM button on screen", S.Aim.ShowAimButton, function(s)
 		S.Aim.ShowAimButton = s
 		syncFloatingButtons()
 	end)
 
-	addToggle(c0, "Lock UI Positions", "Lock or unlock dragging on floating buttons", false, function(s)
+	addToggle(c0, "Lock UI Positions", "Lock or unlock dragging on floating buttons", S.Aim.LockUIPositions, function(s)
 		S.Aim.LockUIPositions = s
 		Notify("UI Lock", s and "Floating buttons locked" or "Floating buttons unlocked", 1.2)
 	end)
 
 	local c1 = createCard(Pages.Aimbot, "Targeting & Prediction")
-	addToggle(c1, "Player Aim", "Target enemy players", true, function(s) S.Aim.PlayerAim = s end)
-	addToggle(c1, "NPC Aim", "Target mobs and bosses", true, function(s) S.Aim.NPCAim = s end)
-	addToggle(c1, "Lock Player", "Keep lock on current enemy player", false, function(s)
+	addToggle(c1, "Player Aim", "Target enemy players", S.Aim.PlayerAim, function(s) S.Aim.PlayerAim = s end)
+	addToggle(c1, "NPC Aim", "Target mobs and bosses", S.Aim.NPCAim, function(s) S.Aim.NPCAim = s end)
+	addToggle(c1, "Lock Player", "Keep lock on current enemy player", S.Aim.LockPlayer, function(s)
 		S.Aim.LockPlayer = s
 		if not s then LockedPlayer = nil end
 	end)
 	addChoice(c1, "Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(v) S.Aim.Priority = v end)
 	addChoice(c1, "Aim Mode", { "360", "FOV", "180" }, 1, function(v) S.Aim.Mode = v end)
 	addChoice(c1, "Hitbox", { "HumanoidRootPart", "Head", "UpperTorso" }, 1, function(v) S.Aim.TargetPart = v end)
-	addSlider(c1, "Max Range", 100, 3000, 1400, 50, function(v) S.Aim.MaxRange = v end)
-	addToggle(c1, "Velocity Prediction", "Lead moving targets using velocity & ping", true, function(s) S.Aim.Prediction = s end)
-	addSlider(c1, "Prediction Factor", 5, 30, 13, 1, function(v) S.Aim.PredictionAmount = v / 100 end)
+	addSlider(c1, "Max Range", 100, 3000, S.Aim.MaxRange, 50, function(v) S.Aim.MaxRange = v end)
+	addToggle(c1, "Velocity Prediction", "Lead moving targets using velocity & ping", S.Aim.Prediction, function(s) S.Aim.Prediction = s end)
+	addSlider(c1, "Prediction Factor", 5, 30, math.floor((S.Aim.PredictionAmount or 0.13) * 100 + 0.5), 1, function(v) S.Aim.PredictionAmount = v / 100 end)
 
 	local c2 = createCard(Pages.Aimbot, "FOV & Tracers")
-	addToggle(c2, "Show FOV Circle", "Draw aim radius circle", false, function(s) S.Aim.FOVEnabled = s end)
-	addSlider(c2, "FOV Radius", 30, 450, 150, 5, function(v) S.Aim.FOVRadius = v end)
+	addToggle(c2, "Show FOV Circle", "Draw aim radius circle", S.Aim.FOVEnabled, function(s) S.Aim.FOVEnabled = s end)
+	addSlider(c2, "FOV Radius", 30, 450, S.Aim.FOVRadius, 5, function(v) S.Aim.FOVRadius = v end)
 	addChoice(c2, "FOV Origin", { "Center", "Mouse" }, 1, function(v) S.Aim.FOVMode = v end)
-	addToggle(c2, "2D Target Tracer", "Draw line to active target", false, function(s) S.Aim.TracersEnabled = s end)
+	addToggle(c2, "2D Target Tracer", "Draw line to active target", S.Aim.TracersEnabled, function(s)
+		S.Aim.TracersEnabled = s
+		if not s then setTracerVisible(false) end
+	end)
 end
 
--- PVP
+-- PVP (AUTO V3, AUTO V4, ANTI-STUN, UNBREAKABLE SKILLS, SKILLS BLACKLIST)
 do
-	local c1 = createCard(Pages.PvP, "Combat & Haki")
-	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", false, function(s) S.PvP.Camlock = s end)
-	addSlider(c1, "Camlock Smoothness", 5, 100, 35, 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
-	addToggle(c1, "Fast Attack", "Rapid tool activation & M1 loop", false, function(s) S.PvP.FastAttack = s end)
-	addSlider(c1, "Attack Delay (ms)", 60, 400, 120, 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
-	addToggle(c1, "Auto Buso Haki", "Keep Armament Haki active", false, function(s) S.PvP.AutoBuso = s end)
-	addToggle(c1, "Auto Observation", "Keep Ken/Observation active", false, function(s) S.PvP.AutoKen = s end)
+	local c1 = createCard(Pages.PvP, "Combat & Race")
+	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", S.PvP.Camlock, function(s) S.PvP.Camlock = s end)
+	addSlider(c1, "Camlock Smoothness", 5, 100, math.floor((S.PvP.CamlockSmoothness or 0.35) * 100 + 0.5), 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
+	addToggle(c1, "Fast Attack", "Rapid tool activation & M1 loop", S.PvP.FastAttack, function(s) S.PvP.FastAttack = s end)
+	addSlider(c1, "Attack Delay (ms)", 60, 400, math.floor((S.PvP.FastAttackDelay or 0.12) * 1000 + 0.5), 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
+	addToggle(c1, "Auto Buso Haki", "Keep Armament Haki active", S.PvP.AutoBuso, function(s) S.PvP.AutoBuso = s end)
+	addToggle(c1, "Auto Observation", "Keep Ken/Observation active", S.PvP.AutoKen, function(s) S.PvP.AutoKen = s end)
+	addToggle(c1, "Auto V3", "Automatically trigger Race V3 ability", S.PvP.AutoV3, function(s) S.PvP.AutoV3 = s end)
+	addToggle(c1, "Auto V4", "Automatically trigger Race V4 awakening", S.PvP.AutoV4, function(s) S.PvP.AutoV4 = s end)
+
+	local cProt = createCard(Pages.PvP, "Protection & Skills Blacklist")
+	addToggle(cProt, "Anti-Stun", "Prevents stun & restores movement/states", S.PvP.AntiStun, function(s) S.PvP.AntiStun = s end)
+	addToggle(cProt, "Unbreakable Skills", "Keeps character & skill states unbroken", S.PvP.UnbreakableSkills, function(s) S.PvP.UnbreakableSkills = s end)
+	addToggle(cProt, "Blacklist Z", "Skip Z move in macros & combos", S.PvP.BlacklistZ, function(s) S.PvP.BlacklistZ = s end)
+	addToggle(cProt, "Blacklist X", "Skip X move in macros & combos", S.PvP.BlacklistX, function(s) S.PvP.BlacklistX = s end)
+	addToggle(cProt, "Blacklist C", "Skip C move in macros & combos", S.PvP.BlacklistC, function(s) S.PvP.BlacklistC = s end)
+	addToggle(cProt, "Blacklist V", "Skip V move in macros & combos", S.PvP.BlacklistV, function(s) S.PvP.BlacklistV = s end)
+	addToggle(cProt, "Blacklist F", "Skip F move in macros & combos", S.PvP.BlacklistF, function(s) S.PvP.BlacklistF = s end)
 
 	local c2 = createCard(Pages.PvP, "Quick Combo (Z - X - C)")
-	addToggle(c2, "Auto Z-X-C Combo", "Cycles Z, X, C on equipped weapon", false, function(s) S.PvP.ComboEnabled = s end)
-	addSlider(c2, "Skill Delay (ms)", 100, 800, 220, 20, function(v) S.PvP.ComboDelay = v / 1000 end)
+	addToggle(c2, "Auto Z-X-C Combo", "Cycles non-blacklisted Z, X, C skills", S.PvP.ComboEnabled, function(s) S.PvP.ComboEnabled = s end)
+	addSlider(c2, "Skill Delay (ms)", 100, 800, math.floor((S.PvP.ComboDelay or 0.22) * 1000 + 0.5), 20, function(v) S.PvP.ComboDelay = v / 1000 end)
 	addButton(c2, "Run Z-X-C Combo Once", function()
-		for _, k in ipairs({ Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C }) do
+		for _, kName in ipairs({ "Z", "X", "C" }) do
 			if not IsScriptRunning then break end
-			pressKey(k)
-			task.wait(S.PvP.ComboDelay)
+			if not isSkillBlacklisted(kName) then
+				pressKey(KEY_MAP[kName])
+				task.wait(S.PvP.ComboDelay)
+			end
 		end
 	end)
 
+	-- Auto Haki, Auto V3 & Auto V4 loop
 	task.spawn(function()
-		local lastBuso, lastKen = 0, 0
+		local lastBuso, lastKen, lastV3, lastV4 = 0, 0, 0, 0
 		while IsScriptRunning do
 			pcall(function()
 				local char = lp and lp.Character
@@ -1281,11 +1558,26 @@ do
 						pressKey(Enum.KeyCode.E)
 					end
 				end
+
+				if S.PvP.AutoV3 and now - lastV3 >= 6.0 then
+					lastV3 = now
+					local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+					if commE then pcall(function() commE:FireServer("ActivateAbility") end) end
+					pressKey(Enum.KeyCode.T)
+				end
+
+				if S.PvP.AutoV4 and now - lastV4 >= 6.5 then
+					lastV4 = now
+					local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+					if commE then pcall(function() commE:FireServer("Awaken", true) end) end
+					pressKey(Enum.KeyCode.Y)
+				end
 			end)
 			task.wait(0.45)
 		end
 	end)
 
+	-- Fast attack loop
 	task.spawn(function()
 		while IsScriptRunning do
 			if S.PvP.FastAttack then
@@ -1304,17 +1596,21 @@ do
 		end
 	end)
 
+	-- Combo loop
 	task.spawn(function()
-		local keys = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C }
+		local keys = { "Z", "X", "C" }
 		local idx = 1
 		while IsScriptRunning do
 			if S.PvP.ComboEnabled then
 				local char = lp and lp.Character
-				if char and char:FindFirstChildOfClass("Tool") then
-					pressKey(keys[idx])
-					idx = (idx % #keys) + 1
+				local kName = keys[idx]
+				idx = (idx % #keys) + 1
+				if char and char:FindFirstChildOfClass("Tool") and not isSkillBlacklisted(kName) then
+					pressKey(KEY_MAP[kName])
+					task.wait(S.PvP.ComboDelay)
+				else
+					task.wait(0.08)
 				end
-				task.wait(S.PvP.ComboDelay)
 			else
 				task.wait(0.2)
 			end
@@ -1322,58 +1618,100 @@ do
 	end)
 end
 
--- MACRO TAB
+-- MACRO TAB (CUSTOM WEAPON SLOT + MOVE STEP BUILDER)
 do
-	local c1 = createCard(Pages.Macro, "Macro Sequence")
-	local _, applyMacroToggle = addToggle(c1, "Enable Macro", "Run key sequence on loop or once", false, function(s)
+	local c1 = createCard(Pages.Macro, "Custom Macro Builder")
+	local _, applyMacroToggle = addToggle(c1, "Enable Macro", "Run custom weapon & move steps", S.Macro.Enabled, function(s)
 		S.Macro.Enabled = s
 		syncFloatingButtons()
 	end)
 	MacroToggleSync = applyMacroToggle
 
-	addToggle(c1, "Show Macro Button", "Display floating MACRO button on screen", true, function(s)
+	addToggle(c1, "Show Macro Button", "Display floating MACRO button on screen", S.Macro.ShowMacroButton, function(s)
 		S.Macro.ShowMacroButton = s
 		syncFloatingButtons()
 	end)
 
-	addChoice(c1, "Key Sequence", { "Z-X-C-V", "Z-X-C", "1-2-3-4", "F-Z-X-C" }, 1, function(v)
-		S.Macro.Preset = v
+	addChoice(c1, "Weapon Slot", { "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Equipped" }, 1, function(v)
+		S.Macro.SelectedSlot = v
 	end)
 
-	addSlider(c1, "Step Delay (ms)", 80, 900, 220, 20, function(v)
-		S.Macro.StepDelay = v / 1000
+	addChoice(c1, "Move Key", { "Z", "X", "C", "V", "F", "M1" }, 1, function(v)
+		S.Macro.SelectedMove = v
 	end)
 
-	addToggle(c1, "Loop Sequence", "Repeat macro continuously while enabled", true, function(s)
-		S.Macro.Loop = s
+	local seqSummaryLbl = Instance.new("TextLabel", c1)
+	seqSummaryLbl.Size = UDim2.new(1, 0, 0, 26); seqSummaryLbl.BackgroundTransparency = 1
+	seqSummaryLbl.TextWrapped = true; seqSummaryLbl.TextXAlignment = Enum.TextXAlignment.Left
+	seqSummaryLbl.Font = Enum.Font.Gotham; seqSummaryLbl.TextSize = 8.5; seqSummaryLbl.TextColor3 = Color3.fromRGB(205, 200, 225)
+
+	local function refreshMacroSummary()
+		if type(S.Macro.Steps) ~= "table" or #S.Macro.Steps == 0 then
+			seqSummaryLbl.Text = "Steps (0): Empty"
+			return
+		end
+		local parts = {}
+		for _, st in ipairs(S.Macro.Steps) do
+			table.insert(parts, tostring(st.slot) .. ":" .. tostring(st.move))
+		end
+		seqSummaryLbl.Text = string.format("Steps (%d): %s", #S.Macro.Steps, table.concat(parts, " -> "))
+	end
+	refreshMacroSummary()
+
+	addButton(c1, "+ Add Step (Weapon + Move)", function()
+		if type(S.Macro.Steps) ~= "table" then S.Macro.Steps = {} end
+		table.insert(S.Macro.Steps, {
+			slot = S.Macro.SelectedSlot or "Slot 1",
+			move = S.Macro.SelectedMove or "Z",
+		})
+		refreshMacroSummary()
+		saveSettings()
+		Notify("Macro", "Added " .. tostring(S.Macro.SelectedSlot) .. " " .. tostring(S.Macro.SelectedMove), 1.1)
 	end)
 
-	addToggle(c1, "Auto-Equip Tool", "Equip first tool from backpack if unarmed", true, function(s)
-		S.Macro.AutoEquipTool = s
-	end)
-
-	addButton(c1, "Run Sequence Once", function()
-		equipFirstToolIfNeeded()
-		local seq = MACRO_PRESETS[S.Macro.Preset] or MACRO_PRESETS["Z-X-C-V"]
-		for _, key in ipairs(seq) do
-			if not IsScriptRunning then break end
-			pressKey(key)
-			task.wait(S.Macro.StepDelay)
+	addButton(c1, "Undo Last Step", function()
+		if type(S.Macro.Steps) == "table" and #S.Macro.Steps > 0 then
+			table.remove(S.Macro.Steps)
+			refreshMacroSummary()
+			saveSettings()
 		end
 	end)
+
+	addButton(c1, "Clear All Steps", function()
+		S.Macro.Steps = {}
+		refreshMacroSummary()
+		saveSettings()
+	end)
+
+	local c2 = createCard(Pages.Macro, "Macro Playback")
+	addSlider(c2, "Step Delay (ms)", 80, 900, math.floor((S.Macro.StepDelay or 0.24) * 1000 + 0.5), 20, function(v)
+		S.Macro.StepDelay = v / 1000
+	end)
+	addToggle(c2, "Loop Sequence", "Repeat custom macro continuously", S.Macro.Loop, function(s) S.Macro.Loop = s end)
+	addToggle(c2, "Auto-Equip Tool", "Equip first tool if unarmed", S.Macro.AutoEquipTool, function(s) S.Macro.AutoEquipTool = s end)
+
+	local function runCustomSequenceOnce()
+		if type(S.Macro.Steps) ~= "table" or #S.Macro.Steps == 0 then return end
+		if S.Macro.AutoEquipTool and lp and lp.Character and not lp.Character:FindFirstChildOfClass("Tool") then
+			equipSlot("Slot 1")
+		end
+		for _, step in ipairs(S.Macro.Steps) do
+			if not IsScriptRunning then break end
+			equipSlot(step.slot)
+			executeMove(step.move)
+			task.wait(S.Macro.StepDelay)
+		end
+	end
+
+	addButton(c2, "Run Custom Macro Once", runCustomSequenceOnce)
 
 	task.spawn(function()
 		while IsScriptRunning do
 			if S.Macro.Enabled then
-				equipFirstToolIfNeeded()
-				local seq = MACRO_PRESETS[S.Macro.Preset] or MACRO_PRESETS["Z-X-C-V"]
-				for _, key in ipairs(seq) do
-					if not IsScriptRunning or not S.Macro.Enabled then break end
-					pressKey(key)
-					task.wait(S.Macro.StepDelay)
-				end
+				runCustomSequenceOnce()
 				if not S.Macro.Loop then
 					S.Macro.Enabled = false
+					saveSettings()
 					syncFloatingButtons()
 					task.wait(0.2)
 				end
@@ -1384,27 +1722,32 @@ do
 	end)
 end
 
--- MOBILITY
+-- MOBILITY (KEEPS NORMAL SPEED BY DEFAULT + FLY)
 do
-	local c = createCard(Pages.Mobility, "Movement & Soru")
-	addToggle(c, "Custom WalkSpeed", "Override walk speed", false, function(s) S.Mobility.WalkSpeedEnabled = s end)
-	addSlider(c, "WalkSpeed", 16, 250, 16, 2, function(v) S.Mobility.WalkSpeed = v end)
-	addToggle(c, "Custom JumpPower", "Override jump power", false, function(s) S.Mobility.JumpPowerEnabled = s end)
-	addSlider(c, "JumpPower", 50, 300, 50, 5, function(v) S.Mobility.JumpPower = v end)
-	addSlider(c, "Soru Dash Distance", 10, 80, 20, 5, function(v) S.Mobility.SoruDistance = v end)
+	local c = createCard(Pages.Mobility, "Movement, Fly & Soru")
+	addToggle(c, "Custom WalkSpeed", "Off = normal game speed", S.Mobility.WalkSpeedEnabled, function(s) S.Mobility.WalkSpeedEnabled = s end)
+	addSlider(c, "WalkSpeed", 16, 250, S.Mobility.WalkSpeed, 2, function(v) S.Mobility.WalkSpeed = v end)
+	addToggle(c, "Custom JumpPower", "Off = normal jump power", S.Mobility.JumpPowerEnabled, function(s) S.Mobility.JumpPowerEnabled = s end)
+	addSlider(c, "JumpPower", 50, 300, S.Mobility.JumpPower, 5, function(v) S.Mobility.JumpPower = v end)
+
+	local _, applyFlyToggle = addToggle(c, "Fly", "Fly with mobile joystick or WASD", S.Mobility.FlyEnabled, function(s) S.Mobility.FlyEnabled = s end)
+	FlyToggleSync = applyFlyToggle
+	addSlider(c, "Fly Speed", 15, 220, S.Mobility.FlySpeed, 5, function(v) S.Mobility.FlySpeed = v end)
+
+	addSlider(c, "Soru Dash Distance", 10, 80, S.Mobility.SoruDistance, 5, function(v) S.Mobility.SoruDistance = v end)
 	addButton(c, "Soru Dash Forward", function()
 		local root = getRoot(lp and lp.Character)
 		if root then
 			root.CFrame = root.CFrame + (root.CFrame.LookVector * S.Mobility.SoruDistance)
 		end
 	end)
-	addToggle(c, "Infinite Jump", "Jump mid-air", false, function(s) S.Mobility.InfJump = s end)
-	addToggle(c, "Noclip", "Pass through walls", false, function(s) S.Mobility.Noclip = s end)
-	addToggle(c, "Walk on Water", "Platform on sea level", false, function(s) S.Mobility.WalkOnWater = s end)
-	addToggle(c, "Anti-AFK", "Prevent idle kick", true, function(s) S.Mobility.AntiAFK = s end)
+	addToggle(c, "Infinite Jump", "Jump mid-air", S.Mobility.InfJump, function(s) S.Mobility.InfJump = s end)
+	addToggle(c, "Noclip", "Pass through walls", S.Mobility.Noclip, function(s) S.Mobility.Noclip = s end)
+	addToggle(c, "Walk on Water", "Platform on sea level", S.Mobility.WalkOnWater, function(s) S.Mobility.WalkOnWater = s end)
+	addToggle(c, "Anti-AFK", "Prevent idle kick", S.Mobility.AntiAFK, function(s) S.Mobility.AntiAFK = s end)
 end
 
--- VISUALS (INCREMENTAL ESP & FPS/PING SHOWCASE)
+-- VISUALS (ESP, FPS/PING HUD, CLEAN CAMERA, NO SHAKE, MUTE MUSIC, FPS BOOST)
 do
 	local espFolder = Instance.new("Folder", ScreenGui)
 	espFolder.Name = "MMHub_ESP"
@@ -1430,7 +1773,7 @@ do
 	refreshESP = function()
 		local wanted = {}
 
-		if S.ESP.Players then
+		if S.Visuals.Players then
 			for _, plr in ipairs(Players:GetPlayers()) do
 				if isEnemyPlayer(plr) and plr.Character then
 					wanted[plr.Character] = { 0.65, Color3.fromRGB(255, 255, 255) }
@@ -1438,7 +1781,7 @@ do
 			end
 		end
 
-		if S.ESP.NPCs then
+		if S.Visuals.NPCs then
 			for _, model in ipairs(getNPCs()) do
 				if isAliveHumanoid(model) and not wanted[model] then
 					wanted[model] = { 0.78, Color3.fromRGB(255, 215, 110) }
@@ -1458,23 +1801,45 @@ do
 		end
 	end
 
-	local cHud = createCard(Pages.Visuals, "Performance Showcase")
-	local _, applyHudToggle = addToggle(cHud, "FPS & Ping Showcase", "Toggle live FPS and Ping display", true, function(s)
-		S.ESP.StatsHUD = s
+	local cHud = createCard(Pages.Visuals, "Camera, Audio & Performance")
+	local _, applyHudToggle = addToggle(cHud, "FPS & Ping Showcase", "Toggle live FPS and Ping display", S.Visuals.StatsHUD, function(s)
+		S.Visuals.StatsHUD = s
 		StatsHud.Visible = s
 	end)
 	StatsHudToggleSync = applyHudToggle
 
+	addToggle(cHud, "Clean Camera (No Blur/Zoom)", "Stops unwanted FOV zoom & blur effects", S.Visuals.CleanCamera, function(s)
+		S.Visuals.CleanCamera = s
+		if s then applyCleanCamera() end
+	end)
+
+	addToggle(cHud, "Turn Off Camera Shake", "Reduces camera shake/bobbing", S.Visuals.NoCameraShake, function(s)
+		S.Visuals.NoCameraShake = s
+	end)
+
+	addToggle(cHud, "Turn Off Background Music", "Mute background music & ambience", S.Visuals.MuteMusic, function(s)
+		S.Visuals.MuteMusic = s
+		applyMuteMusic(s)
+	end)
+
+	addToggle(cHud, "FPS Boost", "Lower part/effect load for higher FPS", S.Visuals.FPSBoost, function(s)
+		S.Visuals.FPSBoost = s
+		if s then applyFPSBoost(true) end
+	end)
+
 	local c = createCard(Pages.Visuals, "ESP Highlights")
-	addToggle(c, "Player ESP", "Highlight enemy players", false, function(s) S.ESP.Players = s; refreshESP() end)
-	addToggle(c, "NPC ESP", "Highlight active NPCs", false, function(s) S.ESP.NPCs = s; refreshESP() end)
+	addToggle(c, "Player ESP", "Highlight enemy players", S.Visuals.Players, function(s) S.Visuals.Players = s; refreshESP() end)
+	addToggle(c, "NPC ESP", "Highlight active NPCs", S.Visuals.NPCs, function(s) S.Visuals.NPCs = s; refreshESP() end)
 
 	task.spawn(function()
 		while IsScriptRunning do
-			if S.ESP.Players or S.ESP.NPCs then
+			if S.Visuals.Players or S.Visuals.NPCs then
 				pcall(refreshESP)
 			end
-			task.wait(1.1)
+			if S.Visuals.MuteMusic then
+				pcall(applyMuteMusic, true)
+			end
+			task.wait(1.2)
 		end
 	end)
 end
@@ -1491,7 +1856,7 @@ do
 		b.TextColor3 = (name == "White") and Color3.fromRGB(0, 0, 0) or Color3.fromRGB(255, 255, 255)
 		b.Font = Enum.Font.GothamBold; b.TextSize = 8; b.ZIndex = 13
 		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-		ConnectButton(b, function() setTheme(name); Notify("Theme", name) end)
+		ConnectButton(b, function() setTheme(name); saveSettings(); Notify("Theme", name) end)
 	end
 
 	local c2 = createCard(Pages.Themes, "Client & Reset")
@@ -1502,19 +1867,55 @@ do
 	addButton(c2, "Reset All Settings", function()
 		for _, fn in ipairs(ResetCallbacks) do pcall(fn) end
 		setTheme("Purple")
+		saveSettings()
 		syncFloatingButtons()
 		Notify(APP_TITLE, "Reset to defaults.")
 	end)
 end
 
 -- ============================================================
--- FRAME & PHYSICS LOOPS
+-- FRAME, FLY, ANTI-STUN & PHYSICS LOOPS
 -- ============================================================
 local waterPart = nil
+local flyBodyVel = nil
+local controlModule = nil
+if lp then
+	pcall(function()
+		local playerScripts = lp:WaitForChild("PlayerScripts", 3)
+		local playerModule = playerScripts and playerScripts:FindFirstChild("PlayerModule")
+		if playerModule then
+			controlModule = require(playerModule:FindFirstChild("ControlModule"))
+		end
+	end)
+end
+
+local function clearFlyForce()
+	if flyBodyVel then
+		pcall(function() flyBodyVel:Destroy() end)
+		flyBodyVel = nil
+	end
+end
+
+local function getMoveVector()
+	if controlModule and type(controlModule.GetMoveVector) == "function" then
+		local ok, mv = pcall(function() return controlModule:GetMoveVector() end)
+		if ok and typeof(mv) == "Vector3" and mv.Magnitude > 0.01 then
+			return mv
+		end
+	end
+	local x, z = 0, 0
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then x = x - 1 end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then x = x + 1 end
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) then z = z - 1 end
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) then z = z + 1 end
+	return Vector3.new(x, 0, z)
+end
+
 local lastPhysicsStep = 0
 local frameCount = 0
 local lastFpsClock = os.clock()
 local currentFps = 60
+local lastCamPos = nil
 
 trackConn(RunService.RenderStepped:Connect(function()
 	if not IsScriptRunning then return end
@@ -1526,9 +1927,13 @@ trackConn(RunService.RenderStepped:Connect(function()
 		currentFps = math.floor((frameCount / (now - lastFpsClock)) + 0.5)
 		frameCount = 0
 		lastFpsClock = now
-		if S.ESP.StatsHUD then
+		if S.Visuals.StatsHUD then
 			StatsHudLbl.Text = string.format("FPS: %d | Ping: %dms", currentFps, getPingMs())
 		end
+	end
+
+	if S.Visuals.CleanCamera then
+		applyCleanCamera()
 	end
 
 	if S.Aim.FOVEnabled and camera then
@@ -1553,29 +1958,35 @@ trackConn(RunService.RenderStepped:Connect(function()
 		local sp, onScreen = camera:WorldToViewportPoint(CurrentTargetPos)
 		local mp = myRoot and camera:WorldToViewportPoint(myRoot.Position)
 		if onScreen and mp and sp.Z > 0 and mp.Z > 0 then
-			local delta = Vector2.new(sp.X, sp.Y) - Vector2.new(mp.X, mp.Y)
-			if delta.Magnitude > 4 then
-				TracerLine.Visible = true
-				TracerLine.Size = UDim2.new(0, delta.Magnitude, 0, 2)
-				TracerLine.Position = UDim2.new(0, (mp.X + sp.X) * 0.5, 0, (mp.Y + sp.Y) * 0.5)
-				TracerLine.Rotation = math.deg(math.atan2(delta.Y, delta.X))
-			else
-				TracerLine.Visible = false
-			end
+			setTracerVisible(true, Vector2.new(mp.X, mp.Y), Vector2.new(sp.X, sp.Y))
 		else
-			TracerLine.Visible = false
+			setTracerVisible(false)
 		end
 	else
-		TracerLine.Visible = false
+		setTracerVisible(false)
 	end
 
 	if S.PvP.Camlock and CurrentTargetPos and camera then
 		local goal = CFrame.lookAt(camera.CFrame.Position, CurrentTargetPos)
 		camera.CFrame = camera.CFrame:Lerp(goal, math.clamp(S.PvP.CamlockSmoothness, 0.05, 1))
+	elseif S.Visuals.NoCameraShake and camera and lastCamPos then
+		local delta = camera.CFrame.Position - lastCamPos
+		if delta.Magnitude > 0 and delta.Magnitude < 0.25 then
+			camera.CFrame = camera.CFrame - delta
+		end
 	end
+	if camera then lastCamPos = camera.CFrame.Position end
 
-	local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+	local char = lp and lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if hum then
+		if S.PvP.AntiStun then
+			if hum.PlatformStand then hum.PlatformStand = false end
+			if hum.Sit then hum.Sit = false end
+		end
+		if S.PvP.UnbreakableSkills then
+			hum.BreakJointsOnDeath = false
+		end
 		if S.Mobility.WalkSpeedEnabled then
 			hum.WalkSpeed = S.Mobility.WalkSpeed
 		end
@@ -1583,6 +1994,29 @@ trackConn(RunService.RenderStepped:Connect(function()
 			hum.UseJumpPower = true
 			hum.JumpPower = S.Mobility.JumpPower
 		end
+	end
+
+	-- Fly movement
+	local root = getRoot(char)
+	if S.Mobility.FlyEnabled and root and camera then
+		if not flyBodyVel or flyBodyVel.Parent ~= root then
+			clearFlyForce()
+			flyBodyVel = Instance.new("BodyVelocity")
+			flyBodyVel.Name = "MMHub_FlyVel"
+			flyBodyVel.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+			flyBodyVel.Parent = root
+		end
+		local mv = getMoveVector()
+		local look = camera.CFrame.LookVector
+		local right = camera.CFrame.RightVector
+		local dir = (right * mv.X) + (look * (-mv.Z))
+		if dir.Magnitude > 0.01 then
+			flyBodyVel.Velocity = dir.Unit * S.Mobility.FlySpeed
+		else
+			flyBodyVel.Velocity = Vector3.zero
+		end
+	else
+		clearFlyForce()
 	end
 end))
 
@@ -1595,7 +2029,7 @@ trackConn(RunService.Stepped:Connect(function()
 	local char = lp and lp.Character
 	if not char then return end
 
-	if S.Mobility.Noclip then
+	if S.Mobility.Noclip or S.Mobility.FlyEnabled then
 		for _, part in ipairs(char:GetDescendants()) do
 			if part:IsA("BasePart") and part.CanCollide then
 				part.CanCollide = false
@@ -1644,6 +2078,16 @@ end
 if S.Aim.Enabled then
 	ensureSilentHook()
 end
+if S.Visuals.MuteMusic then
+	applyMuteMusic(true)
+end
+if S.Visuals.FPSBoost then
+	applyFPSBoost(true)
+end
+if S.Visuals.CleanCamera then
+	applyCleanCamera()
+end
 syncFloatingButtons()
 selectTab("Home")
-Notify(APP_TITLE, APP_VERSION .. " loaded.")
+saveSettings()
+Notify(APP_TITLE, APP_VERSION .. " loaded & auto-saved.")
