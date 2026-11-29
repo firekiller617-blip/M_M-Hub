@@ -1,5 +1,5 @@
 --[[
-    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Auto Save
+    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Auto Save (Optimized)
 ]]
 
 local Players = game:GetService("Players")
@@ -15,7 +15,7 @@ local Stats = game:GetService("Stats")
 local HttpService = game:GetService("HttpService")
 
 local APP_TITLE = "M_M HUB"
-local APP_VERSION = "v4.4"
+local APP_VERSION = "v4.4-opt"
 local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -116,6 +116,26 @@ local function FormatNumber(n)
     end
 end
 
+-- Cached ping helper so physics/aim loops don't hit Stats every frame
+local CachedPingSeconds = 0.05
+local LastPingSample = 0
+local function GetCachedPingSeconds()
+    local now = os.clock()
+    if now - LastPingSample >= 1.0 then
+        LastPingSample = now
+        pcall(function()
+            local serverStats = Stats:FindFirstChild("Network") and Stats.Network:FindFirstChild("ServerStatsItem")
+            local pingItem = serverStats and serverStats:FindFirstChild("Data Ping")
+            if pingItem then
+                CachedPingSeconds = math.clamp(pingItem:GetValue() / 1000, 0, 0.25)
+            elseif lp then
+                CachedPingSeconds = math.clamp(lp:GetNetworkPing(), 0, 0.25)
+            end
+        end)
+    end
+    return CachedPingSeconds
+end
+
 -- ============================================================
 -- DYNAMIC THEME SYSTEM
 -- ============================================================
@@ -139,7 +159,6 @@ local RainbowSpeed = 0.4
 
 local ThemeStrokes = {}
 local ThemeTexts = {}
-local ThemeButtons = {}
 local ThemeFills = {}
 local ActiveToggles = {}
 
@@ -155,17 +174,36 @@ local function SetActiveToggle(toggle, active)
 end
 
 local function UpdateThemeColors()
-    for _, stroke in ipairs(ThemeStrokes) do
-        if stroke and stroke.Parent then stroke.Color = CurrentAccent end
+    for i = #ThemeStrokes, 1, -1 do
+        local stroke = ThemeStrokes[i]
+        if stroke and stroke.Parent then
+            stroke.Color = CurrentAccent
+        else
+            table.remove(ThemeStrokes, i)
+        end
     end
-    for _, label in ipairs(ThemeTexts) do
-        if label and label.Parent then label.TextColor3 = CurrentAccent end
+    for i = #ThemeTexts, 1, -1 do
+        local label = ThemeTexts[i]
+        if label and label.Parent then
+            label.TextColor3 = CurrentAccent
+        else
+            table.remove(ThemeTexts, i)
+        end
     end
-    for _, frame in ipairs(ThemeFills) do
-        if frame and frame.Parent then frame.BackgroundColor3 = CurrentAccent end
+    for i = #ThemeFills, 1, -1 do
+        local frame = ThemeFills[i]
+        if frame and frame.Parent then
+            frame.BackgroundColor3 = CurrentAccent
+        else
+            table.remove(ThemeFills, i)
+        end
     end
-    for toggle, _ in pairs(ActiveToggles) do
-        if toggle and toggle.Parent then toggle.BackgroundColor3 = CurrentAccent end
+    for toggle in pairs(ActiveToggles) do
+        if toggle and toggle.Parent then
+            toggle.BackgroundColor3 = CurrentAccent
+        else
+            ActiveToggles[toggle] = nil
+        end
     end
 end
 
@@ -187,8 +225,13 @@ end
 local function ApplyFont(name)
     CurrentFontName = name
     CurrentFont = Enum.Font[name] or Enum.Font.Gotham
-    for _, label in ipairs(ThemeTexts) do
-        if label and label.Parent then label.Font = CurrentFont end
+    for i = #ThemeTexts, 1, -1 do
+        local label = ThemeTexts[i]
+        if label and label.Parent then
+            label.Font = CurrentFont
+        else
+            table.remove(ThemeTexts, i)
+        end
     end
 end
 
@@ -219,6 +262,8 @@ local ClientTweaks = {
     FFlagsAddedConn = nil,
     FFlagsThread = nil,
     NoAnimConn = nil,
+    _pendingQueue = {},
+    _flushScheduled = false,
 }
 
 local function getExecutorFunc(name)
@@ -227,35 +272,66 @@ local function getExecutorFunc(name)
     return nil
 end
 
-local function isCharacterPart(obj)
-    local char = lp and lp.Character
-    if char and obj:IsDescendantOf(char) then return true end
-    for _, p in ipairs(Players:GetPlayers()) do
-        local c = p.Character
-        if c and obj:IsDescendantOf(c) then return true end
-    end
-    return false
+-- Fast O(1)-style check using Players:GetPlayerFromCharacter instead of scanning all players
+local function isCharacterDescendant(obj)
+    local ancestor = obj:FindFirstAncestorOfClass("Model")
+    if not ancestor then return false end
+    if lp and lp.Character and ancestor == lp.Character then return true end
+    return Players:GetPlayerFromCharacter(ancestor) ~= nil
 end
 
-local function optimizePart(obj)
-    pcall(function()
-        if isCharacterPart(obj) then return end
+local DEBRIS_SIZE = 2
+local function optimizePartAndDebris(obj)
+    if not obj or not obj.Parent then return end
+    if isCharacterDescendant(obj) then return end
 
-        if obj:IsA("BasePart") then
-            obj.Material = Enum.Material.SmoothPlastic
-            obj.Reflectance = 0
-            obj.CastShadow = false
-        elseif obj:IsA("Decal") or obj:IsA("Texture") then
-            obj.Transparency = 1
-        elseif obj:IsA("ParticleEmitter") then
-            obj.Rate = math.min(obj.Rate, 1)
-            obj.Speed = NumberRange.new(0)
-        elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
-            obj.Enabled = false
-        elseif obj:IsA("Trail") or obj:IsA("Beam") then
-            obj.Enabled = false
+    if obj:IsA("BasePart") then
+        obj.Material = Enum.Material.SmoothPlastic
+        obj.Reflectance = 0
+        obj.CastShadow = false
+
+        if not obj.Anchored then
+            local size = obj.Size
+            if size.X < DEBRIS_SIZE and size.Y < DEBRIS_SIZE and size.Z < DEBRIS_SIZE then
+                obj.Transparency = 1
+                obj.CanCollide = false
+            end
+        end
+    elseif obj:IsA("Decal") or obj:IsA("Texture") then
+        obj.Transparency = 1
+    elseif obj:IsA("ParticleEmitter") then
+        obj.Rate = math.min(obj.Rate, 1)
+        obj.Speed = NumberRange.new(0)
+    elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Trail") or obj:IsA("Beam") then
+        obj.Enabled = false
+    end
+end
+
+-- Chunked non-blocking scan so large maps never freeze the client
+local function scanWorkspaceChunked()
+    task.spawn(function()
+        local descendants = Workspace:GetDescendants()
+        local batchSize = 350
+        for i = 1, #descendants do
+            if not ClientTweaks.FFlags1Enabled or not IsScriptRunning then return end
+            pcall(optimizePartAndDebris, descendants[i])
+            if i % batchSize == 0 then
+                task.wait()
+            end
         end
     end)
+end
+
+-- Batched queue for DescendantAdded instead of yielding a new thread per instance
+local function flushDescendantQueue()
+    ClientTweaks._flushScheduled = false
+    local queue = ClientTweaks._pendingQueue
+    ClientTweaks._pendingQueue = {}
+    if not ClientTweaks.FFlags1Enabled or not IsScriptRunning then return end
+
+    for i = 1, #queue do
+        pcall(optimizePartAndDebris, queue[i])
+    end
 end
 
 local function clearAtmosphere()
@@ -287,18 +363,6 @@ local function clearAtmosphere()
             end
         end
     end)
-end
-
-local DEBRIS_SIZE = 2
-local function handleDebris(obj)
-    if not obj:IsA("BasePart") or obj.Anchored or isCharacterPart(obj) then return end
-    local size = obj.Size
-    if size.X < DEBRIS_SIZE and size.Y < DEBRIS_SIZE and size.Z < DEBRIS_SIZE then
-        pcall(function()
-            obj.Transparency = 1
-            obj.CanCollide = false
-        end)
-    end
 end
 
 function ClientTweaks.SetFFlags1(state)
@@ -347,18 +411,16 @@ function ClientTweaks.SetFFlags1(state)
         end
 
         clearAtmosphere()
-
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            optimizePart(v)
-            handleDebris(v)
-        end
+        scanWorkspaceChunked()
 
         if not ClientTweaks.FFlagsAddedConn then
             ClientTweaks.FFlagsAddedConn = Workspace.DescendantAdded:Connect(function(v)
                 if not ClientTweaks.FFlags1Enabled or not IsScriptRunning then return end
-                RunService.Heartbeat:Wait()
-                optimizePart(v)
-                handleDebris(v)
+                table.insert(ClientTweaks._pendingQueue, v)
+                if not ClientTweaks._flushScheduled then
+                    ClientTweaks._flushScheduled = true
+                    task.defer(flushDescendantQueue)
+                end
             end)
         end
 
@@ -366,7 +428,7 @@ function ClientTweaks.SetFFlags1(state)
             ClientTweaks.FFlagsThread = task.spawn(function()
                 while ClientTweaks.FFlags1Enabled and IsScriptRunning do
                     clearAtmosphere()
-                    task.wait(2.5)
+                    task.wait(3.0)
                 end
                 ClientTweaks.FFlagsThread = nil
             end)
@@ -376,6 +438,9 @@ function ClientTweaks.SetFFlags1(state)
             pcall(function() ClientTweaks.FFlagsAddedConn:Disconnect() end)
             ClientTweaks.FFlagsAddedConn = nil
         end
+        table.clear(ClientTweaks._pendingQueue)
+        ClientTweaks._flushScheduled = false
+
         if ClientTweaks.FFlagsThread then
             pcall(task.cancel, ClientTweaks.FFlagsThread)
             ClientTweaks.FFlagsThread = nil
@@ -437,8 +502,7 @@ local function isAttackAnim(track)
     for _, kw in ipairs(ATTACK_KEYWORDS) do
         if string.find(name, kw) then return true end
     end
-    if track.Priority == Enum.AnimationPriority.Action then return true end
-    return false
+    return track.Priority == Enum.AnimationPriority.Action
 end
 
 function ClientTweaks.SetNoAnimations(state)
@@ -447,11 +511,15 @@ function ClientTweaks.SetNoAnimations(state)
     ClientTweaks.NoAnimEnabled = target
 
     if ClientTweaks.NoAnimEnabled and not ClientTweaks.NoAnimConn then
-        ClientTweaks.NoAnimConn = RunService.Stepped:Connect(function()
+        local lastAnimSweep = 0
+        ClientTweaks.NoAnimConn = RunService.Heartbeat:Connect(function()
             if not ClientTweaks.NoAnimEnabled or not IsScriptRunning then return end
+            local now = os.clock()
+            if now - lastAnimSweep < 0.08 then return end
+            lastAnimSweep = now
+
             local char = lp and lp.Character
-            if not char then return end
-            local hum = char:FindFirstChildOfClass("Humanoid")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
             if not hum then return end
             hum.AutoRotate = true
 
@@ -539,7 +607,7 @@ local SoruController = (function()
 
         task.spawn(function()
             local d = tonumber(Controller.SkillDelay) or 0.25
-            task.wait(d)
+            if d > 0 then task.wait(d) end
             if not IsScriptRunning or not Controller.SkillComboEnabled then
                 isComboRunning = false
                 return
@@ -618,10 +686,8 @@ local SoruController = (function()
 
     trackConn(UserInputService.InputBegan:Connect(function(input, gp)
         if gp or not IsScriptRunning then return end
-        if input.KeyCode == Enum.KeyCode.R then
-            if Controller.SkillComboEnabled then
-                executeSkillCombo()
-            end
+        if input.KeyCode == Enum.KeyCode.R and Controller.SkillComboEnabled then
+            executeSkillCombo()
         end
     end))
 
@@ -634,7 +700,7 @@ local SoruController = (function()
             Controller.InfiniteLoopRunning = true
             task.spawn(function()
                 while IsScriptRunning and Controller.InfiniteEnabled do
-                    task.wait(0.5)
+                    task.wait(0.75)
                     local c = lp and lp.Character
                     if c and c:GetAttribute("FlashstepCooldown") ~= 1 then
                         pcall(function() c:SetAttribute("FlashstepCooldown", 1) end)
@@ -663,9 +729,7 @@ local SoruController = (function()
     end
 
     if lp then
-        if lp.Character then
-            setupCharacter(lp.Character)
-        end
+        if lp.Character then setupCharacter(lp.Character) end
         trackConn(lp.CharacterAdded:Connect(setupCharacter))
     end
 
@@ -677,17 +741,22 @@ end)()
 -- ============================================================
 local FastAttackEngine = {
     Enabled = false,
-    Cooldown = 0.045,
+    Cooldown = 0.06,
     Range = 65,
     _loopThread = nil,
     _registerAttack = nil,
     _registerHit = nil,
+    _resolvedOnce = false,
 }
 
 local function resolveNetRemotes()
     if FastAttackEngine._registerAttack and FastAttackEngine._registerHit then
         return FastAttackEngine._registerAttack, FastAttackEngine._registerHit
     end
+    if FastAttackEngine._resolvedOnce then
+        return FastAttackEngine._registerAttack, FastAttackEngine._registerHit
+    end
+    FastAttackEngine._resolvedOnce = true
 
     pcall(function()
         local mods = ReplicatedStorage:FindFirstChild("Modules")
@@ -712,6 +781,7 @@ end
 local function collectAttackTargets(originPos, maxRange)
     local targets = {}
     local myChar = lp and lp.Character
+    local maxSq = maxRange * maxRange
 
     local enemiesFolder = Workspace:FindFirstChild("Enemies")
     if enemiesFolder then
@@ -720,9 +790,10 @@ local function collectAttackTargets(originPos, maxRange)
                 local hum = mob:FindFirstChildOfClass("Humanoid")
                 local hrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("UpperTorso") or mob:FindFirstChild("Head")
                 if hum and hum.Health > 0 and hrp and hrp:IsA("BasePart") then
-                    local dist = (hrp.Position - originPos).Magnitude
-                    if dist <= maxRange then
-                        table.insert(targets, { model = mob, part = hrp, dist = dist })
+                    local delta = hrp.Position - originPos
+                    local dSq = delta:Dot(delta)
+                    if dSq <= maxSq then
+                        table.insert(targets, { model = mob, part = hrp, dSq = dSq })
                     end
                 end
             end
@@ -735,15 +806,16 @@ local function collectAttackTargets(originPos, maxRange)
             local hum = mob:FindFirstChildOfClass("Humanoid")
             local hrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("UpperTorso") or mob:FindFirstChild("Head")
             if hum and hum.Health > 0 and hrp and hrp:IsA("BasePart") then
-                local dist = (hrp.Position - originPos).Magnitude
-                if dist <= maxRange then
-                    table.insert(targets, { model = mob, part = hrp, dist = dist })
+                local delta = hrp.Position - originPos
+                local dSq = delta:Dot(delta)
+                if dSq <= maxSq then
+                    table.insert(targets, { model = mob, part = hrp, dSq = dSq })
                 end
             end
         end
     end
 
-    table.sort(targets, function(a, b) return a.dist < b.dist end)
+    table.sort(targets, function(a, b) return a.dSq < b.dSq end)
     return targets
 end
 
@@ -755,9 +827,8 @@ local function fireFastAttackBurst()
     if not hum or hum.Health <= 0 or not root then return end
 
     local tool = char:FindFirstChildOfClass("Tool")
-    if not tool then return end
+    if not tool or tostring(tool.ToolTip or "") == "Gun" then return end
 
-    local toolTip = tostring(tool.ToolTip or "")
     local targets = collectAttackTargets(root.Position, FastAttackEngine.Range)
     if #targets == 0 then return end
 
@@ -765,10 +836,6 @@ local function fireFastAttackBurst()
         if tool:GetAttribute("Cooldown") then tool:SetAttribute("Cooldown", 0) end
         if tool:GetAttribute("AttackCooldown") then tool:SetAttribute("AttackCooldown", 0) end
     end)
-
-    if toolTip == "Gun" then
-        return
-    end
 
     local regAttack, regHit = resolveNetRemotes()
     local primaryPart = targets[1].part
@@ -799,7 +866,7 @@ function FastAttackEngine.enable()
     FastAttackEngine._loopThread = task.spawn(function()
         while IsScriptRunning and FastAttackEngine.Enabled do
             pcall(fireFastAttackBurst)
-            task.wait(FastAttackEngine.Cooldown)
+            task.wait(math.max(FastAttackEngine.Cooldown, 0.03))
         end
         FastAttackEngine._loopThread = nil
     end)
@@ -871,6 +938,7 @@ local AimbotCore = (function()
         CurrentToolCategory = "Melee",
         CurrentSkillKey = nil,
         LastSkillTime = 0,
+        _skillClearToken = 0,
 
         BlacklistedKeys = {
             Melee = { Z = false, X = false, C = false },
@@ -887,22 +955,18 @@ local AimbotCore = (function()
     }
 
     local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
+    local NON_COMBAT_NPC_KEYWORDS = { "quest", "dealer", "shop", "spawn", "trainer", "boat", "blacksmith", "recruiter", "hunter", "luxury", "garrick" }
 
     local function getSettingsAim()
-        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim)
-            or (_G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.Aim)
-            or Core
+        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim) or Core
     end
 
     local function getSettingsFOV()
-        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV)
-            or (_G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.FOV)
-            or Core.FOV
+        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV) or Core.FOV
     end
 
     local function getSettingsBlacklist()
         return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Blacklist)
-            or (_G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.Blacklist)
     end
 
     local function isAnyAimActive()
@@ -911,8 +975,7 @@ local AimbotCore = (function()
 
     function Core.getToolCategory(tool)
         if not tool or not tool:IsA("Tool") then return "Melee" end
-        local tipLower = ""
-        pcall(function() tipLower = string.lower(tool.ToolTip or "") end)
+        local tipLower = string.lower(tool.ToolTip or "")
         if string.find(tipLower, "melee") then return "Melee" end
         if string.find(tipLower, "sword") then return "Sword" end
         if string.find(tipLower, "fruit") then return "Fruit" end
@@ -944,7 +1007,7 @@ local AimbotCore = (function()
     local function getEquippedTool()
         local char = LocalPlayer and LocalPlayer.Character
         local tool = char and char:FindFirstChildOfClass("Tool")
-        if tool and tool:IsA("Tool") then
+        if tool then
             Core.CurrentTool = tool
             Core.CurrentToolCategory = Core.getToolCategory(tool)
             return tool
@@ -954,34 +1017,25 @@ local AimbotCore = (function()
 
     function Core.isHoldingGun()
         local tool = getEquippedTool()
-        if not tool then return false end
-        return Core.getToolCategory(tool) == "Gun"
+        return tool ~= nil and Core.getToolCategory(tool) == "Gun"
     end
 
     function Core.isHoldingFruit()
         local tool = getEquippedTool()
-        if not tool then return false end
-        return Core.getToolCategory(tool) == "Fruit"
+        return tool ~= nil and Core.getToolCategory(tool) == "Fruit"
     end
 
     function Core.isBuddySwordRangedSkill(activeKey)
         local tool = getEquippedTool()
         if not tool then return false end
-        local lower = string.lower(tool.Name)
-        if string.find(lower, "buddy") and (activeKey == "X" or Core.CurrentSkillKey == "X") then
-            return true
-        end
-        return false
+        return string.find(string.lower(tool.Name), "buddy") and (activeKey == "X" or Core.CurrentSkillKey == "X")
     end
 
     function Core.isGodhumanZ(activeKey)
         local tool = getEquippedTool()
         if not tool then return false end
         local lower = string.lower(tool.Name)
-        if (string.find(lower, "godhuman") or string.find(lower, "god human")) and (activeKey == "Z" or Core.CurrentSkillKey == "Z") then
-            return true
-        end
-        return false
+        return (string.find(lower, "godhuman") or string.find(lower, "god human")) and (activeKey == "Z" or Core.CurrentSkillKey == "Z")
     end
 
     function Core.isKeyBlacklisted(category, key)
@@ -994,20 +1048,12 @@ local AimbotCore = (function()
             return true
         end
         local b = getSettingsBlacklist()
-        if b and b[category] and b[category][key] == true then
-            return true
-        end
-        return false
+        return b and b[category] and b[category][key] == true
     end
 
     function Core.isPlayerBlacklisted(player)
-        if not player then return false end
-        if _G.DarlingBlacklistedPlayers then
-            if _G.DarlingBlacklistedPlayers[player.UserId] == true or _G.DarlingBlacklistedPlayers[player.Name] == true then
-                return true
-            end
-        end
-        return false
+        if not player or not _G.DarlingBlacklistedPlayers then return false end
+        return _G.DarlingBlacklistedPlayers[player.UserId] == true or _G.DarlingBlacklistedPlayers[player.Name] == true
     end
 
     local function isAlive(char)
@@ -1036,22 +1082,33 @@ local AimbotCore = (function()
             or char:FindFirstChild("Head")
     end
 
+    local cachedAlliesSet = {}
+    local lastAlliesScan = 0
     local function isSilentAimAlly(player)
         if not player then return false end
-        local main = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("Main")
-        local frame = main and main:FindFirstChild("Allies")
-            and main.Allies:FindFirstChild("Container")
-            and main.Allies.Container:FindFirstChild("Allies")
-            and main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
-            and main.Allies.Container.Allies.ScrollingFrame:FindFirstChild("Frame")
-        if frame and frame:FindFirstChild(player.Name) then return true end
-        return false
+        local now = os.clock()
+        if now - lastAlliesScan > 1.5 then
+            lastAlliesScan = now
+            table.clear(cachedAlliesSet)
+            local main = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("Main")
+            local frame = main
+                and main:FindFirstChild("Allies")
+                and main.Allies:FindFirstChild("Container")
+                and main.Allies.Container:FindFirstChild("Allies")
+                and main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
+                and main.Allies.Container.Allies.ScrollingFrame:FindFirstChild("Frame")
+            if frame then
+                for _, child in ipairs(frame:GetChildren()) do
+                    cachedAlliesSet[child.Name] = true
+                end
+            end
+        end
+        return cachedAlliesSet[player.Name] == true
     end
 
     local function isEnemy(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
-        if Core.isPlayerBlacklisted(targetPlayer) then return false end
-        if isSilentAimAlly(targetPlayer) then return false end
+        if Core.isPlayerBlacklisted(targetPlayer) or isSilentAimAlly(targetPlayer) then return false end
 
         local myTeam = LocalPlayer and LocalPlayer.Team
         local targetTeam = targetPlayer.Team
@@ -1091,9 +1148,7 @@ local AimbotCore = (function()
 
     function Core.predictPosition(targetPart)
         if not targetPart or not targetPart.Parent then return nil end
-        local ok, pos = pcall(function() return targetPart.Position end)
-        if not ok or not pos then return nil end
-
+        local pos = targetPart.Position
         local char = targetPart.Parent
         if not isAlive(char) then return pos end
 
@@ -1111,7 +1166,7 @@ local AimbotCore = (function()
         end
 
         local hrp = char:FindFirstChild("HumanoidRootPart") or targetPart
-        local vel = hrp.Velocity
+        local vel = hrp.AssemblyLinearVelocity
         local speed = vel.Magnitude
 
         if speed < 4 then
@@ -1121,28 +1176,16 @@ local AimbotCore = (function()
         end
 
         local currentDir = vel.Unit
-        if Core.LastDirection then
-            local dot = Core.LastDirection:Dot(currentDir)
-            if dot < 0.65 then
-                Core.LastVelocity = nil
-                Core.LastDirection = nil
-                return pos
-            end
+        if Core.LastDirection and Core.LastDirection:Dot(currentDir) < 0.65 then
+            Core.LastVelocity = nil
+            Core.LastDirection = nil
+            return pos
         end
 
         Core.LastDirection = currentDir
         Core.LastVelocity = vel
 
-        local ping = 0
-        pcall(function()
-            local serverStats = Stats.Network:FindFirstChild("ServerStatsItem")
-            if serverStats and serverStats:FindFirstChild("Data Ping") then
-                ping = serverStats["Data Ping"]:GetValue() / 1000
-            end
-        end)
-        ping = math.clamp(ping, 0, 0.25)
-
-        local factor = (aimCfg.PredictionAmount or Core.PredictionAmount or 0.12) + ping
+        local factor = (aimCfg.PredictionAmount or Core.PredictionAmount or 0.12) + GetCachedPingSeconds()
         if isBuddyX then
             factor = math.max(factor, 0.16)
         end
@@ -1172,6 +1215,7 @@ local AimbotCore = (function()
 
         local aimCfg = getSettingsAim()
         local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
+        local maxRangeSq = maxRange * maxRange
         local aimMode = aimCfg.Mode or Core.AimMode or "360"
         local fovCenter = Core.getFOVCenter()
         local fovRadius = Core.getFOVRadius()
@@ -1194,17 +1238,16 @@ local AimbotCore = (function()
             end
         end
 
-        local bestPart = nil
-        local bestScore = math.huge
-        local bestChar = nil
-        local bestPlayer = nil
+        local bestPart, bestScore, bestChar, bestPlayer = nil, math.huge, nil, nil
 
         for _, pl in ipairs(Players:GetPlayers()) do
-            if pl ~= LocalPlayer and isEnemy(pl) and not Core.isPlayerBlacklisted(pl) and pl.Character and isAlive(pl.Character) then
+            if pl ~= LocalPlayer and isEnemy(pl) and pl.Character and isAlive(pl.Character) then
                 local part = getEntityPart(pl.Character)
                 if part then
-                    local worldDist = (part.Position - myPos).Magnitude
-                    if worldDist <= maxRange then
+                    local delta = part.Position - myPos
+                    local distSq = delta:Dot(delta)
+                    if distSq <= maxRangeSq then
+                        local worldDist = math.sqrt(distSq)
                         local allowed = false
                         local distScore = worldDist
 
@@ -1218,8 +1261,7 @@ local AimbotCore = (function()
                                 end
                             end
                         elseif aimMode == "180" then
-                            local dir = (part.Position - myPos).Unit
-                            if lpHRP.CFrame.LookVector:Dot(dir) >= 0 then
+                            if worldDist > 0.001 and lpHRP.CFrame.LookVector:Dot(delta / worldDist) >= 0 then
                                 allowed = true
                                 distScore = worldDist
                             end
@@ -1236,8 +1278,11 @@ local AimbotCore = (function()
                             elseif priority == "Looking At Me" then
                                 local plHRP = getHRP(pl.Character)
                                 if plHRP then
-                                    local toMe = (myPos - plHRP.Position).Unit
-                                    score = 1 - plHRP.CFrame.LookVector:Dot(toMe)
+                                    local toMeDelta = myPos - plHRP.Position
+                                    local m = toMeDelta.Magnitude
+                                    if m > 0.001 then
+                                        score = 1 - plHRP.CFrame.LookVector:Dot(toMeDelta / m)
+                                    end
                                 end
                             end
 
@@ -1262,60 +1307,59 @@ local AimbotCore = (function()
         return nil, nil, nil
     end
 
+    local function isAttackableNPC(entity)
+        if not entity or not entity:IsA("Model") then return false end
+        if Players:GetPlayerFromCharacter(entity) then return false end
+        if not isAlive(entity) then return false end
+        if entity:FindFirstChildWhichIsA("Dialog") or entity:FindFirstChildWhichIsA("ClickDetector") then return false end
+        local name = string.lower(entity.Name)
+        for _, kw in ipairs(NON_COMBAT_NPC_KEYWORDS) do
+            if string.find(name, kw, 1, true) then return false end
+        end
+        return true
+    end
+
     local function resolveNPCTarget(lpHRP)
         if not lpHRP then return nil, nil, nil end
         Camera = Workspace.CurrentCamera or Camera
 
         local aimCfg = getSettingsAim()
         local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
+        local maxRangeSq = maxRange * maxRange
         local aimMode = aimCfg.Mode or Core.AimMode or "360"
         local fovCenter = Core.getFOVCenter()
         local fovRadius = Core.getFOVRadius()
 
-        local closestPart = nil
-        local shortestDist = math.huge
-        local targetChar = nil
+        local closestPart, shortestDist, targetChar = nil, math.huge, nil
         local myPos = lpHRP.Position
 
-        local function isAttackableEnemy(entity)
-            if not entity or not entity:IsA("Model") then return false end
-            if Players:GetPlayerFromCharacter(entity) then return false end
-            if not isAlive(entity) then return false end
-            if entity:FindFirstChildWhichIsA("Dialog") or entity:FindFirstChildWhichIsA("ClickDetector") then return false end
-            if entity:FindFirstChild("Quest") or entity:FindFirstChild("QuestGiver") or entity:FindFirstChild("Dialogue") then return false end
-            local name = string.lower(entity.Name)
-            local nonCombat = { "quest", "dealer", "shop", "spawn", "trainer", "boat", "blacksmith", "recruiter", "hunter", "luxury", "garrick" }
-            for _, kw in ipairs(nonCombat) do
-                if string.find(name, kw) then return false end
-            end
-            return true
-        end
-
-        local function checkEntity(entity)
-            if isAttackableEnemy(entity) then
-                local part = getEntityPart(entity)
-                if part then
-                    local worldDist = (part.Position - myPos).Magnitude
-                    if worldDist <= maxRange then
-                        if aimMode == "FOV" and Camera then
-                            local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-                            if onScreen then
-                                local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
-                                if screenDist <= fovRadius and screenDist < shortestDist then
-                                    shortestDist = screenDist
+        local enemiesFolder = Workspace:FindFirstChild("Enemies")
+        if enemiesFolder then
+            for _, entity in ipairs(enemiesFolder:GetChildren()) do
+                if isAttackableNPC(entity) then
+                    local part = getEntityPart(entity)
+                    if part then
+                        local delta = part.Position - myPos
+                        local distSq = delta:Dot(delta)
+                        if distSq <= maxRangeSq then
+                            local worldDist = math.sqrt(distSq)
+                            if aimMode == "FOV" and Camera then
+                                local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                                if onScreen then
+                                    local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+                                    if screenDist <= fovRadius and screenDist < shortestDist then
+                                        shortestDist = screenDist
+                                        closestPart = part
+                                        targetChar = entity
+                                    end
+                                end
+                            elseif aimMode == "180" then
+                                if worldDist > 0.001 and lpHRP.CFrame.LookVector:Dot(delta / worldDist) >= 0 and worldDist < shortestDist then
+                                    shortestDist = worldDist
                                     closestPart = part
                                     targetChar = entity
                                 end
-                            end
-                        elseif aimMode == "180" then
-                            local dir = (part.Position - myPos).Unit
-                            if lpHRP.CFrame.LookVector:Dot(dir) >= 0 and worldDist < shortestDist then
-                                shortestDist = worldDist
-                                closestPart = part
-                                targetChar = entity
-                            end
-                        else
-                            if worldDist < shortestDist then
+                            elseif worldDist < shortestDist then
                                 shortestDist = worldDist
                                 closestPart = part
                                 targetChar = entity
@@ -1323,13 +1367,6 @@ local AimbotCore = (function()
                         end
                     end
                 end
-            end
-        end
-
-        local enemiesFolder = Workspace:FindFirstChild("Enemies")
-        if enemiesFolder then
-            for _, child in ipairs(enemiesFolder:GetChildren()) do
-                checkEntity(child)
             end
         end
 
@@ -1345,21 +1382,20 @@ local AimbotCore = (function()
         local now = os.clock()
         if (now - lastFaceTargetTick) < 0.03 then return end
         lastFaceTargetTick = now
-        pcall(function()
-            local char = LocalPlayer and LocalPlayer.Character
-            local hrp = char and getHRP(char)
-            if not hrp or not hrp.Parent then return end
 
-            local currentPos = hrp.Position
-            local aimPoint = allowVertical and targetPos or Vector3.new(targetPos.X, currentPos.Y, targetPos.Z)
-            local diff = aimPoint - currentPos
-            if diff.Magnitude < 0.5 then return end
+        local char = LocalPlayer and LocalPlayer.Character
+        local hrp = char and getHRP(char)
+        if not hrp or not hrp.Parent then return end
 
-            local look = diff.Unit
-            if (look.X == look.X) and (look.Y == look.Y) and (look.Z == look.Z) then
-                hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0))
-            end
-        end)
+        local currentPos = hrp.Position
+        local aimPoint = allowVertical and targetPos or Vector3.new(targetPos.X, currentPos.Y, targetPos.Z)
+        local diff = aimPoint - currentPos
+        if diff.Magnitude < 0.5 then return end
+
+        local look = diff.Unit
+        if look.X == look.X and look.Y == look.Y and look.Z == look.Z then
+            hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0))
+        end
     end
 
     local function ensureActiveTarget()
@@ -1400,23 +1436,18 @@ local AimbotCore = (function()
     end
 
     function Core.triggerGunM1Aim()
-        if not IsScriptRunning or not Core.GunM1AimEnabled then return end
-        if not Core.isHoldingGun() then return end
-
-        local part, aimPos = ensureActiveTarget()
-        if not part or not aimPos then return end
-
-        Core.faceTarget(aimPos, false)
+        if not IsScriptRunning or not Core.GunM1AimEnabled or not Core.isHoldingGun() then return end
+        local _, aimPos = ensureActiveTarget()
+        if aimPos then Core.faceTarget(aimPos, false) end
     end
 
     function Core.triggerFruitM1Aim()
         if not IsScriptRunning or not Core.FruitM1AimEnabled then return end
         if not (Core.PlayerAimEnabled or Core.NPCAimEnabled) then return end
-        if not Core.isHoldingFruit() then return end
-        if Core.isKeyBlacklisted("Fruit", "TAP") then return end
+        if not Core.isHoldingFruit() or Core.isKeyBlacklisted("Fruit", "TAP") then return end
 
-        local part, aimPos = ensureActiveTarget()
-        if not part or not aimPos then return end
+        local _, aimPos = ensureActiveTarget()
+        if not aimPos then return end
 
         Core.CurrentSkillKey = "TAP"
         Core.LastSkillTime = os.clock()
@@ -1426,21 +1457,18 @@ local AimbotCore = (function()
     function Core.setCurrentSkillKey(key)
         Core.CurrentSkillKey = key
         Core.LastSkillTime = os.clock()
+        Core._skillClearToken = Core._skillClearToken + 1
+        local token = Core._skillClearToken
 
         if isAnyAimActive() then
             local part, aimPos = ensureActiveTarget()
             if part and aimPos and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
-                local isGodZ = Core.isGodhumanZ(key)
-                task.spawn(function()
-                    Core.faceTarget(aimPos, isGodZ)
-                end)
+                Core.faceTarget(aimPos, Core.isGodhumanZ(key))
             end
         end
 
-        task.spawn(function()
-            local capturedTime = Core.LastSkillTime
-            task.wait(1.5)
-            if Core.LastSkillTime == capturedTime and Core.CurrentSkillKey == key then
+        task.delay(1.5, function()
+            if IsScriptRunning and Core._skillClearToken == token and Core.CurrentSkillKey == key then
                 Core.CurrentSkillKey = nil
             end
         end)
@@ -1484,7 +1512,7 @@ local AimbotCore = (function()
                             return oldIndex(self, key)
                         end
                         local tp = Core.getEffectiveAimPosition(activeKey)
-                        if tp and (tp.X == tp.X) then
+                        if tp and tp.X == tp.X then
                             local cam = Camera or Workspace.CurrentCamera
                             local cp = cam and cam.CFrame.Position or Vector3.zero
                             if key == "Hit" then
@@ -1493,16 +1521,12 @@ local AimbotCore = (function()
                                 return target
                             elseif key == "UnitRay" then
                                 local diff = tp - cp
-                                if diff.Magnitude > 0.01 then
-                                    return Ray.new(cp, diff.Unit)
-                                end
+                                if diff.Magnitude > 0.01 then return Ray.new(cp, diff.Unit) end
                             elseif key == "Origin" then
                                 return CFrame.new(cp, tp)
                             elseif key == "Direction" then
                                 local diff = tp - cp
-                                if diff.Magnitude > 0.01 then
-                                    return diff.Unit
-                                end
+                                if diff.Magnitude > 0.01 then return diff.Unit end
                             end
                         end
                     end
@@ -1547,7 +1571,7 @@ local AimbotCore = (function()
 
                     if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive or fruitActive) and Core.CurrentTargetPart and Core.CurrentTargetPart.Parent then
                         local targetPos = Core.getEffectiveAimPosition(activeKey)
-                        if targetPos and (targetPos.X == targetPos.X) then
+                        if targetPos and targetPos.X == targetPos.X then
                             local modified = false
                             for i = 1, #args do
                                 local v = args[i]
@@ -1591,10 +1615,7 @@ local AimbotCore = (function()
         if not hum or hum.Health <= 0 then
             return false
         end
-        if (targetPart.Position - lpHRP.Position).Magnitude > (maxRange + 65) then
-            return false
-        end
-        return true
+        return (targetPart.Position - lpHRP.Position).Magnitude <= (maxRange + 65)
     end
 
     local function clearStickyTarget()
@@ -1606,88 +1627,84 @@ local AimbotCore = (function()
 
     local function updateTargetCycle()
         if not IsScriptRunning then return end
-        pcall(function()
-            Camera = Workspace.CurrentCamera or Camera
-            local char = LocalPlayer and LocalPlayer.Character
-            local lpHRP = char and getHRP(char)
-            local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
-            local fruitActive = Core.FruitM1AimEnabled and Core.isHoldingFruit() and (Core.PlayerAimEnabled or Core.NPCAimEnabled)
-            local anyMode = isAnyAimActive() or fruitActive
+        Camera = Workspace.CurrentCamera or Camera
+        local char = LocalPlayer and LocalPlayer.Character
+        local lpHRP = char and getHRP(char)
+        local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
+        local fruitActive = Core.FruitM1AimEnabled and Core.isHoldingFruit() and (Core.PlayerAimEnabled or Core.NPCAimEnabled)
+        local anyMode = isAnyAimActive() or fruitActive
 
-            if not lpHRP or not anyMode then
-                clearStickyTarget()
-                Core.CurrentTargetPart = nil
-                Core.CurrentTargetRawPosition = nil
-                Core.CurrentTargetPosition = nil
-                Core.CurrentTargetCharacter = nil
+        if not lpHRP or not anyMode then
+            clearStickyTarget()
+            Core.CurrentTargetPart = nil
+            Core.CurrentTargetRawPosition = nil
+            Core.CurrentTargetPosition = nil
+            Core.CurrentTargetCharacter = nil
+            return
+        end
+
+        local aimCfg = getSettingsAim()
+        local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
+        local now = os.clock()
+
+        if Core.StickyPart and isCurrentTargetValid(Core.StickyPart, Core.StickyCharacter, lpHRP, maxRange) then
+            local withinWindow = now < Core.StickyUntil or (Core.LockNPCWhenActive and not Core.StickyIsPlayer)
+            if withinWindow then
+                Core.CurrentTargetPart = Core.StickyPart
+                Core.CurrentTargetRawPosition = Core.StickyPart.Position
+                Core.CurrentTargetPosition = Core.predictPosition(Core.StickyPart)
+                Core.CurrentTargetCharacter = Core.StickyCharacter
+                Core.CurrentTargetIsPlayer = Core.StickyIsPlayer
+                _G.DarlingSilentAimTarget = Core.StickyPart
+                _G.currentSilentAimTarget = Core.StickyPart
                 return
             end
+        else
+            clearStickyTarget()
+        end
 
-            local aimCfg = getSettingsAim()
-            local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
-            local now = os.clock()
-
-            if Core.StickyPart and isCurrentTargetValid(Core.StickyPart, Core.StickyCharacter, lpHRP, maxRange) then
-                local withinWindow = now < Core.StickyUntil or (Core.LockNPCWhenActive and not Core.StickyIsPlayer)
-                if withinWindow then
-                    Core.CurrentTargetPart = Core.StickyPart
-                    Core.CurrentTargetRawPosition = Core.StickyPart.Position
-                    Core.CurrentTargetPosition = Core.predictPosition(Core.StickyPart)
-                    Core.CurrentTargetCharacter = Core.StickyCharacter
-                    Core.CurrentTargetIsPlayer = Core.StickyIsPlayer
-                    _G.DarlingSilentAimTarget = Core.StickyPart
-                    _G.currentSilentAimTarget = Core.StickyPart
-                    return
-                end
-            else
-                clearStickyTarget()
+        if Core.CurrentTargetPart and isCurrentTargetValid(Core.CurrentTargetPart, Core.CurrentTargetCharacter, lpHRP, maxRange) then
+            if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) and (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
+                Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
+                Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
+                return
             end
+        end
 
-            if Core.CurrentTargetPart and isCurrentTargetValid(Core.CurrentTargetPart, Core.CurrentTargetCharacter, lpHRP, maxRange) then
-                if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) then
-                    if (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
-                        Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
-                        Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
-                        return
-                    end
-                end
-            end
+        lastTargetScanTick = now
+        local targetPart, predictedPos, targetChar, isPlr = nil, nil, nil, false
 
-            lastTargetScanTick = now
-            local targetPart, predictedPos, targetChar, isPlr = nil, nil, nil, false
+        if Core.PlayerAimEnabled or SoruController.AimbotEnabled then
+            targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
+            if targetPart then isPlr = true end
+        end
 
-            if Core.PlayerAimEnabled or SoruController.AimbotEnabled then
-                targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
-                if targetPart then isPlr = true end
-            end
+        if not targetPart and (Core.NPCAimEnabled or gunActive or fruitActive) then
+            targetPart, predictedPos, targetChar = resolveNPCTarget(lpHRP)
+            if targetPart then isPlr = false end
+        end
 
-            if not targetPart and (Core.NPCAimEnabled or gunActive or fruitActive) then
-                targetPart, predictedPos, targetChar = resolveNPCTarget(lpHRP)
-                if targetPart then isPlr = false end
-            end
+        if not targetPart and (gunActive or fruitActive) and not Core.PlayerAimEnabled then
+            targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
+            if targetPart then isPlr = true end
+        end
 
-            if not targetPart and (gunActive or fruitActive) and not Core.PlayerAimEnabled then
-                targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
-                if targetPart then isPlr = true end
-            end
+        if targetPart and targetChar then
+            Core.StickyPart = targetPart
+            Core.StickyCharacter = targetChar
+            Core.StickyIsPlayer = isPlr
+            Core.StickyUntil = now + (tonumber(Core.TargetStickTime) or 0.45)
+        else
+            clearStickyTarget()
+        end
 
-            if targetPart and targetChar then
-                Core.StickyPart = targetPart
-                Core.StickyCharacter = targetChar
-                Core.StickyIsPlayer = isPlr
-                Core.StickyUntil = now + (tonumber(Core.TargetStickTime) or 0.45)
-            else
-                clearStickyTarget()
-            end
-
-            Core.CurrentTargetPart = targetPart
-            Core.CurrentTargetRawPosition = targetPart and targetPart.Position or nil
-            Core.CurrentTargetPosition = predictedPos
-            Core.CurrentTargetCharacter = targetChar
-            Core.CurrentTargetIsPlayer = isPlr
-            _G.DarlingSilentAimTarget = targetPart
-            _G.currentSilentAimTarget = targetPart
-        end)
+        Core.CurrentTargetPart = targetPart
+        Core.CurrentTargetRawPosition = targetPart and targetPart.Position or nil
+        Core.CurrentTargetPosition = predictedPos
+        Core.CurrentTargetCharacter = targetChar
+        Core.CurrentTargetIsPlayer = isPlr
+        _G.DarlingSilentAimTarget = targetPart
+        _G.currentSilentAimTarget = targetPart
     end
 
     function Core.startLoop()
@@ -1713,7 +1730,7 @@ local AimbotCore = (function()
 
     local function setupCharacter(char)
         for _, c in ipairs(Core.CharConnections) do pcall(function() c:Disconnect() end) end
-        Core.CharConnections = {}
+        table.clear(Core.CharConnections)
 
         local function checkTool(child)
             if child:IsA("Tool") then
@@ -1737,13 +1754,13 @@ local AimbotCore = (function()
 
     if LocalPlayer then
         if LocalPlayer.CharacterAdded then
-            LocalPlayer.CharacterAdded:Connect(setupCharacter)
+            trackConn(LocalPlayer.CharacterAdded:Connect(setupCharacter))
         end
         if LocalPlayer.Character then setupCharacter(LocalPlayer.Character) end
     end
 
     if UserInputService and UserInputService.InputBegan then
-        UserInputService.InputBegan:Connect(function(input, processed)
+        trackConn(UserInputService.InputBegan:Connect(function(input, processed)
             if processed or not IsScriptRunning then return end
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 if Core.GunM1AimEnabled and Core.isHoldingGun() then
@@ -1763,7 +1780,7 @@ local AimbotCore = (function()
                 local mapped = keyMap[input.KeyCode]
                 if mapped then Core.setCurrentSkillKey(mapped) end
             end
-        end)
+        end))
     end
 
     pcall(function() Core.installHooks() end)
@@ -1972,9 +1989,10 @@ local FOVModule = (function()
             return
         end
 
+        local t = os.clock()
         if rainbowEnabled then
-            local activeColor = Color3.fromHSV((os.clock() * 0.25) % 1, 0.85, 1)
-            if ringGradient then ringGradient.Rotation = (os.clock() * 90) % 360 end
+            local activeColor = Color3.fromHSV((t * 0.25) % 1, 0.85, 1)
+            if ringGradient then ringGradient.Rotation = (t * 90) % 360 end
             if ringStroke then ringStroke.Color = activeColor end
         elseif ringStroke then
             ringStroke.Color = currentColor
@@ -2179,13 +2197,14 @@ local TracersModule = (function()
 
         local want3D = (currentType == "3D Beam" or currentType == "Both")
         local want2D = (currentType == "2D Line" or currentType == "Both")
+        local t = os.clock()
 
         if want3D then
             if not tracerBeam or not tracerBeam.Parent then createBeamTracer() end
             if tracerBeam and tracerAttachment0 and tracerAttachment1 then
                 tracerAttachment0.WorldPosition = lpHRP.Position
                 tracerAttachment1.WorldPosition = targetPart.Position
-                tracerBeam.Color = rainbowEnabled and makeRainbowSequence((os.clock() * 0.5) % 1) or ColorSequence.new(currentColor)
+                tracerBeam.Color = rainbowEnabled and makeRainbowSequence((t * 0.5) % 1) or ColorSequence.new(currentColor)
                 tracerBeam.Enabled = true
             end
         elseif tracerBeam then
@@ -2204,7 +2223,7 @@ local TracersModule = (function()
 
             local fromPos = getOriginPosition(lpHRP)
             local toPos = Vector2.new(sPos.X, sPos.Y)
-            local dynColor = rainbowEnabled and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or currentColor
+            local dynColor = rainbowEnabled and Color3.fromHSV((t * 0.5) % 1, 0.85, 1) or currentColor
 
             local dLine = ensureDrawingLine()
             if dLine then
@@ -2269,7 +2288,7 @@ local TracersModule = (function()
 end)()
 
 -- ============================================================
--- PVP ESP MODULE
+-- PVP ESP MODULE (CACHED PLAYER META + THROTTLED VISUALS)
 -- ============================================================
 local ESPModule = (function()
     local ESP = {
@@ -2330,30 +2349,47 @@ local ESPModule = (function()
         return team, color
     end
 
-    local function getPlayerData(player)
+    -- Refresh slow-changing player stats every 2.0s instead of every frame
+    local function refreshPlayerMeta(entry)
+        local now = os.clock()
+        if entry._meta and (now - entry._metaTime) < 2.0 then
+            return entry._meta
+        end
+        entry._metaTime = now
+
+        local player = entry.Player
         local level = "--"
         local fruit = "None"
         local bounty = 0
-        pcall(function()
-            local data = player:FindFirstChild("Data")
-            if data then
-                local lvl = data:FindFirstChild("Level")
-                if lvl then level = tostring(lvl.Value) end
-                local df = data:FindFirstChild("DevilFruit")
-                if df and df.Value and #tostring(df.Value) > 0 then
-                    fruit = tostring(df.Value):gsub("-%w+", "")
-                end
+        local data = player:FindFirstChild("Data")
+        if data then
+            local lvl = data:FindFirstChild("Level")
+            if lvl then level = tostring(lvl.Value) end
+            local df = data:FindFirstChild("DevilFruit")
+            if df and df.Value and #tostring(df.Value) > 0 then
+                fruit = tostring(df.Value):gsub("-%w+", "")
             end
-            local ls = player:FindFirstChild("leaderstats")
-            if ls then
-                local b = ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty")
-                if b then bounty = tonumber(b.Value) or 0 end
-            end
-        end)
+        end
+        local ls = player:FindFirstChild("leaderstats")
+        if ls then
+            local b = ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty")
+            if b then bounty = tonumber(b.Value) or 0 end
+        end
+
         local bountyStr = (bounty >= 1000000)
             and (string.format("%.1fM", bounty / 1000000))
             or (math.floor(bounty / 1000) .. "K")
-        return level, fruit, bounty, bountyStr
+
+        local team, teamCol = getTeamInfo(player)
+        entry._meta = {
+            level = level,
+            fruit = fruit,
+            bounty = bounty,
+            bountyStr = bountyStr,
+            team = team,
+            teamCol = teamCol,
+        }
+        return entry._meta
     end
 
     local function cleanupEntry(entry)
@@ -2369,7 +2405,7 @@ local ESPModule = (function()
         local overlay = getOverlayGui()
         if not overlay then return nil end
 
-        local entry = { Player = player }
+        local entry = { Player = player, _metaTime = 0 }
 
         local container = Instance.new("Frame", overlay)
         container.Name = "PlayerESPContainer"
@@ -2470,6 +2506,7 @@ local ESPModule = (function()
         entry.Container = container
         entry.BoxOutline = boxOutline
         entry.Box = box
+        entry.BoxStroke = strokeIn
         entry.HealthBarBg = hpBg
         entry.HealthBar = hpFill
         entry.NameLabel = nameLbl
@@ -2502,7 +2539,7 @@ local ESPModule = (function()
 
         if not char or not hrp or not hum or hum.Health <= 0 then
             hideEntryVisuals(entry)
-            if entry.Highlight then pcall(function() entry.Highlight.Enabled = false end) end
+            if entry.Highlight then entry.Highlight.Enabled = false end
             return true
         end
 
@@ -2511,32 +2548,27 @@ local ESPModule = (function()
         local dist = myHRP and math.floor((hrp.Position - myHRP.Position).Magnitude) or 0
         local maxHp = math.max(hum.MaxHealth, 1)
         local hpPct = math.clamp(hum.Health / maxHp, 0, 1)
-        local level, fruit, bounty, bountyStr = getPlayerData(player)
-        local team, teamCol = getTeamInfo(player)
+        local meta = refreshPlayerMeta(entry)
 
         if ESP.Chams then
             if not entry.Highlight or entry.Highlight.Parent ~= char then
                 if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
-                pcall(function()
-                    local hl = Instance.new("Highlight")
-                    hl.Name = "MMHubChams"
-                    hl.FillColor = ESP.ChamsColor
-                    hl.FillTransparency = 0.4
-                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-                    hl.OutlineTransparency = 0.1
-                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                    hl.Adornee = char
-                    hl.Parent = char
-                    entry.Highlight = hl
-                end)
+                local hl = Instance.new("Highlight")
+                hl.Name = "MMHubChams"
+                hl.FillColor = ESP.ChamsColor
+                hl.FillTransparency = 0.4
+                hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                hl.OutlineTransparency = 0.1
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.Adornee = char
+                hl.Parent = char
+                entry.Highlight = hl
             else
-                pcall(function()
-                    entry.Highlight.FillColor = ESP.ChamsColor
-                    entry.Highlight.Enabled = true
-                end)
+                entry.Highlight.FillColor = ESP.ChamsColor
+                entry.Highlight.Enabled = true
             end
         elseif entry.Highlight then
-            pcall(function() entry.Highlight.Enabled = false end)
+            entry.Highlight.Enabled = false
         end
 
         if ESP.Style == "Overhead Billboard" then
@@ -2544,17 +2576,15 @@ local ESPModule = (function()
             if entry.BoxOutline then entry.BoxOutline.Visible = false end
 
             local parentTarget = head or hrp
-            pcall(function()
-                if entry.Billboard.Adornee ~= parentTarget then
-                    entry.Billboard.Adornee = parentTarget
-                    entry.Billboard.Parent = parentTarget
-                end
-            end)
+            if entry.Billboard.Adornee ~= parentTarget or entry.Billboard.Parent ~= parentTarget then
+                entry.Billboard.Adornee = parentTarget
+                entry.Billboard.Parent = parentTarget
+            end
 
             local textParts = {}
             if ESP.Names then
-                local nStr = string.format("[%s] %s", team, player.DisplayName)
-                if ESP.Level then nStr = nStr .. string.format(" [Lv.%s]", level) end
+                local nStr = string.format("[%s] %s", meta.team, player.DisplayName)
+                if ESP.Level then nStr = nStr .. string.format(" [Lv.%s]", meta.level) end
                 table.insert(textParts, nStr)
             end
             if ESP.PvPStatus then
@@ -2564,11 +2594,11 @@ local ESPModule = (function()
                 local heldTool = char:FindFirstChildOfClass("Tool")
                 if heldTool then table.insert(textParts, "Tool: " .. heldTool.Name) end
             end
-            if ESP.Fruit and fruit ~= "None" then
-                table.insert(textParts, "Fruit: " .. fruit)
+            if ESP.Fruit and meta.fruit ~= "None" then
+                table.insert(textParts, "Fruit: " .. meta.fruit)
             end
-            if ESP.Bounty and bounty > 0 then
-                table.insert(textParts, "Bounty: " .. bountyStr)
+            if ESP.Bounty and meta.bounty > 0 then
+                table.insert(textParts, "Bounty: " .. meta.bountyStr)
             end
             if ESP.Distance or ESP.Health then
                 local sub = ""
@@ -2579,7 +2609,7 @@ local ESPModule = (function()
             end
 
             entry.BillLabel.Text = table.concat(textParts, "\n")
-            entry.BillLabel.TextColor3 = teamCol
+            entry.BillLabel.TextColor3 = meta.teamCol
             entry.BillLabel.TextSize = ESP.TextSize
             entry.Billboard.Enabled = (#textParts > 0)
         else
@@ -2607,8 +2637,7 @@ local ESPModule = (function()
             end
 
             entry.BoxOutline.Visible = ESP.Boxes
-            local inStroke = entry.Box:FindFirstChildOfClass("UIStroke")
-            if inStroke then inStroke.Color = ESP.BoxColor end
+            if entry.BoxStroke then entry.BoxStroke.Color = ESP.BoxColor end
 
             entry.HealthBarBg.Visible = ESP.Health
             if ESP.Health then
@@ -2625,7 +2654,7 @@ local ESPModule = (function()
             entry.NameLabel.Visible = ESP.Names
             if ESP.Names then
                 local nStr = player.DisplayName
-                if ESP.Level then nStr = nStr .. string.format(" [Lv.%s]", level) end
+                if ESP.Level then nStr = nStr .. string.format(" [Lv.%s]", meta.level) end
                 entry.NameLabel.Text = nStr
                 entry.NameLabel.TextColor3 = ESP.NameColor
                 entry.NameLabel.TextSize = ESP.TextSize
@@ -2639,8 +2668,8 @@ local ESPModule = (function()
                     local heldTool = char:FindFirstChildOfClass("Tool")
                     if heldTool then table.insert(infoParts, heldTool.Name) end
                 end
-                if ESP.Fruit and fruit ~= "None" then table.insert(infoParts, fruit) end
-                if ESP.Bounty and bounty > 0 then table.insert(infoParts, bountyStr) end
+                if ESP.Fruit and meta.fruit ~= "None" then table.insert(infoParts, meta.fruit) end
+                if ESP.Bounty and meta.bounty > 0 then table.insert(infoParts, meta.bountyStr) end
                 entry.InfoLabel.Text = table.concat(infoParts, " | ")
             end
         end
@@ -2710,12 +2739,12 @@ local ESPModule = (function()
         if state then ESP.enable() else ESP.disable() end
     end
 
-    Players.PlayerRemoving:Connect(function(p)
+    trackConn(Players.PlayerRemoving:Connect(function(p)
         if ESP.Cache[p] then
             cleanupEntry(ESP.Cache[p])
             ESP.Cache[p] = nil
         end
-    end)
+    end))
 
     return ESP
 end)()
@@ -2856,9 +2885,7 @@ local WINDUI_LUCIDE_FALLBACK = {
 }
 
 local function ApplyTabIcon(imageLabel, tabKey)
-    pcall(function()
-        imageLabel.Image = WINDUI_LUCIDE_FALLBACK[tabKey] or "rbxassetid://98755624629571"
-    end)
+    imageLabel.Image = WINDUI_LUCIDE_FALLBACK[tabKey] or "rbxassetid://98755624629571"
 end
 
 -- ============================================================
@@ -3232,15 +3259,7 @@ local function SetFPSPingVisible(state)
             lastUpdate = now
 
             local fps = (dt > 0) and math.floor(1 / dt) or 60
-            local ping = 0
-            pcall(function()
-                local s = Stats:FindFirstChild("Network") and Stats.Network:FindFirstChild("ServerStatsItem")
-                local item = s and s:FindFirstChild("Data Ping")
-                if item then ping = math.floor(item:GetValue()) end
-            end)
-            if ping == 0 and lp then
-                pcall(function() ping = math.floor(lp:GetNetworkPing() * 1000) end)
-            end
+            local ping = math.floor(GetCachedPingSeconds() * 1000)
             fpsLabel.Text = string.format("FPS: %d | PING: %dms", fps, ping)
         end)
     elseif not _G.MMHub_ShowFPS and fpsPingConn then
@@ -3472,12 +3491,15 @@ local function StopRainAnimation()
     end
 end
 
--- Single unified frame loop for Rainbow theme + Live Wallpaper motion
+-- Only animate UI visuals when the main window is visible or Rainbow theme is active
 local lastVisualTick = 0
 trackConn(RunService.RenderStepped:Connect(function()
     if not IsScriptRunning then return end
+    local uiVisible = Main and Main.Visible
+    if not IsRainbowTheme and not uiVisible then return end
+
     local now = os.clock()
-    if now - lastVisualTick < 0.03 then return end
+    if now - lastVisualTick < 0.033 then return end
     lastVisualTick = now
 
     if IsRainbowTheme then
@@ -3485,7 +3507,7 @@ trackConn(RunService.RenderStepped:Connect(function()
         UpdateThemeColors()
     end
 
-    if Main and Main.Visible then
+    if uiVisible then
         local t = now * LiveWallpaperSpeed
         if LiveWallpaperMode == "Drift" then
             LiveGridOverlay.Visible = false
@@ -3643,11 +3665,9 @@ Header.InputBegan:Connect(function(input)
     end
 end)
 UserInputService.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        if dragging then
-            local delta = input.Position - dragStart
-            Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
     end
 end)
 
@@ -4135,11 +4155,9 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
         end
     end)
     UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if sliding then
-                sliding = false
-                if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
-            end
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            sliding = false
+            if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
         end
     end)
     UserInputService.InputChanged:Connect(function(input)
@@ -4287,11 +4305,9 @@ local function AddInput(parentCard, titleText, placeholderText, defaultVal, call
     tb.TextXAlignment = Enum.TextXAlignment.Left
     tb.ZIndex = 14
 
-    pcall(function()
-        tb.FocusLost:Connect(function(enterPressed)
-            if callback then callback(tb.Text, enterPressed) end
-            if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
-        end)
+    tb.FocusLost:Connect(function(enterPressed)
+        if callback then callback(tb.Text, enterPressed) end
+        if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end)
 
     UpdateCardGeometry(parentCard)
@@ -4490,23 +4506,25 @@ pcall(function()
 
     task.spawn(function()
         while IsScriptRunning do
-            pcall(function()
-                local data = lp and (lp:FindFirstChild("Data") or lp:FindFirstChild("leaderstats"))
-                if data then
-                    local lvl = data:FindFirstChild("Level")
-                    statLevel.Text = lvl and tostring(lvl.Value) or "--"
-                    local beli = data:FindFirstChild("Beli")
-                    statBeli.Text = beli and ("$" .. FormatNumber(beli.Value)) or "--"
-                    local bnty = data:FindFirstChild("Bounty") or data:FindFirstChild("Bounty/Honor")
-                    statBounty.Text = bnty and FormatNumber(bnty.Value) or "--"
-                    local df = data:FindFirstChild("DevilFruit")
-                    statFruit.Text = df and tostring(df.Value):gsub("-%w+", "") or "None"
-                    local race = data:FindFirstChild("Race")
-                    statRace.Text = race and tostring(race.Value) or "--"
-                end
-                if lp and lp.Team then statTeam.Text = tostring(lp.Team.Name) end
-            end)
-            task.wait(3)
+            if Main and Main.Visible then
+                pcall(function()
+                    local data = lp and (lp:FindFirstChild("Data") or lp:FindFirstChild("leaderstats"))
+                    if data then
+                        local lvl = data:FindFirstChild("Level")
+                        statLevel.Text = lvl and tostring(lvl.Value) or "--"
+                        local beli = data:FindFirstChild("Beli")
+                        statBeli.Text = beli and ("$" .. FormatNumber(beli.Value)) or "--"
+                        local bnty = data:FindFirstChild("Bounty") or data:FindFirstChild("Bounty/Honor")
+                        statBounty.Text = bnty and FormatNumber(bnty.Value) or "--"
+                        local df = data:FindFirstChild("DevilFruit")
+                        statFruit.Text = df and tostring(df.Value):gsub("-%w+", "") or "None"
+                        local race = data:FindFirstChild("Race")
+                        statRace.Text = race and tostring(race.Value) or "--"
+                    end
+                    if lp and lp.Team then statTeam.Text = tostring(lp.Team.Name) end
+                end)
+            end
+            task.wait(4)
         end
     end)
 end)
@@ -4587,7 +4605,7 @@ pcall(function()
     AddToggle(combatCard, "Fast Attack", "Rapid melee, sword, and fruit attack bursts", false, function(state)
         if state then FastAttackEngine.enable() else FastAttackEngine.disable() end
     end)
-    AddSlider(combatCard, "Fast Attack Delay (ms)", 20, 250, 45, 5, function(val)
+    AddSlider(combatCard, "Fast Attack Delay (ms)", 30, 250, 60, 5, function(val)
         FastAttackEngine.Cooldown = val / 1000
     end)
     AddSlider(combatCard, "Fast Attack Range", 15, 150, 65, 5, function(val)
