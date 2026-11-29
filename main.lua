@@ -1,4 +1,4 @@
--- M_M Hub v4.3 | Liquid Glass UI + Aimbot, Fast Attack, Macro, Mobility & Persistence
+-- M_M Hub v4.4 | Darling X Liquid Glass & Touch Polish + Working Wallpaper + Smooth Combat
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -18,11 +18,11 @@ local VirtualUser = nil
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v4.3"
+local APP_VERSION = "v4.4"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local SAVE_FILE = "MMHub_Settings_v4_3.json"
-local SAVE_GLOBAL_KEY = "_MMHub_Persistent_Save_v4_3"
+local SAVE_FILE = "MMHub_Settings_v4_4.json"
+local SAVE_GLOBAL_KEY = "_MMHub_Persistent_Save_v4_4"
 
 local MEDIA_PRESETS = {
 	None = {
@@ -37,35 +37,35 @@ local MEDIA_PRESETS = {
 		bg1 = Color3.fromRGB(54, 24, 84),
 		bg2 = Color3.fromRGB(18, 12, 34),
 		badge = "SK",
-		paths = { "skirk_neko.jpg", "MMHub/skirk_neko.jpg", "MMHub/Wallpapers/skirk_neko.jpg" },
+		paths = { "skirk_neko.jpg", "MMHub/skirk_neko.jpg", "MMHub/Wallpapers/skirk_neko.jpg", "DarlingX/skirk_neko.jpg", "DarlingX/Wallpapers/skirk_neko.jpg" },
 	},
 	["zankou_nte.jpg"] = {
 		label = "zankou_nte.jpg",
 		bg1 = Color3.fromRGB(84, 14, 42),
 		bg2 = Color3.fromRGB(22, 8, 18),
 		badge = "ZN",
-		paths = { "zankou_nte.jpg", "MMHub/zankou_nte.jpg", "MMHub/Wallpapers/zankou_nte.jpg" },
+		paths = { "zankou_nte.jpg", "MMHub/zankou_nte.jpg", "MMHub/Wallpapers/zankou_nte.jpg", "DarlingX/zankou_nte.jpg", "DarlingX/Wallpapers/zankou_nte.jpg" },
 	},
 	["cyan_neko.jpg"] = {
 		label = "cyan_neko.jpg",
 		bg1 = Color3.fromRGB(14, 56, 62),
 		bg2 = Color3.fromRGB(12, 18, 26),
 		badge = "CN",
-		paths = { "cyan_neko.jpg", "MMHub/cyan_neko.jpg", "MMHub/Wallpapers/cyan_neko.jpg" },
+		paths = { "cyan_neko.jpg", "MMHub/cyan_neko.jpg", "MMHub/Wallpapers/cyan_neko.jpg", "DarlingX/cyan_neko.jpg", "DarlingX/Wallpapers/cyan_neko.jpg" },
 	},
 	["frieren.jpg"] = {
 		label = "frieren.jpg",
 		bg1 = Color3.fromRGB(38, 38, 44),
 		bg2 = Color3.fromRGB(12, 12, 14),
 		badge = "FR",
-		paths = { "frieren.jpg", "MMHub/frieren.jpg", "MMHub/Wallpapers/frieren.jpg" },
+		paths = { "frieren.jpg", "MMHub/frieren.jpg", "MMHub/Wallpapers/frieren.jpg", "DarlingX/frieren.jpg", "DarlingX/Wallpapers/frieren.jpg" },
 	},
 	["deepseek_chan.jpg"] = {
 		label = "deepseek_chan.jpg",
 		bg1 = Color3.fromRGB(20, 38, 92),
 		bg2 = Color3.fromRGB(14, 12, 34),
 		badge = "DS",
-		paths = { "deepseek_chan.jpg", "MMHub/deepseek_chan.jpg", "MMHub/Wallpapers/deepseek_chan.jpg" },
+		paths = { "deepseek_chan.jpg", "MMHub/deepseek_chan.jpg", "MMHub/Wallpapers/deepseek_chan.jpg", "DarlingX/deepseek_chan.jpg", "DarlingX/Wallpapers/deepseek_chan.jpg" },
 	},
 }
 
@@ -76,6 +76,17 @@ local MEDIA_CHOICES = {
 	"cyan_neko.jpg",
 	"frieren.jpg",
 	"deepseek_chan.jpg",
+}
+
+local TAB_MIN_CANVAS = {
+	Home = 210,
+	Aimbot = 520,
+	PvP = 380,
+	Macro = 320,
+	Mobility = 380,
+	Visuals = 400,
+	Save = 210,
+	Themes = 210,
 }
 
 local function resolveLocalAsset(preset)
@@ -139,12 +150,8 @@ local function syncCharacterDefaults(char)
 	if not char then return end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum then
-		if hum.WalkSpeed > 0 and hum.WalkSpeed <= 100 then
-			defaultWalkSpeed = hum.WalkSpeed
-		end
-		if hum.JumpPower > 0 and hum.JumpPower <= 200 then
-			defaultJumpPower = hum.JumpPower
-		end
+		if hum.WalkSpeed > 0 and hum.WalkSpeed <= 100 then defaultWalkSpeed = hum.WalkSpeed end
+		if hum.JumpPower > 0 and hum.JumpPower <= 200 then defaultJumpPower = hum.JumpPower end
 	end
 end
 
@@ -585,7 +592,7 @@ local npcFolder = Workspace:FindFirstChild("Enemies")
 
 local function getNPCList()
 	local now = os.clock()
-	if now - lastNpcRefresh < 0.75 then return npcCache end
+	if now - lastNpcRefresh < 0.85 then return npcCache end
 	lastNpcRefresh = now
 	if not npcFolder then npcFolder = Workspace:FindFirstChild("Enemies") end
 	table.clear(npcCache)
@@ -618,7 +625,7 @@ local lockedPlr = nil
 local bestTargetModel = nil
 local bestTargetPos = nil
 
-local function isWithinMode(root, origin, center)
+local function isWithinMode(root, center)
 	if not camera then return true end
 	local sp, onScreen = camera:WorldToViewportPoint(root.Position)
 	if S.Aim.Mode == "FOV" then
@@ -644,7 +651,7 @@ local function pickTarget()
 
 	if S.Aim.LockPlayer and S.Aim.Players and lockedPlr and enemyPlr(lockedPlr) and not isBlacklisted(lockedPlr.Character) then
 		local r = getRoot(lockedPlr.Character)
-		if r and (r.Position - origin).Magnitude <= S.Aim.Range and isWithinMode(r, origin, center) then
+		if r and (r.Position - origin).Magnitude <= S.Aim.Range and isWithinMode(r, center) then
 			return lockedPlr.Character
 		end
 		lockedPlr = nil
@@ -660,7 +667,7 @@ local function pickTarget()
 
 		local dist = (root.Position - origin).Magnitude
 		if dist > S.Aim.Range then return end
-		if not isWithinMode(root, origin, center) then return end
+		if not isWithinMode(root, center) then return end
 
 		local score = dist
 		if S.Aim.Priority == "Low HP" then
@@ -762,7 +769,7 @@ local function applyMusicMute(muted)
 end
 
 -- ============================================================
--- 5. UI, ICON & WALLPAPER SWITCHER, THEMES & TOUCH SAFEGUARDS
+-- 5. DARLING X LIQUID GLASS UI, TOUCH TAP/SWIPE & WALLPAPER
 -- ============================================================
 local THEMES = {
 	Purple  = Color3.fromRGB(138, 43, 226),
@@ -882,6 +889,7 @@ local function toast(title, msg, secs)
 	end)
 end
 
+-- Tap-vs-swipe filter inspired by Darling X v3.3 for smooth scrolling & touch screens
 local function bindClick(btn, fn)
 	if not btn or not fn then return end
 	pcall(function() btn.Active = true; btn.Selectable = true end)
@@ -896,24 +904,24 @@ local function bindClick(btn, fn)
 			if not ok then warn("[M_M Hub] " .. tostring(err)) end
 		end)
 	end
-	if btn:IsA("GuiButton") then
-		on(btn.Activated:Connect(run))
-	else
-		local p0, t0 = nil, 0
-		on(btn.InputBegan:Connect(function(inp)
-			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-				p0, t0 = inp.Position, os.clock()
+
+	local downPos, downTime = nil, 0
+	on(btn.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			downPos = inp.Position
+			downTime = os.clock()
+		end
+	end))
+	on(btn.InputEnded:Connect(function(inp)
+		if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and downPos then
+			local moved = (inp.Position - downPos).Magnitude
+			local dt = os.clock() - downTime
+			downPos = nil
+			if dt < 0.5 and moved < 16 then
+				run()
 			end
-		end))
-		on(btn.InputEnded:Connect(function(inp)
-			if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and p0 then
-				local moved = (inp.Position - p0).Magnitude
-				local dt = os.clock() - t0
-				p0 = nil
-				if dt < 0.45 and moved < 20 then run() end
-			end
-		end))
-	end
+		end
+	end))
 end
 
 local dragCancelers = {}
@@ -1035,6 +1043,7 @@ local syncAimUI, syncMacroUI, syncHudUI, syncFlyUI, syncUnbreakUI, syncSaveUI
 local syncSpeedUI, syncJumpUI, syncInfJumpUI, syncNoclipUI, syncWaterUI, syncAntiAfkUI
 local syncCleanCamUI, syncNoShakeUI, syncMuteUI, syncFpsBoostUI, syncPlayerEspUI, syncNpcEspUI
 local syncCamlockUI, syncFastAtkUI, syncBusoUI, syncKenUI, syncV3UI, syncV4UI, syncAntiStunUI, syncComboUI
+local syncHomeWallChoice = nil
 
 local function refreshFloats()
 	AimFloat.Visible = S.Aim.ShowButton == true
@@ -1095,11 +1104,12 @@ Main.BorderSizePixel = 0; Main.ClipsDescendants = true; Main.Active = true
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local mainSt = Instance.new("UIStroke", Main); mainSt.Thickness = 1.2; mainSt.Transparency = 0.35; regStroke(mainSt)
 
+-- Wallpaper layer: shows custom image if present on disk, or rich Liquid Glass preset gradient/tint when set
 local Wallpaper = Instance.new("ImageLabel", Main)
 Wallpaper.Name = "MMHub_Wallpaper"
 Wallpaper.Size = UDim2.new(1, 0, 1, 0)
 Wallpaper.Position = UDim2.new(0, 0, 0, 0)
-Wallpaper.BackgroundColor3 = Color3.fromRGB(18, 12, 32)
+Wallpaper.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 Wallpaper.BackgroundTransparency = 1
 Wallpaper.Image = ""
 Wallpaper.ImageTransparency = 0
@@ -1110,8 +1120,8 @@ Wallpaper.ZIndex = 2
 local WallpaperGrad = Instance.new("UIGradient", Wallpaper)
 WallpaperGrad.Rotation = 35
 WallpaperGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(36, 18, 58)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 10, 26)),
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(54, 24, 84)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 12, 34)),
 })
 
 captureUIPositions = function()
@@ -1176,21 +1186,26 @@ applyVisualMedia = function()
 	local wallKey = S.Visual.WallpaperImage or "None"
 	local wallPreset = MEDIA_PRESETS[wallKey] or MEDIA_PRESETS.None
 	local customWall = resolveLocalAsset(wallPreset)
-	local fade = math.clamp(tonumber(S.Visual.WallpaperOpacity) or 0.35, 0.05, 0.9)
+	local opacity = math.clamp(tonumber(S.Visual.WallpaperOpacity) or 0.35, 0.05, 0.9)
+	-- WallpaperOpacity = desired visibility (0.35 => 0.65 ImageTransparency / BackgroundTransparency)
+	local trans = math.clamp(1 - opacity, 0.1, 0.95)
+
 	if wallKey == "None" then
 		Wallpaper.Visible = false
 		Wallpaper.Image = ""
+		Wallpaper.ImageTransparency = 1
+		Wallpaper.BackgroundTransparency = 1
 	elseif customWall then
 		Wallpaper.Visible = true
 		Wallpaper.Image = customWall
 		Wallpaper.BackgroundTransparency = 1
-		Wallpaper.ImageTransparency = fade
+		Wallpaper.ImageTransparency = trans
 	else
 		Wallpaper.Visible = true
 		Wallpaper.Image = ""
 		Wallpaper.ImageTransparency = 1
 		Wallpaper.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-		Wallpaper.BackgroundTransparency = fade
+		Wallpaper.BackgroundTransparency = trans
 		WallpaperGrad.Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, wallPreset.bg1),
 			ColorSequenceKeypoint.new(1, wallPreset.bg2),
@@ -1206,7 +1221,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Smooth Combat & Presets"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Liquid Glass & Fast Combat"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1271,7 +1286,7 @@ end))
 local Dock = Instance.new("ScrollingFrame", Main)
 Dock.Size = UDim2.new(0, 100, 1, -50); Dock.Position = UDim2.new(0, 8, 0, 42)
 Dock.BackgroundColor3 = Color3.fromRGB(14, 12, 22); Dock.BackgroundTransparency = 0.55
-Dock.BorderSizePixel = 0; Dock.ScrollBarThickness = 0; Dock.AutomaticCanvasSize = Enum.AutomaticSize.Y; Dock.CanvasSize = UDim2.new(0, 0, 0, 0)
+Dock.BorderSizePixel = 0; Dock.ScrollBarThickness = 0; Dock.AutomaticCanvasSize = Enum.AutomaticSize.Y; Dock.CanvasSize = UDim2.new(0, 0, 260, 0)
 Dock.ZIndex = 12
 Instance.new("UICorner", Dock).CornerRadius = UDim.new(0, 12)
 local dSt = Instance.new("UIStroke", Dock); dSt.Thickness = 1; dSt.Transparency = 0.45; regStroke(dSt)
@@ -1305,9 +1320,10 @@ end
 for i, t in ipairs(TABS) do
 	local p = Instance.new("ScrollingFrame", Content)
 	p.Size = UDim2.new(1, 0, 1, 0); p.BackgroundTransparency = 1; p.ScrollBarThickness = 3
-	p.ScrollBarImageColor3 = Accent; p.AutomaticCanvasSize = Enum.AutomaticSize.Y; p.CanvasSize = UDim2.new(0, 0, 0, 0)
+	p.ScrollBarImageColor3 = Accent; p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	p.CanvasSize = UDim2.new(0, 0, 0, TAB_MIN_CANVAS[t] or 240)
 	p.Visible = false; p.ZIndex = 11
-	Instance.new("UIListLayout", p).Padding = UDim.new(0, 6)
+	local pLay = Instance.new("UIListLayout", p); pLay.Padding = UDim.new(0, 6); pLay.SortOrder = Enum.SortOrder.LayoutOrder
 	local pp = Instance.new("UIPadding", p); pp.PaddingRight = UDim.new(0, 4)
 	Pages[t] = p
 
@@ -1339,7 +1355,7 @@ local function card(page, head)
 	local s = Instance.new("UIStroke", f); s.Thickness = 0.9; s.Transparency = 0.6; regStroke(s)
 	local pad = Instance.new("UIPadding", f)
 	pad.PaddingTop = UDim.new(0, 7); pad.PaddingBottom = UDim.new(0, 7); pad.PaddingLeft = UDim.new(0, 8); pad.PaddingRight = UDim.new(0, 8)
-	Instance.new("UIListLayout", f).Padding = UDim.new(0, 5)
+	local lay = Instance.new("UIListLayout", f); lay.Padding = UDim.new(0, 5); lay.SortOrder = Enum.SortOrder.LayoutOrder
 	if head then
 		local hl = Instance.new("TextLabel", f)
 		hl.Size = UDim2.new(1, 0, 0, 14); hl.BackgroundTransparency = 1; hl.Text = head
@@ -1517,6 +1533,14 @@ do
 	local hl = Instance.new("TextLabel", c)
 	hl.Size = UDim2.new(1, 0, 0, 14); hl.BackgroundTransparency = 1; hl.TextXAlignment = Enum.TextXAlignment.Left
 	hl.Font = Enum.Font.GothamBold; hl.TextSize = 9; hl.Text = "HP: --"; regText(hl)
+
+	-- Quick Wallpaper Switcher (inspired by Darling X v2.2 Home quick controls)
+	local cw = card(Pages.Home, "Quick Wallpaper")
+	local _, homeWallSet = choice(cw, "Wallpaper", MEDIA_CHOICES, idxOf(MEDIA_CHOICES, S.Visual.WallpaperImage), function(v)
+		S.Visual.WallpaperImage = v
+		if applyVisualMedia then applyVisualMedia() end
+	end)
+	syncHomeWallChoice = homeWallSet
 
 	local cs = card(Pages.Home, "Server")
 	btn(cs, "Rejoin Server", function()
@@ -1908,11 +1932,19 @@ do
 		S.Visual.IconImage = v
 		if applyVisualMedia then applyVisualMedia() end
 	end)
-	choice(cMedia, "GUI Wallpaper", MEDIA_CHOICES, idxOf(MEDIA_CHOICES, S.Visual.WallpaperImage), function(v)
+	local _, visWallSet = choice(cMedia, "GUI Wallpaper", MEDIA_CHOICES, idxOf(MEDIA_CHOICES, S.Visual.WallpaperImage), function(v)
 		S.Visual.WallpaperImage = v
 		if applyVisualMedia then applyVisualMedia() end
+		if syncHomeWallChoice then syncHomeWallChoice(idxOf(MEDIA_CHOICES, v), false) end
 	end)
-	slider(cMedia, "Wallpaper Fade %", 5, 90, math.floor((S.Visual.WallpaperOpacity or 0.35) * 100 + 0.5), 5, function(v)
+	if syncHomeWallChoice then
+		local prevHomeSet = syncHomeWallChoice
+		syncHomeWallChoice = function(ni, fireCb)
+			prevHomeSet(ni, fireCb)
+			visWallSet(ni, false)
+		end
+	end
+	slider(cMedia, "Wallpaper Opacity %", 5, 90, math.floor((S.Visual.WallpaperOpacity or 0.35) * 100 + 0.5), 5, function(v)
 		S.Visual.WallpaperOpacity = v / 100
 		if applyVisualMedia then applyVisualMedia() end
 	end)
@@ -2081,7 +2113,7 @@ on(RunService.RenderStepped:Connect(function()
 
 	fpsFrames += 1
 	local now = os.clock()
-	if now - lastFpsT >= 0.6 then
+	if now - lastFpsT >= 0.65 then
 		fpsVal = math.floor(fpsFrames / (now - lastFpsT) + 0.5)
 		fpsFrames = 0
 		lastFpsT = now
@@ -2113,7 +2145,7 @@ on(RunService.RenderStepped:Connect(function()
 	end
 
 	if S.Aim.Enabled then
-		if now - lastTargetScan >= 0.035 then
+		if now - lastTargetScan >= 0.045 then
 			lastTargetScan = now
 			bestTargetModel = pickTarget()
 		end
