@@ -1,4 +1,4 @@
--- M_M Hub v2.1 | Mobile-First Blox Fruits PvP & Look-Free Aimbot Suite
+-- M_M Hub v2.2 | Mobile-First Blox Fruits PvP & Aimbot Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -11,7 +11,7 @@ local Stats = game:GetService("Stats")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.1"
+local APP_VERSION = "v2.2"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 
@@ -55,9 +55,8 @@ _G.MMHub = {
 	Settings = {
 		Aim = {
 			Enabled = true,
-			NoLookAim = true, -- Mobile look-free mode: targets & predicts without locking camera
-			MobileAimButton = true,
-			SilentHookEnabled = false, -- Optional metamethod hook when supported by executor
+			ShowAimButton = true,
+			LockUIPositions = false,
 			PlayerAim = true,
 			NPCAim = true,
 			LockPlayer = false,
@@ -73,7 +72,7 @@ _G.MMHub = {
 			TracersEnabled = false,
 		},
 		PvP = {
-			Camlock = false, -- Kept off by default for mobile look-free PvP
+			Camlock = false, -- Kept off by default so camera stays free on mobile
 			CamlockSmoothness = 0.35,
 			FastAttack = false,
 			FastAttackDelay = 0.11,
@@ -149,6 +148,52 @@ local function ConnectButton(button, callback)
 			end
 		end))
 	end
+end
+
+local function makeDraggable(guiObj, onTap)
+	if not guiObj then return end
+	local dragging = false
+	local moved = false
+	local dragStart = nil
+	local startPos = nil
+
+	trackConn(guiObj.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragStart = input.Position
+			startPos = guiObj.Position
+			moved = false
+			dragging = not S.Aim.LockUIPositions
+
+			local endConn
+			endConn = input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					if endConn then endConn:Disconnect() end
+					local wasDragging = dragging and moved
+					dragging = false
+					if not wasDragging and onTap then
+						onTap()
+					end
+				end
+			end)
+		end
+	end))
+
+	trackConn(UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 6 then
+				moved = true
+			end
+			if moved then
+				guiObj.Position = UDim2.new(
+					startPos.X.Scale,
+					startPos.X.Offset + delta.X,
+					startPos.Y.Scale,
+					startPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end))
 end
 
 local function pressKey(keyCode)
@@ -241,7 +286,7 @@ trackConn(RunService.Heartbeat:Connect(function()
 end))
 
 -- ============================================================
--- ENTITY & AIMBOT ENGINE (LOOK-FREE + PREDICTIVE)
+-- ENTITY & AIMBOT ENGINE
 -- ============================================================
 local function getRoot(char)
 	if not char then return nil end
@@ -302,7 +347,7 @@ end
 local LockedPlayer = nil
 
 local function computeBestTarget()
-	if not S.Aim.Enabled or not S.Aim.NoLookAim then
+	if not S.Aim.Enabled then
 		return nil
 	end
 	if not S.Aim.PlayerAim and not S.Aim.NPCAim then
@@ -432,9 +477,9 @@ _G.MMHub.GetAimCFrame = function()
 	return CFrame.lookAt(getAimOrigin(), CurrentTargetPos)
 end
 
--- Optional metamethod silent-aim helper for mobile executors supporting hookmetamethod
+-- Silent raycast redirection automatically active whenever Aimbot is enabled and supported
 local silentHookInstalled = false
-local function installSilentAimHook()
+local function ensureSilentHook()
 	if silentHookInstalled then return true end
 	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
 		return false
@@ -444,7 +489,7 @@ local function installSilentAimHook()
 		local oldNamecall
 		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			local method = getnamecallmethod()
-			if IsScriptRunning and S.Aim.Enabled and S.Aim.NoLookAim and S.Aim.SilentHookEnabled and CurrentTargetPos then
+			if IsScriptRunning and S.Aim.Enabled and CurrentTargetPos then
 				if self == Workspace and (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") then
 					local args = { ... }
 					if typeof(args[1]) == "Ray" then
@@ -476,7 +521,6 @@ local function installSilentAimHook()
 	end
 	return ok
 end
-_G.MMHub.InstallSilentAimHook = installSilentAimHook
 
 -- ============================================================
 -- GUI CONSTRUCTION
@@ -552,7 +596,7 @@ TracerLine.Active = false
 TracerLine.ZIndex = 19
 registerFill(TracerLine)
 
--- Floating Mobile Aim Toggle (Look-Free Aimbot)
+-- Floating Draggable Aimbot Button
 local MobileAimBtn = Instance.new("TextButton", ScreenGui)
 MobileAimBtn.Name = "MMHub_MobileAimBtn"
 MobileAimBtn.Size = UDim2.new(0, 84, 0, 32)
@@ -564,31 +608,42 @@ MobileAimBtn.Font = Enum.Font.GothamBold
 MobileAimBtn.TextSize = 10
 MobileAimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 MobileAimBtn.Active = true
+MobileAimBtn.AutoButtonColor = false
 MobileAimBtn.ZIndex = 120
 Instance.new("UICorner", MobileAimBtn).CornerRadius = UDim.new(0, 8)
 local mobAimStroke = Instance.new("UIStroke", MobileAimBtn); mobAimStroke.Thickness = 1.2; registerStroke(mobAimStroke)
 
+local AimbotToggleSync = nil
+
 local function syncMobileAimUI()
-	MobileAimBtn.Visible = S.Aim.MobileAimButton == true
-	local active = S.Aim.Enabled and S.Aim.NoLookAim
+	MobileAimBtn.Visible = S.Aim.ShowAimButton == true
+	local active = S.Aim.Enabled == true
 	MobileAimBtn.Text = active and "AIM: ON" or "AIM: OFF"
 	MobileAimBtn.BackgroundColor3 = active and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
+	if AimbotToggleSync then
+		AimbotToggleSync(active, false)
+	end
 end
 
-ConnectButton(MobileAimBtn, function()
-	S.Aim.Enabled = true
-	S.Aim.NoLookAim = not S.Aim.NoLookAim
+local function toggleAimbot()
+	S.Aim.Enabled = not S.Aim.Enabled
+	if S.Aim.Enabled then
+		ensureSilentHook()
+	end
 	syncMobileAimUI()
-	Notify("Mobile Aim", S.Aim.NoLookAim and "Look-free aim ON" or "Look-free aim OFF", 1.2)
-end)
+	Notify("Aimbot", S.Aim.Enabled and "Aimbot enabled" or "Aimbot disabled", 1.2)
+end
 
--- Floating Reopen Button
+makeDraggable(MobileAimBtn, toggleAimbot)
+
+-- Floating Draggable Reopen Button
 local ReopenBtn = Instance.new("ImageButton", ScreenGui)
 ReopenBtn.Size = UDim2.new(0, 44, 0, 44)
 ReopenBtn.Position = UDim2.new(0, 14, 0.22, 0)
 ReopenBtn.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
 ReopenBtn.Image = DEFAULT_LOGO_ID
 ReopenBtn.ScaleType = Enum.ScaleType.Crop
+ReopenBtn.AutoButtonColor = false
 ReopenBtn.Visible = false
 ReopenBtn.ZIndex = 100
 Instance.new("UICorner", ReopenBtn).CornerRadius = UDim.new(0, 10)
@@ -634,7 +689,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 22); SubLbl.Size = UDim2.new(0, 220, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Mobile Look-Free PvP"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Mobile Blox Fruits PvP"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -662,12 +717,12 @@ makeHdrBtn("X", -28, Color3.fromRGB(255, 80, 80), function()
 	pcall(function() ScreenGui:Destroy() end)
 end)
 
-ConnectButton(ReopenBtn, function()
+makeDraggable(ReopenBtn, function()
 	ReopenBtn.Visible = false
 	Main.Visible = true
 end)
 
--- Dragging
+-- Dragging main window
 local dragging, dragStart, startPos
 Header.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -678,7 +733,7 @@ Header.InputBegan:Connect(function(input)
 	end
 end)
 UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
 		local d = input.Position - dragStart
 		Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
 	end
@@ -836,7 +891,7 @@ local function addToggle(card, title, desc, default, cb)
 
 	table.insert(ResetCallbacks, function() apply(default or false, true) end)
 	ConnectButton(row, function() apply(not state, true) end)
-	return row
+	return row, apply
 end
 
 local function addSlider(card, title, minV, maxV, defaultV, stepV, cb)
@@ -964,23 +1019,24 @@ do
 	end)
 end
 
--- AIMBOT (MOBILE LOOK-FREE)
+-- AIMBOT
 do
-	local c0 = createCard(Pages.Aimbot, "Mobile Look-Free Aimbot")
-	addToggle(c0, "Look-Free Aimbot", "Target & predict without moving camera", true, function(s)
-		S.Aim.NoLookAim = s
+	local c0 = createCard(Pages.Aimbot, "Aimbot & Floating Controls")
+	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", true, function(s)
+		S.Aim.Enabled = s
+		if s then ensureSilentHook() end
 		syncMobileAimUI()
 	end)
-	addToggle(c0, "Floating Aim Button", "Show quick on-screen AIM toggle", true, function(s)
-		S.Aim.MobileAimButton = s
+	AimbotToggleSync = applyAimbotToggle
+
+	addToggle(c0, "Show Aim Button", "Display floating AIM button on screen", true, function(s)
+		S.Aim.ShowAimButton = s
 		syncMobileAimUI()
 	end)
-	addToggle(c0, "Executor Silent Hook", "Hook Workspace raycasts if supported", false, function(s)
-		S.Aim.SilentHookEnabled = s
-		if s then
-			local ok = installSilentAimHook()
-			Notify("Silent Hook", ok and "Metamethod hook active" or "Executor lacks hookmetamethod; using _G.MMHub", 2.2)
-		end
+
+	addToggle(c0, "Lock UI Positions", "Lock or unlock dragging on floating buttons", false, function(s)
+		S.Aim.LockUIPositions = s
+		Notify("UI Lock", s and "Floating buttons locked" or "Floating buttons unlocked", 1.2)
 	end)
 
 	local c1 = createCard(Pages.Aimbot, "Targeting & Prediction")
@@ -1007,7 +1063,7 @@ end
 -- PVP
 do
 	local c1 = createCard(Pages.PvP, "Combat & Haki")
-	addToggle(c1, "Camlock (Optional)", "Locks camera (off for mobile look-free)", false, function(s) S.PvP.Camlock = s end)
+	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", false, function(s) S.PvP.Camlock = s end)
 	addSlider(c1, "Camlock Smoothness", 5, 100, 35, 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
 	addToggle(c1, "Fast Attack", "Rapid tool activation & M1 loop", false, function(s) S.PvP.FastAttack = s end)
 	addSlider(c1, "Attack Delay (ms)", 50, 400, 110, 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
@@ -1237,7 +1293,7 @@ trackConn(RunService.RenderStepped:Connect(function()
 		FOVCircle.Visible = false
 	end
 
-	-- Compute look-free target and predicted aim point once per frame
+	-- Compute target and predicted aim point once per frame
 	CurrentTargetModel = computeBestTarget()
 	CurrentTargetPos = CurrentTargetModel and getAimPosition(CurrentTargetModel) or nil
 
@@ -1263,7 +1319,7 @@ trackConn(RunService.RenderStepped:Connect(function()
 		TracerLine.Visible = false
 	end
 
-	-- Optional Camlock (disabled by default so mobile look-free aiming does not lock your camera)
+	-- Optional Camlock
 	if S.PvP.Camlock and CurrentTargetPos and camera then
 		local goal = CFrame.lookAt(camera.CFrame.Position, CurrentTargetPos)
 		camera.CFrame = camera.CFrame:Lerp(goal, math.clamp(S.PvP.CamlockSmoothness, 0.05, 1))
@@ -1333,6 +1389,9 @@ if lp then
 	end))
 end
 
+if S.Aim.Enabled then
+	ensureSilentHook()
+end
 syncMobileAimUI()
 selectTab("Home")
-Notify(APP_TITLE, APP_VERSION .. " mobile look-free loaded.")
+Notify(APP_TITLE, APP_VERSION .. " loaded.")
