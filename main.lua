@@ -1,4 +1,4 @@
--- M_M Hub v3.4 | No __namecall Freeze, No Move Camera Snapping, Clean Aim & Shake
+-- M_M Hub v3.5 | Safe Working Aimbot + Switchable Icon & Wallpaper
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -17,11 +17,40 @@ local VirtualUser = nil
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v3.4"
+local APP_VERSION = "v3.5"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local SAVE_FILE = "MMHub_Settings.json"
 local SAVE_GLOBAL_KEY = "_MMHub_Persistent_Save_v3"
+
+-- Map each picture to a Roblox rbxassetid:// or getcustomasset("path.jpg") if saved in executor workspace
+local MEDIA_ASSETS = {
+	None = "",
+	["10689.jpg"] = DEFAULT_LOGO_ID, -- Replace with your asset id / getcustomasset for 10689.jpg
+	["10695.jpg"] = DEFAULT_LOGO_ID, -- Replace with your asset id / getcustomasset for 10695.jpg
+	["10677.jpg"] = DEFAULT_LOGO_ID, -- Replace with your asset id / getcustomasset for 10677.jpg
+	["10680.jpg"] = DEFAULT_LOGO_ID, -- Replace with your asset id / getcustomasset for 10680.jpg
+	["10679.jpg"] = DEFAULT_LOGO_ID, -- Replace with your asset id / getcustomasset for 10679.jpg
+}
+local MEDIA_CHOICES = { "None", "10689.jpg", "10695.jpg", "10677.jpg", "10680.jpg", "10679.jpg" }
+
+local function resolveMediaAsset(key)
+	local entry = MEDIA_ASSETS[key]
+	if type(entry) == "function" then
+		local ok, res = pcall(entry)
+		if ok and type(res) == "string" and #res > 0 then return res end
+	elseif type(entry) == "string" and #entry > 0 then
+		return entry
+	end
+	if type(getcustomasset) == "function" and type(isfile) == "function" and key and key ~= "None" then
+		local ok, exists = pcall(isfile, key)
+		if ok and exists then
+			local gOk, asset = pcall(getcustomasset, key)
+			if gOk and type(asset) == "string" and #asset > 0 then return asset end
+		end
+	end
+	return ""
+end
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -160,6 +189,9 @@ local DEFAULTS = {
 		NoShake = false,
 		MuteMusic = false,
 		FPSBoost = false,
+		IconImage = "10695.jpg",
+		WallpaperImage = "10689.jpg",
+		WallpaperOpacity = 0.72,
 	},
 	UI = {
 		MainPos = nil,
@@ -418,7 +450,7 @@ local function attackOnce()
 end
 
 -- ============================================================
--- 3. TARGETING (NO METAMETHOD HOOK, NO CLICK OR CAM FREEZE)
+-- 3. TARGETING & SAFE AIMBOT REDIRECTION
 -- ============================================================
 local function getRoot(model)
 	if not model then return nil end
@@ -573,8 +605,74 @@ end
 _G.MMHub.GetTarget = function() return bestTargetModel, bestTargetPos end
 _G.MMHub.GetAimPosition = function() return bestTargetPos end
 
+local function isSafeAimRay(origin, dir)
+	if typeof(origin) ~= "Vector3" or typeof(dir) ~= "Vector3" or dir.Magnitude < 1e-4 then
+		return false
+	end
+	local char = lp and lp.Character
+	local root = getRoot(char)
+	local camPos = camera and camera.CFrame.Position
+	-- Ignore character floor/air-jump/dash ground probes
+	if root and (origin - root.Position).Magnitude < 9 and dir.Y < -0.25 then
+		return false
+	end
+	-- Ignore camera zoom / occlusion rays
+	if camPos and (origin - camPos).Magnitude < 7 then
+		return false
+	end
+	return true
+end
+
+local aimHookInstalled = false
+local function ensureAimHook()
+	if aimHookInstalled then return true end
+	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+		return false
+	end
+	local ok = pcall(function()
+		local orig
+		orig = hookmetamethod(game, "__namecall", function(self, ...)
+			if not Running or not S.Aim.Enabled or not bestTargetPos or self ~= Workspace then
+				return orig(self, ...)
+			end
+			if type(checkcaller) == "function" then
+				local okCall, isExploitCall = pcall(checkcaller)
+				if okCall and isExploitCall then
+					return orig(self, ...)
+				end
+			end
+			local method = getnamecallmethod()
+			if method == "Raycast" then
+				local args = { ... }
+				if isSafeAimRay(args[1], args[2]) then
+					local delta = bestTargetPos - args[1]
+					if delta.Magnitude > 0.1 then
+						args[2] = delta.Unit * math.min(delta.Magnitude + 12, S.Aim.Range)
+						return orig(self, table.unpack(args))
+					end
+				end
+			elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" then
+				local args = { ... }
+				if typeof(args[1]) == "Ray" then
+					local ray = args[1]
+					if isSafeAimRay(ray.Origin, ray.Direction) then
+						local delta = bestTargetPos - ray.Origin
+						if delta.Magnitude > 0.1 then
+							args[1] = Ray.new(ray.Origin, delta.Unit * math.min(delta.Magnitude + 12, S.Aim.Range))
+							return orig(self, table.unpack(args))
+						end
+					end
+				end
+			end
+			return orig(self, ...)
+		end)
+	end)
+	aimHookInstalled = ok
+	return ok
+end
+
 -- ============================================================
--- 4. CAMERA SHAKE OFFSET ZEROING (NO CFrame FIGHTING)
+-- 4. CAMERA SHAKE OFFSET ZEROING
 -- ============================================================
 local function disableGameCameraShakeSetting()
 	if not guiParent then return end
@@ -608,7 +706,7 @@ local function suppressCameraShake()
 end
 
 -- ============================================================
--- 5. UI & THEMES
+-- 5. UI, ICON & WALLPAPER SWITCHER, THEMES
 -- ============================================================
 local THEMES = {
 	Purple  = Color3.fromRGB(138, 43, 226),
@@ -628,6 +726,7 @@ local Accent = THEMES[S.Theme] or THEMES.Purple
 local isRainbow = (S.Theme == "Rainbow")
 local strokes, texts, fills, toggles = {}, {}, {}, {}
 local rebuildESP = nil
+local applyVisualMedia = nil
 
 local function regStroke(s) table.insert(strokes, s); s.Color = Accent end
 local function regText(t) table.insert(texts, t); t.TextColor3 = Accent end
@@ -861,7 +960,11 @@ end
 
 makeDrag(AimFloat, function()
 	S.Aim.Enabled = not S.Aim.Enabled
-	if not S.Aim.Enabled then bestTargetModel, bestTargetPos = nil, nil end
+	if S.Aim.Enabled then
+		ensureAimHook()
+	else
+		bestTargetModel, bestTargetPos = nil, nil
+	end
 	maybeSave()
 	refreshFloats()
 	toast("Aimbot", S.Aim.Enabled and "ON" or "OFF", 1.1)
@@ -892,6 +995,26 @@ Main.BorderSizePixel = 0; Main.ClipsDescendants = true; Main.Active = true
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local mainSt = Instance.new("UIStroke", Main); mainSt.Thickness = 1.2; mainSt.Transparency = 0.35; regStroke(mainSt)
 
+local Wallpaper = Instance.new("ImageLabel", Main)
+Wallpaper.Name = "MMHub_Wallpaper"
+Wallpaper.Size = UDim2.new(1, 0, 1, 0)
+Wallpaper.Position = UDim2.new(0, 0, 0, 0)
+Wallpaper.BackgroundTransparency = 1
+Wallpaper.Image = ""
+Wallpaper.ImageTransparency = S.Visual.WallpaperOpacity or 0.72
+Wallpaper.ScaleType = Enum.ScaleType.Crop
+Wallpaper.Visible = false
+Wallpaper.ZIndex = 2
+
+local WallpaperTint = Instance.new("Frame", Main)
+WallpaperTint.Name = "MMHub_WallpaperTint"
+WallpaperTint.Size = UDim2.new(1, 0, 1, 0)
+WallpaperTint.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
+WallpaperTint.BackgroundTransparency = 0.45
+WallpaperTint.BorderSizePixel = 0
+WallpaperTint.Visible = false
+WallpaperTint.ZIndex = 3
+
 captureUIPositions = function()
 	S.UI.MainPos = encodePos(Main.Position)
 	S.UI.AimPos = encodePos(AimFloat.Position)
@@ -915,6 +1038,25 @@ Logo.BackgroundColor3 = Color3.fromRGB(0, 0, 0); Logo.Image = DEFAULT_LOGO_ID; L
 Instance.new("UICorner", Logo).CornerRadius = UDim.new(0, 6)
 local lgSt = Instance.new("UIStroke", Logo); lgSt.Thickness = 1; regStroke(lgSt)
 
+applyVisualMedia = function()
+	local iconId = resolveMediaAsset(S.Visual.IconImage)
+	if iconId == "" then iconId = DEFAULT_LOGO_ID end
+	Logo.Image = iconId
+	Reopen.Image = iconId
+
+	local wallId = resolveMediaAsset(S.Visual.WallpaperImage)
+	if S.Visual.WallpaperImage ~= "None" and wallId ~= "" then
+		Wallpaper.Image = wallId
+		Wallpaper.ImageTransparency = math.clamp(tonumber(S.Visual.WallpaperOpacity) or 0.72, 0.1, 0.95)
+		Wallpaper.Visible = true
+		WallpaperTint.Visible = true
+	else
+		Wallpaper.Image = ""
+		Wallpaper.Visible = false
+		WallpaperTint.Visible = false
+	end
+end
+
 local TitleLbl = Instance.new("TextLabel", Header)
 TitleLbl.Position = UDim2.new(0, 45, 0, 5); TitleLbl.Size = UDim2.new(0, 230, 0, 16)
 TitleLbl.BackgroundTransparency = 1; TitleLbl.Text = APP_TITLE .. " • " .. APP_VERSION
@@ -923,7 +1065,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Smooth Cam & Aim"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Aim & Media Switcher"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1236,9 +1378,13 @@ end
 
 do
 	local c0 = card(Pages.Aimbot, "Aimbot")
-	local _, aSync = toggle(c0, "Aimbot", "Safe target tracking & visuals (no click/cam freeze)", S.Aim.Enabled, function(v)
+	local _, aSync = toggle(c0, "Aimbot", "Redirects combat hits without locking cam/jump/dash", S.Aim.Enabled, function(v)
 		S.Aim.Enabled = v
-		if not v then bestTargetModel, bestTargetPos = nil, nil end
+		if v then
+			ensureAimHook()
+		else
+			bestTargetModel, bestTargetPos = nil, nil
+		end
 		refreshFloats()
 	end)
 	syncAimUI = aSync
@@ -1552,6 +1698,20 @@ do
 		end
 	end
 
+	local cMedia = card(Pages.Visuals, "Icon & Wallpaper")
+	choice(cMedia, "Script Icon", MEDIA_CHOICES, idxOf(MEDIA_CHOICES, S.Visual.IconImage), function(v)
+		S.Visual.IconImage = v
+		if applyVisualMedia then applyVisualMedia() end
+	end)
+	choice(cMedia, "GUI Wallpaper", MEDIA_CHOICES, idxOf(MEDIA_CHOICES, S.Visual.WallpaperImage), function(v)
+		S.Visual.WallpaperImage = v
+		if applyVisualMedia then applyVisualMedia() end
+	end)
+	slider(cMedia, "Wallpaper Fade %", 10, 95, math.floor((S.Visual.WallpaperOpacity or 0.72) * 100 + 0.5), 5, function(v)
+		S.Visual.WallpaperOpacity = v / 100
+		if applyVisualMedia then applyVisualMedia() end
+	end)
+
 	local c1 = card(Pages.Visuals, "Camera & Audio")
 	local _, hSync = toggle(c1, "FPS & Ping HUD", nil, S.Visual.StatsHUD, function(v) S.Visual.StatsHUD = v; HudFrame.Visible = v end)
 	syncHudUI = hSync
@@ -1612,6 +1772,7 @@ do
 		HudFrame.Position = UDim2.new(0.5, -70, 0, 8)
 		for _, fn in ipairs(Resets) do pcall(fn) end
 		applyTheme("Purple")
+		if applyVisualMedia then applyVisualMedia() end
 		saveConfigNow()
 		refreshFloats()
 		toast("Save", "Reset to defaults.", 1.2)
@@ -1811,6 +1972,8 @@ if lp then
 end
 
 applyTheme(S.Theme)
+if applyVisualMedia then applyVisualMedia() end
+if S.Aim.Enabled then ensureAimHook() end
 if S.Visual.NoShake then
 	disableGameCameraShakeSetting()
 	suppressCameraShake()
