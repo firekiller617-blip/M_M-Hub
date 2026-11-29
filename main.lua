@@ -1,4 +1,4 @@
--- M_M Hub v2.7 | Blox Fruits PvP, Aimbot, Macro, Silent Abilities & Save Tab Suite
+-- M_M Hub v2.8 | Blox Fruits PvP, Aimbot, Macro, Hold-Skills & Save Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -13,10 +13,10 @@ local VirtualInputManager = pcall(function() return game:GetService("VirtualInpu
 local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.7"
+local APP_VERSION = "v2.8"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local SAVE_FILE_PATH = "MMHub_v27_Save.json"
+local SAVE_FILE_PATH = "MMHub_v28_Save.json"
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -59,7 +59,7 @@ trackConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end))
 
 -- ============================================================
--- STATE & AUTO-SAVE (WITH DEDICATED TAB TOGGLE)
+-- STATE & AUTO-SAVE
 -- ============================================================
 local function posToTable(udim)
 	return {
@@ -82,7 +82,7 @@ end
 local DEFAULT_SETTINGS = {
 	AutoSave = true,
 	Aim = {
-		Enabled = true,
+		Enabled = false,
 		ShowAimButton = true,
 		LockUIPositions = false,
 		PlayerAim = true,
@@ -103,7 +103,7 @@ local DEFAULT_SETTINGS = {
 		Camlock = false,
 		CamlockSmoothness = 0.35,
 		FastAttack = false,
-		FastAttackDelay = 0.12,
+		FastAttackDelay = 0.14,
 		AutoBuso = false,
 		AutoKen = false,
 		AutoV3 = false,
@@ -116,7 +116,7 @@ local DEFAULT_SETTINGS = {
 		BlacklistV = false,
 		BlacklistF = false,
 		ComboEnabled = false,
-		ComboDelay = 0.22,
+		ComboDelay = 0.25,
 	},
 	Macro = {
 		Enabled = false,
@@ -129,7 +129,7 @@ local DEFAULT_SETTINGS = {
 			{ slot = "Slot 2", move = "Z" },
 			{ slot = "Slot 2", move = "X" },
 		},
-		StepDelay = 0.22,
+		StepDelay = 0.25,
 		Loop = true,
 		AutoEquipTool = true,
 	},
@@ -242,7 +242,7 @@ local function autoSaveIfEnabled()
 end
 
 -- ============================================================
--- SILENT ABILITY & ATTACK HELPERS (NO CLICKING OVERLAYS)
+-- SILENT ABILITIES & HOLD-TO-RELEASE UNBREAKABLE SKILLS
 -- ============================================================
 local KEY_MAP = {
 	Z = Enum.KeyCode.Z,
@@ -252,8 +252,57 @@ local KEY_MAP = {
 	F = Enum.KeyCode.F,
 }
 
+local heldSkillKeys = {}
+
+local function sendKeyState(keyCode, down)
+	if not VirtualInputManager or not keyCode then return end
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(down == true, keyCode, false, game)
+	end)
+end
+
+local function pressKey(keyCode)
+	if not keyCode then return end
+	if S.PvP.UnbreakableSkills then
+		heldSkillKeys[keyCode] = true
+		sendKeyState(keyCode, true)
+		return
+	end
+	sendKeyState(keyCode, true)
+	task.delay(0.015, function()
+		sendKeyState(keyCode, false)
+	end)
+end
+
+local function releaseAllHeldSkills()
+	for kc, _ in pairs(heldSkillKeys) do
+		heldSkillKeys[kc] = nil
+		sendKeyState(kc, false)
+	end
+end
+
+-- Keep held skill keys pressed while Unbreakable Skills is enabled and user holds the key
+trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or not IsScriptRunning or not S.PvP.UnbreakableSkills then return end
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		for _, kc in pairs(KEY_MAP) do
+			if input.KeyCode == kc then
+				heldSkillKeys[kc] = true
+				sendKeyState(kc, true)
+			end
+		end
+	end
+end))
+
+trackConn(UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Keyboard and heldSkillKeys[input.KeyCode] then
+		heldSkillKeys[input.KeyCode] = nil
+		sendKeyState(input.KeyCode, false)
+	end
+end))
+
 local function triggerGameGuiButtonByName(patterns)
-	if not parentGui then return false end
+	if not parentGui or type(getconnections) ~= "function" then return false end
 	for _, gui in ipairs(parentGui:GetDescendants()) do
 		if gui:IsA("GuiButton") and gui.Visible then
 			local n = (gui.Name .. " " .. tostring(gui.Text)):lower()
@@ -261,8 +310,8 @@ local function triggerGameGuiButtonByName(patterns)
 				if n:find(pat, 1, true) then
 					local fired = false
 					pcall(function()
-						for _, sig in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
-							if type(getconnections) == "function" and gui[sig] then
+						for _, sig in ipairs({ "Activated", "MouseButton1Click" }) do
+							if gui[sig] then
 								for _, conn in ipairs(getconnections(gui[sig])) do
 									if conn.Function then
 										task.spawn(conn.Function)
@@ -287,10 +336,6 @@ local function silentAttackOnce()
 	if tool then
 		pcall(function() tool:Activate() end)
 	end
-	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
-	if commE then
-		pcall(function() commE:FireServer("Attack") end)
-	end
 end
 
 local function silentActivateV3()
@@ -298,13 +343,9 @@ local function silentActivateV3()
 	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
 	if commE then
 		pcall(function() commE:FireServer("ActivateAbility") end)
-	end
-	if not usedGui and not commE and VirtualInputManager then
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.T, false, game)
-			task.wait(0.01)
-			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.T, false, game)
-		end)
+	elseif not usedGui then
+		sendKeyState(Enum.KeyCode.T, true)
+		task.delay(0.015, function() sendKeyState(Enum.KeyCode.T, false) end)
 	end
 end
 
@@ -313,13 +354,9 @@ local function silentActivateV4()
 	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
 	if commE then
 		pcall(function() commE:FireServer("Awaken", true) end)
-	end
-	if not usedGui and not commE and VirtualInputManager then
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
-			task.wait(0.01)
-			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
-		end)
+	elseif not usedGui then
+		sendKeyState(Enum.KeyCode.Y, true)
+		task.delay(0.015, function() sendKeyState(Enum.KeyCode.Y, false) end)
 	end
 end
 
@@ -334,8 +371,7 @@ end
 
 local function isModelUsingBlacklistedSkill(model)
 	if not model then return false end
-	local keys = { "Z", "X", "C", "V", "F" }
-	for _, k in ipairs(keys) do
+	for _, k in ipairs({ "Z", "X", "C", "V", "F" }) do
 		if isSkillBlacklistedForAimbot(k) then
 			if model:GetAttribute("Skill" .. k) == true
 				or model:GetAttribute("Using" .. k) == true
@@ -445,50 +481,6 @@ local function makeDraggable(guiObj, onTap)
 	end))
 end
 
--- Hold-to-release Unbreakable Skills state
-local heldKeys = {}
-
-local function setKeyHold(keyCode, hold)
-	if not VirtualInputManager or not keyCode then return end
-	pcall(function()
-		if hold then
-			heldKeys[keyCode] = true
-			VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		else
-			heldKeys[keyCode] = nil
-			VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
-		end
-	end)
-end
-
-local function pressKey(keyCode)
-	if not VirtualInputManager or not keyCode then return end
-	if S.PvP.UnbreakableSkills then
-		setKeyHold(keyCode, true)
-		return
-	end
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.wait(0.01)
-		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
-	end)
-end
-
-local function releaseAllHeldSkills()
-	for kc, _ in pairs(heldKeys) do
-		heldKeys[kc] = nil
-		if VirtualInputManager then
-			pcall(function() VirtualInputManager:SendKeyEvent(false, kc, false, game) end)
-		end
-	end
-end
-
-trackConn(UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Keyboard and heldKeys[input.KeyCode] then
-		setKeyHold(input.KeyCode, false)
-	end
-end))
-
 local function getBackpackTools()
 	local list = {}
 	if not lp then return list end
@@ -528,7 +520,6 @@ local function equipSlotFast(slotName)
 	local targetTool = tools[slotNum]
 	if targetTool and targetTool.Parent ~= char then
 		pcall(function()
-			hum.AutoRotate = true
 			hum:EquipTool(targetTool)
 		end)
 	end
@@ -753,14 +744,14 @@ local lastRainbowApply = 0
 trackConn(RunService.Heartbeat:Connect(function()
 	if not IsScriptRunning or not RainbowMode then return end
 	local now = os.clock()
-	if now - lastRainbowApply < 0.06 then return end
+	if now - lastRainbowApply < 0.08 then return end
 	lastRainbowApply = now
 	CurrentAccent = Color3.fromHSV((now * 0.35) % 1, 0.85, 1)
 	applyAccent()
 end))
 
 -- ============================================================
--- ENTITY & AIMBOT ENGINE
+-- CACHED ENTITY & AIMBOT ENGINE
 -- ============================================================
 local function getRoot(char)
 	if not char then return nil end
@@ -784,20 +775,15 @@ local function isEnemyPlayer(plr)
 end
 
 local NPCModels = {}
-local npcDirty = true
 local lastNPCScan = 0
-
 local enemiesFolder = Workspace:FindFirstChild("Enemies")
 local npcSearchRoot = enemiesFolder or Workspace
-trackConn(npcSearchRoot.ChildAdded:Connect(function() npcDirty = true end))
-trackConn(npcSearchRoot.ChildRemoved:Connect(function() npcDirty = true end))
 
 local function getNPCs()
 	local now = os.clock()
-	if not npcDirty and (now - lastNPCScan) < 0.4 then
+	if (now - lastNPCScan) < 0.75 then
 		return NPCModels
 	end
-	npcDirty = false
 	lastNPCScan = now
 	table.clear(NPCModels)
 
@@ -810,6 +796,22 @@ local function getNPCs()
 		end
 	end
 	return NPCModels
+end
+
+local cachedPing = 0
+local lastPingRead = 0
+local function getPingMs()
+	local now = os.clock()
+	if now - lastPingRead > 2.0 then
+		lastPingRead = now
+		pcall(function()
+			local v = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+			if tonumber(v) then
+				cachedPing = math.clamp(v, 0, 2000)
+			end
+		end)
+	end
+	return math.floor(cachedPing + 0.5)
 end
 
 local LockedPlayer = nil
@@ -903,22 +905,6 @@ local function computeBestTarget()
 	return bestModel
 end
 
-local cachedPing = 0
-local lastPingRead = 0
-local function getPingMs()
-	local now = os.clock()
-	if now - lastPingRead > 1.0 then
-		lastPingRead = now
-		pcall(function()
-			local v = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
-			if tonumber(v) then
-				cachedPing = math.clamp(v, 0, 2000)
-			end
-		end)
-	end
-	return math.floor(cachedPing + 0.5)
-end
-
 local function getAimPosition(model)
 	if not model then return nil end
 	local part = model:FindFirstChild(S.Aim.TargetPart) or getRoot(model)
@@ -969,27 +955,28 @@ local function ensureSilentHook()
 	local ok = pcall(function()
 		local oldNamecall
 		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			if not IsScriptRunning or not S.Aim.Enabled or not CurrentTargetPos then
+				return oldNamecall(self, ...)
+			end
 			local method = getnamecallmethod()
-			if IsScriptRunning and S.Aim.Enabled and CurrentTargetPos and not isModelUsingBlacklistedSkill(CurrentTargetModel) then
-				if self == Workspace and (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") then
-					local args = { ... }
-					if typeof(args[1]) == "Ray" then
-						local orig = args[1].Origin
-						local dir = (CurrentTargetPos - orig)
-						if dir.Magnitude > 0.01 then
-							args[1] = Ray.new(orig, dir.Unit * math.min(dir.Magnitude + 25, S.Aim.MaxRange))
-							return oldNamecall(self, table.unpack(args))
-						end
+			if self == Workspace and (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") then
+				local args = { ... }
+				if typeof(args[1]) == "Ray" then
+					local orig = args[1].Origin
+					local dir = (CurrentTargetPos - orig)
+					if dir.Magnitude > 0.01 then
+						args[1] = Ray.new(orig, dir.Unit * math.min(dir.Magnitude + 25, S.Aim.MaxRange))
+						return oldNamecall(self, table.unpack(args))
 					end
-				elseif self == Workspace and method == "Raycast" then
-					local args = { ... }
-					if typeof(args[1]) == "Vector3" then
-						local orig = args[1]
-						local dir = (CurrentTargetPos - orig)
-						if dir.Magnitude > 0.01 then
-							args[2] = dir.Unit * math.min(dir.Magnitude + 25, S.Aim.MaxRange)
-							return oldNamecall(self, table.unpack(args))
-						end
+				end
+			elseif self == Workspace and method == "Raycast" then
+				local args = { ... }
+				if typeof(args[1]) == "Vector3" then
+					local orig = args[1]
+					local dir = (CurrentTargetPos - orig)
+					if dir.Magnitude > 0.01 then
+						args[2] = dir.Unit * math.min(dir.Magnitude + 25, S.Aim.MaxRange)
+						return oldNamecall(self, table.unpack(args))
 					end
 				end
 			end
@@ -1141,7 +1128,7 @@ MobileAimBtn.Size = UDim2.new(0, 82, 0, 30)
 MobileAimBtn.Position = tableToPos(S.UI.AimBtnPos, UDim2.new(1, -98, 0.34, 0))
 MobileAimBtn.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
 MobileAimBtn.BackgroundTransparency = 0.2
-MobileAimBtn.Text = "AIM: ON"
+MobileAimBtn.Text = "AIM: OFF"
 MobileAimBtn.Font = Enum.Font.GothamBold
 MobileAimBtn.TextSize = 10
 MobileAimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -1273,7 +1260,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Silent Abilities"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Stable Suite"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1627,7 +1614,7 @@ do
 				end
 				tgtLbl.Text = CurrentTargetModel and ("Target: " .. CurrentTargetModel.Name) or "Target: None"
 			end)
-			task.wait(0.45)
+			task.wait(0.6)
 		end
 	end)
 end
@@ -1687,13 +1674,13 @@ do
 	end)
 end
 
--- PVP (SILENT FAST ATTACK, AUTO V3, AUTO V4, ANTI-STUN, UNBREAKABLE SKILLS)
+-- PVP
 do
 	local c1 = createCard(Pages.PvP, "Combat & Race")
 	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", S.PvP.Camlock, function(s) S.PvP.Camlock = s end)
 	addSlider(c1, "Camlock Smoothness", 5, 100, math.floor((S.PvP.CamlockSmoothness or 0.35) * 100 + 0.5), 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
-	addToggle(c1, "Fast Attack", "Silent tool activation loop (no clicking)", S.PvP.FastAttack, function(s) S.PvP.FastAttack = s end)
-	addSlider(c1, "Attack Delay (ms)", 60, 400, math.floor((S.PvP.FastAttackDelay or 0.12) * 1000 + 0.5), 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
+	addToggle(c1, "Fast Attack", "Silent tool activation loop", S.PvP.FastAttack, function(s) S.PvP.FastAttack = s end)
+	addSlider(c1, "Attack Delay (ms)", 80, 450, math.floor((S.PvP.FastAttackDelay or 0.14) * 1000 + 0.5), 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
 	addToggle(c1, "Auto Buso Haki", "Keep Armament Haki active", S.PvP.AutoBuso, function(s) S.PvP.AutoBuso = s end)
 	addToggle(c1, "Auto Observation", "Keep Ken/Observation active", S.PvP.AutoKen, function(s) S.PvP.AutoKen = s end)
 	addToggle(c1, "Auto V3", "Silently activate Race V3 ability", S.PvP.AutoV3, function(s) S.PvP.AutoV3 = s end)
@@ -1709,16 +1696,15 @@ do
 
 	local c2 = createCard(Pages.PvP, "Quick Combo (Z - X - C)")
 	addToggle(c2, "Auto Z-X-C Combo", "Cycles Z, X, C skills", S.PvP.ComboEnabled, function(s) S.PvP.ComboEnabled = s end)
-	addSlider(c2, "Skill Delay (ms)", 100, 800, math.floor((S.PvP.ComboDelay or 0.22) * 1000 + 0.5), 20, function(v) S.PvP.ComboDelay = v / 1000 end)
+	addSlider(c2, "Skill Delay (ms)", 120, 800, math.floor((S.PvP.ComboDelay or 0.25) * 1000 + 0.5), 20, function(v) S.PvP.ComboDelay = v / 1000 end)
 	addButton(c2, "Run Z-X-C Combo Once", function()
 		for _, kName in ipairs({ "Z", "X", "C" }) do
 			if not IsScriptRunning then break end
 			pressKey(KEY_MAP[kName])
-			task.wait(S.PvP.ComboDelay)
+			task.wait(math.max(S.PvP.ComboDelay, 0.08))
 		end
 	end)
 
-	-- Silent Auto Haki, Auto V3 & Auto V4 loop
 	task.spawn(function()
 		local lastBuso, lastKen, lastV3, lastV4 = 0, 0, 0, 0
 		while IsScriptRunning do
@@ -1728,51 +1714,43 @@ do
 				if not char or not hum or hum.Health <= 0 then return end
 				local now = os.clock()
 
-				if S.PvP.AutoBuso and now - lastBuso >= 3.5 then
+				if S.PvP.AutoBuso and now - lastBuso >= 4.0 then
 					lastBuso = now
-					local hasBuso = char:FindFirstChild("HasBuso") or char:FindFirstChild("Buso") or lp:GetAttribute("BusoActive") == true
-					if not hasBuso then
-						local commF = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
-						if commF then pcall(function() commF:InvokeServer("Buso") end) end
-					end
+					local commF = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
+					if commF then pcall(function() commF:InvokeServer("Buso") end) end
 				end
 
-				if S.PvP.AutoKen and now - lastKen >= 4.0 then
+				if S.PvP.AutoKen and now - lastKen >= 4.5 then
 					lastKen = now
-					local hasKen = char:FindFirstChild("Observation") or char:FindFirstChild("Ken") or lp:GetAttribute("KenActive") == true
-					if not hasKen then
-						local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
-						if commE then pcall(function() commE:FireServer("Ken", true) end) end
-					end
+					local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+					if commE then pcall(function() commE:FireServer("Ken", true) end) end
 				end
 
-				if S.PvP.AutoV3 and now - lastV3 >= 6.0 then
+				if S.PvP.AutoV3 and now - lastV3 >= 6.5 then
 					lastV3 = now
 					silentActivateV3()
 				end
 
-				if S.PvP.AutoV4 and now - lastV4 >= 6.5 then
+				if S.PvP.AutoV4 and now - lastV4 >= 7.0 then
 					lastV4 = now
 					silentActivateV4()
 				end
 			end)
-			task.wait(0.45)
+			task.wait(0.65)
 		end
 	end)
 
-	-- Silent Fast Attack loop
 	task.spawn(function()
 		while IsScriptRunning do
 			if S.PvP.FastAttack then
 				silentAttackOnce()
-				task.wait(S.PvP.FastAttackDelay)
+				task.wait(math.max(S.PvP.FastAttackDelay, 0.08))
 			else
-				task.wait(0.15)
+				task.wait(0.25)
 			end
 		end
 	end)
 
-	-- Combo loop
 	task.spawn(function()
 		local keys = { "Z", "X", "C" }
 		local idx = 1
@@ -1783,12 +1761,12 @@ do
 				idx = (idx % #keys) + 1
 				if char and char:FindFirstChildOfClass("Tool") then
 					pressKey(KEY_MAP[kName])
-					task.wait(S.PvP.ComboDelay)
+					task.wait(math.max(S.PvP.ComboDelay, 0.1))
 				else
-					task.wait(0.08)
+					task.wait(0.2)
 				end
 			else
-				task.wait(0.2)
+				task.wait(0.25)
 			end
 		end
 	end)
@@ -1862,7 +1840,7 @@ do
 	end)
 
 	local c2 = createCard(Pages.Macro, "Macro Playback")
-	addSlider(c2, "Step Delay (ms)", 80, 900, math.floor((S.Macro.StepDelay or 0.22) * 1000 + 0.5), 20, function(v)
+	addSlider(c2, "Step Delay (ms)", 100, 900, math.floor((S.Macro.StepDelay or 0.25) * 1000 + 0.5), 20, function(v)
 		S.Macro.StepDelay = v / 1000
 	end)
 	addToggle(c2, "Loop Sequence", "Repeat custom macro continuously", S.Macro.Loop, function(s) S.Macro.Loop = s end)
@@ -1874,14 +1852,22 @@ do
 			equipSlotFast("Slot 1")
 		end
 		for _, step in ipairs(S.Macro.Steps) do
-			if not IsScriptRunning then break end
+			if not IsScriptRunning or not S.Macro.Enabled then break end
 			equipSlotFast(step.slot)
 			executeMove(step.move)
-			task.wait(S.Macro.StepDelay)
+			task.wait(math.max(S.Macro.StepDelay, 0.1))
 		end
 	end
 
-	addButton(c2, "Run Custom Macro Once", runCustomSequenceOnce)
+	addButton(c2, "Run Custom Macro Once", function()
+		if type(S.Macro.Steps) ~= "table" or #S.Macro.Steps == 0 then return end
+		for _, step in ipairs(S.Macro.Steps) do
+			if not IsScriptRunning then break end
+			equipSlotFast(step.slot)
+			executeMove(step.move)
+			task.wait(math.max(S.Macro.StepDelay, 0.1))
+		end
+	end)
 
 	task.spawn(function()
 		while IsScriptRunning do
@@ -1891,10 +1877,10 @@ do
 					S.Macro.Enabled = false
 					autoSaveIfEnabled()
 					syncFloatingButtons()
-					task.wait(0.2)
 				end
+				task.wait(0.25)
 			else
-				task.wait(0.18)
+				task.wait(0.25)
 			end
 		end
 	end)
@@ -2017,12 +2003,12 @@ do
 			if S.Visuals.MuteMusic then
 				pcall(applyMuteMusic, true)
 			end
-			task.wait(1.2)
+			task.wait(1.5)
 		end
 	end)
 end
 
--- DEDICATED SAVE TAB
+-- SAVE TAB
 do
 	local cSave = createCard(Pages.Save, "Auto-Save Status")
 	local statusLbl = Instance.new("TextLabel", cSave)
@@ -2099,7 +2085,7 @@ do
 end
 
 -- ============================================================
--- CAMERA SHAKE OFF, ANTI-SLOWDOWN, FLY & PHYSICS LOOPS
+-- CAMERA SHAKE OFF, FLY & PHYSICS LOOPS
 -- ============================================================
 local waterPart = nil
 local flyBodyVel = nil
@@ -2136,10 +2122,9 @@ local function getMoveVector()
 	return Vector3.new(x, 0, z)
 end
 
--- Camera shake suppression: flattens CameraOffset and damps sudden hit-shake impulses
 local prevCamCF = nil
 pcall(function()
-	RunService:BindToRenderStep("MMHub_CameraShakeOff", Enum.RenderPriority.Camera.Value + 2, function()
+	RunService:BindToRenderStep("MMHub_CameraShakeOff", Enum.RenderPriority.Camera.Value + 1, function()
 		if not IsScriptRunning then return end
 		if not camera and Workspace.CurrentCamera then camera = Workspace.CurrentCamera end
 
@@ -2202,8 +2187,13 @@ trackConn(RunService.RenderStepped:Connect(function()
 		FOVCircle.Visible = false
 	end
 
-	CurrentTargetModel = computeBestTarget()
-	CurrentTargetPos = CurrentTargetModel and getAimPosition(CurrentTargetModel) or nil
+	if S.Aim.Enabled then
+		CurrentTargetModel = computeBestTarget()
+		CurrentTargetPos = CurrentTargetModel and getAimPosition(CurrentTargetModel) or nil
+	else
+		CurrentTargetModel = nil
+		CurrentTargetPos = nil
+	end
 
 	if S.Aim.TracersEnabled and CurrentTargetPos and camera then
 		local myRoot = getRoot(lp and lp.Character)
@@ -2242,7 +2232,6 @@ trackConn(RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- Fly movement
 	local root = getRoot(char)
 	if S.Mobility.FlyEnabled and root and camera then
 		if not flyBodyVel or flyBodyVel.Parent ~= root then
@@ -2269,7 +2258,7 @@ end))
 trackConn(RunService.Stepped:Connect(function()
 	if not IsScriptRunning then return end
 	local now = os.clock()
-	if now - lastPhysicsStep < 0.05 then return end
+	if now - lastPhysicsStep < 0.06 then return end
 	lastPhysicsStep = now
 
 	local char = lp and lp.Character
