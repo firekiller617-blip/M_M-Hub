@@ -1,5 +1,5 @@
 --[[
-    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks
+    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru
 ]]
 
 local Players = game:GetService("Players")
@@ -14,7 +14,7 @@ local ContentProvider = game:GetService("ContentProvider")
 local Stats = game:GetService("Stats")
 
 local APP_TITLE = "M_M HUB"
-local APP_VERSION = "v4.0"
+local APP_VERSION = "v4.1"
 local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -61,7 +61,7 @@ local function ConnectButton(button, callback)
 
     pcall(function()
         button.InputEnded:Connect(function(input)
-            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType.MouseButton1) and touchStartPos then
+            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and touchStartPos then
                 local dist = (input.Position - touchStartPos).Magnitude
                 touchStartPos = nil
                 if dist < 14 then
@@ -472,6 +472,271 @@ function ClientTweaks.ResetAll()
     ClientTweaks.SetFFlags1(false)
     ClientTweaks.SetNoAnimations(false)
 end
+
+-- ============================================================
+-- SORU CONTROLLER MODULE
+-- ============================================================
+local SoruController = (function()
+    local Mouse = lp and lp:GetMouse()
+
+    local Controller = {
+        MasterEnabled = false,
+        InfiniteEnabled = false,
+        AimbotEnabled = false,
+        TargetMode = "Nearest Player",
+        SelectedPlayer = nil,
+        MaxDistance = 2000,
+        SkillComboEnabled = false,
+        SkillWeapon = "Fruit",
+        SkillKey = "Z",
+        SkillDelay = 0.25,
+
+        Hooked = false,
+        InfiniteLoopRunning = false,
+        CharConns = {},
+    }
+
+    local FLASH_NAMES = { "FlashStepRegular", "FlashStepDraco", "FlashStep", "Flashstep", "Soru" }
+    local FLASH_IDS = { "17555632156", "18461649274", "616006778", "616010882", "5403485593", "5403491911" }
+
+    local function isFlashstepAnim(track)
+        if not track then return false end
+        local name = track.Name and track.Name:lower() or ""
+        for _, n in ipairs(FLASH_NAMES) do
+            if name:find(n:lower(), 1, true) then return true end
+        end
+        local anim = track.Animation
+        local id = anim and anim.AnimationId:match("%d+") or ""
+        for _, fid in ipairs(FLASH_IDS) do
+            if id == fid then return true end
+        end
+        return false
+    end
+
+    local function getAimbotTarget()
+        local myChar = lp and lp.Character
+        local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myHRP then return nil end
+
+        if Controller.TargetMode ~= "Nearest Player" and Controller.SelectedPlayer then
+            local targetPlayer = Players:FindFirstChild(Controller.SelectedPlayer)
+            if targetPlayer and targetPlayer.Character then
+                local eHRP = targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+                local eHum = targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if eHRP and eHum and eHum.Health > 0 then
+                    local dist = (myHRP.Position - eHRP.Position).Magnitude
+                    if dist <= Controller.MaxDistance then
+                        return eHRP
+                    end
+                end
+            end
+        end
+
+        local closestDist = Controller.MaxDistance
+        local bestHRP = nil
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= lp and p.Character then
+                local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
+                local eHum = p.Character:FindFirstChildOfClass("Humanoid")
+                if eHRP and eHum and eHum.Health > 0 then
+                    local dist = (myHRP.Position - eHRP.Position).Magnitude
+                    if dist < closestDist then
+                        closestDist = dist
+                        bestHRP = eHRP
+                    end
+                end
+            end
+        end
+
+        return bestHRP
+    end
+
+    local function setupMetamethodHook()
+        if Controller.Hooked then return end
+        if not hookmetamethod or not newcclosure then return end
+
+        pcall(function()
+            local oldIndex = nil
+            oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+                if IsScriptRunning and not (checkcaller and checkcaller()) and Mouse and self == Mouse and (key == "Hit" or key == "Target") then
+                    if Controller.AimbotEnabled then
+                        local targetHRP = getAimbotTarget()
+                        if targetHRP then
+                            if key == "Hit" then
+                                return CFrame.new(targetHRP.Position)
+                            elseif key == "Target" then
+                                return targetHRP
+                            end
+                        end
+                    end
+                end
+                return oldIndex(self, key)
+            end))
+            Controller.Hooked = true
+        end)
+    end
+
+    local function isToolMatchingType(tool, targetType)
+        if not tool or not tool:IsA("Tool") then return false end
+        local tt = tool.ToolTip or ""
+        local name = tool.Name:lower()
+        local tType = (targetType or "Fruit"):lower()
+
+        if tType:find("fruit") then
+            return tt:lower():find("fruit") ~= nil or name:find("fruit") ~= nil or name:find("portal") ~= nil
+        elseif tType:find("melee") then
+            return tt:lower():find("melee") ~= nil or name:find("combat") ~= nil or name:find("fist") ~= nil or name:find("sanguine") ~= nil or name:find("karate") ~= nil
+        elseif tType:find("sword") then
+            return tt:lower():find("sword") ~= nil or name:find("blade") ~= nil or name:find("katana") ~= nil or name:find("saber") ~= nil
+        elseif tType:find("gun") then
+            return tt:lower():find("gun") ~= nil or name:find("rifle") ~= nil or name:find("cannon") ~= nil or name:find("flintlock") ~= nil
+        end
+        return name:find(tType) ~= nil
+    end
+
+    local isComboRunning = false
+
+    local function executeSkillCombo()
+        if not IsScriptRunning or not Controller.SkillComboEnabled then return end
+        if isComboRunning then return end
+        isComboRunning = true
+
+        task.spawn(function()
+            local d = tonumber(Controller.SkillDelay) or 0.25
+            task.wait(d)
+            if not IsScriptRunning or not Controller.SkillComboEnabled then
+                isComboRunning = false
+                return
+            end
+
+            local myChar = lp and lp.Character
+            local hum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+            if not hum then
+                isComboRunning = false
+                return
+            end
+
+            local targetToolName = Controller.SkillWeapon or "Fruit"
+            local foundTool = nil
+
+            for _, item in ipairs(myChar:GetChildren()) do
+                if isToolMatchingType(item, targetToolName) then
+                    foundTool = item
+                    break
+                end
+            end
+
+            if not foundTool and lp and lp:FindFirstChild("Backpack") then
+                for _, item in ipairs(lp.Backpack:GetChildren()) do
+                    if isToolMatchingType(item, targetToolName) then
+                        foundTool = item
+                        pcall(function() hum:EquipTool(foundTool) end)
+                        task.wait(0.08)
+                        break
+                    end
+                end
+            end
+
+            local key = Controller.SkillKey or "Z"
+            local keyEnum = Enum.KeyCode[key]
+
+            pcall(function()
+                if keyEnum then
+                    local vim = game:GetService("VirtualInputManager")
+                    if vim then
+                        vim:SendKeyEvent(true, keyEnum, false, game)
+                        task.wait(0.06)
+                        vim:SendKeyEvent(false, keyEnum, false, game)
+                    end
+                end
+            end)
+
+            task.wait(0.5)
+            isComboRunning = false
+        end)
+    end
+
+    local function setupCharacter(char)
+        if not char then return end
+        for _, c in ipairs(Controller.CharConns) do pcall(function() c:Disconnect() end) end
+        table.clear(Controller.CharConns)
+
+        if Controller.InfiniteEnabled then
+            pcall(function() char:SetAttribute("FlashstepCooldown", 1) end)
+            table.insert(Controller.CharConns, char:GetAttributeChangedSignal("FlashstepCooldown"):Connect(function()
+                if IsScriptRunning and Controller.InfiniteEnabled and char:GetAttribute("FlashstepCooldown") ~= 1 then
+                    pcall(function() char:SetAttribute("FlashstepCooldown", 1) end)
+                end
+            end))
+        end
+
+        local hum = char:WaitForChild("Humanoid", 4)
+        if hum then
+            table.insert(Controller.CharConns, hum.AnimationPlayed:Connect(function(track)
+                if IsScriptRunning and isFlashstepAnim(track) then
+                    executeSkillCombo()
+                end
+            end))
+        end
+    end
+
+    trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+        if gp or not IsScriptRunning then return end
+        if input.KeyCode == Enum.KeyCode.R then
+            if Controller.SkillComboEnabled then
+                executeSkillCombo()
+            end
+        end
+    end))
+
+    function Controller.setInfinite(state)
+        Controller.InfiniteEnabled = (state == true)
+        local char = lp and lp.Character
+        if char then setupCharacter(char) end
+
+        if Controller.InfiniteEnabled and not Controller.InfiniteLoopRunning then
+            Controller.InfiniteLoopRunning = true
+            task.spawn(function()
+                while IsScriptRunning and Controller.InfiniteEnabled do
+                    task.wait(0.5)
+                    local c = lp and lp.Character
+                    if c and c:GetAttribute("FlashstepCooldown") ~= 1 then
+                        pcall(function() c:SetAttribute("FlashstepCooldown", 1) end)
+                    end
+                end
+                Controller.InfiniteLoopRunning = false
+            end)
+        end
+    end
+
+    function Controller.setAimbot(state)
+        Controller.AimbotEnabled = (state == true)
+        if Controller.AimbotEnabled then setupMetamethodHook() end
+    end
+
+    function Controller.setSkillCombo(state)
+        Controller.SkillComboEnabled = (state == true)
+    end
+
+    function Controller.disableAll()
+        Controller.MasterEnabled = false
+        Controller.InfiniteEnabled = false
+        Controller.AimbotEnabled = false
+        Controller.SkillComboEnabled = false
+        for _, c in ipairs(Controller.CharConns) do pcall(function() c:Disconnect() end) end
+        table.clear(Controller.CharConns)
+    end
+
+    if lp then
+        if lp.Character then
+            setupCharacter(lp.Character)
+        end
+        trackConn(lp.CharacterAdded:Connect(setupCharacter))
+    end
+
+    return Controller
+end)()
 
 -- ============================================================
 -- FAST ATTACK ENGINE
@@ -2345,6 +2610,7 @@ local LoadedModules = {
     ["modules/combat/tracers.lua"] = TracersModule,
     ["modules/esp/pvp_esp.lua"] = ESPModule,
     ["modules/misc/client_tweaks.lua"] = ClientTweaks,
+    ["modules/soru/soru_controller.lua"] = SoruController,
 }
 
 local function RequireModule(relPath)
@@ -2387,6 +2653,7 @@ _G.MMHub = {
     ESP = ESPModule,
     FastAttack = FastAttackEngine,
     ClientTweaks = ClientTweaks,
+    SoruController = SoruController,
     Require = function(_, path) return RequireModule(path) end,
 }
 _G.MMHubCombatCore = AimbotCore
@@ -2447,7 +2714,7 @@ local WALLPAPERS = {
 }
 local currentBgIdx = 1
 local ResolvedWallpaperCache = {}
-local LiveWallpaperMode = "Drift" -- "Static", "Drift", "Pulse", "Cyber Grid"
+local LiveWallpaperMode = "Drift"
 local LiveWallpaperSpeed = 1.0
 
 local function ResolveWallpaperAsset(wp)
@@ -3084,6 +3351,7 @@ end
 
 local function fullCloseUI()
     IsScriptRunning = false
+    SoruController.disableAll()
     ClientTweaks.ResetAll()
     FastAttackEngine.disable()
     PlayerAimbotModule.disable()
@@ -3182,7 +3450,7 @@ local TAB_MIN_CANVAS = {
     Aimbot = 1450,
     PvP = 1200,
     Macro = 800,
-    Soru = 800,
+    Soru = 1100,
     Esp = 1150,
     Config = 1100,
     Themes = 1550,
@@ -4015,15 +4283,40 @@ end)
 -- 5. SORU TAB
 local SoruPage = Pages["Soru"]
 pcall(function()
-    local sCard = CreateCard(SoruPage, "Soru")
-    local lbl = Instance.new("TextLabel", sCard)
-    lbl.Size = UDim2.new(1, 0, 0, 22)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = "Soru module ready."
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 9
-    lbl.TextColor3 = Color3.fromRGB(180, 178, 205)
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    local soruCard = CreateCard(SoruPage, "Soru & Flashstep")
+    AddToggle(soruCard, "Infinite Soru", "Keep FlashstepCooldown at 1 for rapid dashes", false, function(state)
+        SoruController.setInfinite(state)
+        Notify("Soru", "Infinite Soru: " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddToggle(soruCard, "Soru Aimbot", "Aim mouse target toward players during Soru", false, function(state)
+        SoruController.setAimbot(state)
+        Notify("Soru", "Soru Aimbot: " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddChoice(soruCard, "Target Mode", { "Nearest Player", "Selected Player" }, 1, function(val)
+        SoruController.TargetMode = val
+    end)
+    AddSlider(soruCard, "Max Distance", 100, 3000, 2000, 50, function(val)
+        SoruController.MaxDistance = val
+    end)
+    AddInput(soruCard, "Selected Player Name", "Exact username (optional)", "", function(val)
+        local trimmed = val:gsub("^%s+", ""):gsub("%s+$", "")
+        SoruController.SelectedPlayer = (#trimmed > 0) and trimmed or nil
+    end)
+
+    local comboCard = CreateCard(SoruPage, "Auto Skill Combo")
+    AddToggle(comboCard, "Auto Skill Combo", "Trigger weapon skill on flashstep animation or R key", false, function(state)
+        SoruController.setSkillCombo(state)
+        Notify("Soru", "Auto Skill Combo: " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddChoice(comboCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, 1, function(val)
+        SoruController.SkillWeapon = val
+    end)
+    AddChoice(comboCard, "Combo Skill Key", { "Z", "X", "C", "V", "F" }, 1, function(val)
+        SoruController.SkillKey = val
+    end)
+    AddSlider(comboCard, "Combo Delay (ms)", 50, 1000, 250, 25, function(val)
+        SoruController.SkillDelay = val / 1000
+    end)
 end)
 
 -- 6. VISUALS TAB
