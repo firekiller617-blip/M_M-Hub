@@ -1,4 +1,4 @@
--- M_M-HUB (SafeZone Check + Modern UI + Simple Loader + Live Wallpapers)
+-- M_M-HUB (SafeZone Check + Modern UI + Simple Loader + Live Wallpapers + Safe Hook Mode)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -10,16 +10,17 @@ local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local Lighting = game:GetService("Lighting")
 
-local VirtualInputManager = select(2, pcall(function()
-	return game:GetService("VirtualInputManager")
-end))
+local VirtualInputManager = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
 local parentGui = nil
 pcall(function()
-	if type(gethui) == "function" then
+	if rawget(_G, "gethui") == nil and type(gethui) == "function" then
 		parentGui = gethui()
 	end
 end)
@@ -34,7 +35,9 @@ if not parentGui and LocalPlayer then
 	end)
 end
 if not parentGui and LocalPlayer then
-	parentGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	pcall(function()
+		parentGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	end)
 end
 
 pcall(function()
@@ -374,6 +377,7 @@ local Core = {
 	NPCAimEnabled = false,
 	TeamCheck = false,
 	SafeZoneCheck = true,
+	EnableMetamethodHooks = false, -- Off by default on mobile executors to avoid nil-call errors
 	AimMode = "360",
 	TargetPriority = "Nearest",
 	TargetPart = "HumanoidRootPart",
@@ -703,7 +707,7 @@ local function getSilentAimPos()
 end
 
 function Core.installHooks()
-	if Core.IsHooked then
+	if not Core.EnableMetamethodHooks or Core.IsHooked then
 		return
 	end
 	Core.IsHooked = true
@@ -754,60 +758,6 @@ function Core.installHooks()
 			end))
 		end)
 	end
-
-	local function hookMouseModule()
-		local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
-		if not mouseModInstance then
-			pcall(function()
-				mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2)
-			end)
-		end
-		if mouseModInstance and type(getrawmetatable) == "function" then
-			local ok, mouseMod = pcall(require, mouseModInstance)
-			if ok and typeof(mouseMod) == "table" then
-				pcall(function()
-					local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
-					local mmt = getrawmetatable(mouseMod) or {}
-					if type(setreadonly) == "function" then
-						pcall(setreadonly, mmt, false)
-					end
-					rawset(mouseMod, "Hit", nil)
-					rawset(mouseMod, "Target", nil)
-					mmt.__index = function(_, key)
-						if IsScriptRunning and (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer)
-							and not Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey) then
-							local target, tp = getSilentAimPos()
-							if target and tp then
-								if key == "Hit" then
-									return CFrame.new(tp)
-								elseif key == "Target" then
-									return target
-								end
-							end
-						end
-						return realStore[key]
-					end
-					mmt.__newindex = function(self, key, value)
-						if key == "Hit" or key == "Target" then
-							realStore[key] = value
-						else
-							rawset(self, key, value)
-						end
-					end
-					setmetatable(mouseMod, mmt)
-					if type(setreadonly) == "function" then
-						pcall(setreadonly, mmt, true)
-					end
-				end)
-			end
-		end
-	end
-	hookMouseModule()
-	task.delay(1, function()
-		if IsScriptRunning then
-			hookMouseModule()
-		end
-	end)
 
 	if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
 		pcall(function()
@@ -882,9 +832,6 @@ local function getESPOverlayGui()
 	local gui = Instance.new("ScreenGui")
 	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "MMHub_PvPESPOverlay", false, true
 	gui.DisplayOrder, gui.ZIndexBehavior = 2147480000, Enum.ZIndexBehavior.Sibling
-	if syn and type(syn.protect_gui) == "function" then
-		pcall(syn.protect_gui, gui)
-	end
 	attachGui(gui)
 	ESPOverlayGui = gui
 	return gui
@@ -1285,23 +1232,6 @@ function ClientTweaks.SetFFlags1(state)
 
 	if target then
 		pcall(function()
-			if type(setfpscap) == "function" then
-				pcall(setfpscap, 120)
-			end
-			if type(setfflag) == "function" then
-				pcall(setfflag, "DFIntTaskSchedulerTargetFps", "120")
-				pcall(setfflag, "FIntRenderShadowIntensity", "0")
-				pcall(setfflag, "FFlagGlobalWindRendering", "False")
-			end
-			if type(settings) == "function" then
-				local s = settings()
-				if s and s.Rendering then
-					s.Rendering.QualityLevel = Enum.QualityLevel.Level01
-				end
-				if s and s.Physics then
-					s.Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Disabled
-				end
-			end
 			local terrain = Workspace:FindFirstChildOfClass("Terrain")
 			if terrain then
 				terrain.WaterWaveSize, terrain.WaterWaveSpeed, terrain.WaterReflectance, terrain.WaterTransparency = 0, 0, 0, 0
@@ -1338,18 +1268,6 @@ function ClientTweaks.SetFFlags1(state)
 		end
 		pcall(function()
 			Lighting.GlobalShadows, Lighting.Brightness = true, 2
-			if type(settings) == "function" then
-				local s = settings()
-				if s and s.Rendering then
-					s.Rendering.QualityLevel = Enum.QualityLevel.Automatic
-				end
-				if s and s.Physics then
-					s.Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default
-				end
-			end
-			if type(setfpscap) == "function" then
-				pcall(setfpscap, 60)
-			end
 		end)
 	end
 end
@@ -2458,6 +2376,12 @@ end, "SafeZoneCheck")
 AddToggle(aimCard, "Team Check", "Skip same team players", false, function(v)
 	Core.TeamCheck = v
 end, "TeamCheck")
+AddToggle(aimCard, "Metamethod Hooks", "Experimental (may error on some mobile executors)", false, function(v)
+	Core.EnableMetamethodHooks = v
+	if v then
+		Core.installHooks()
+	end
+end, "EnableMetamethodHooks")
 AddChoice(aimCard, "Aim Mode", { "360", "180", "FOV" }, 1, function(v)
 	Core.AimMode = v
 end, "AimMode")
@@ -2698,6 +2622,7 @@ local function buildConfigSnapshot()
 		NPCAimbot = Core.NPCAimEnabled,
 		SafeZoneCheck = Core.SafeZoneCheck,
 		TeamCheck = Core.TeamCheck,
+		EnableMetamethodHooks = Core.EnableMetamethodHooks,
 		AimMode = Core.AimMode,
 		TargetPriority = Core.TargetPriority,
 		TargetPart = Core.TargetPart,
@@ -2839,6 +2764,7 @@ AddButton(saveCard, "Reset Defaults", function()
 		NPCAimbot = false,
 		SafeZoneCheck = true,
 		TeamCheck = false,
+		EnableMetamethodHooks = false,
 		AimMode = "360",
 		TargetPriority = "Nearest",
 		TargetPart = "HumanoidRootPart",
