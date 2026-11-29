@@ -151,38 +151,17 @@ local function IsInSafeZone(targetPlayerOrChar)
         end
     end
 
-    if player then
-        if player:GetAttribute("PvpDisabled") == true then
-            return true
-        end
-        local safeFlag = player:FindFirstChild("SafeZone") or player:FindFirstChild("InSafeZone")
-        if safeFlag and safeFlag:IsA("BoolValue") and safeFlag.Value == true then
-            return true
-        end
+    if player and player:GetAttribute("PvpDisabled") == true then
+        return true
     end
 
     if char then
         if char:GetAttribute("SafeZone") == true or char:GetAttribute("InSafeZone") == true then
             return true
         end
-        local hrp = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-        if hrp then
-            local overlapParams = OverlapParams.new()
-            overlapParams.FilterType = Enum.RaycastFilterType.Exclude
-            overlapParams.FilterDescendantsInstances = { char }
-
-            local ok, parts = pcall(function()
-                return Workspace:GetPartBoundsInRadius(hrp.Position, 6, overlapParams)
-            end)
-            if ok and parts then
-                for _, part in ipairs(parts) do
-                    local pName = string.lower(part.Name)
-                    local parentName = part.Parent and string.lower(part.Parent.Name) or ""
-                    if string.find(pName, "safe") or string.find(parentName, "safe") then
-                        return true
-                    end
-                end
-            end
+        local safeFlag = char:FindFirstChild("SafeZone") or char:FindFirstChild("InSafeZone")
+        if safeFlag and safeFlag:IsA("BoolValue") and safeFlag.Value == true then
+            return true
         end
     end
 
@@ -1546,31 +1525,40 @@ local AimbotCore = (function()
                     end
 
                     local targetPart = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-                    if targetPart and targetPart.Parent and IsInSafeZone(targetPart.Parent) then
+                    if not targetPart or not targetPart.Parent or IsInSafeZone(targetPart.Parent) then
                         return oldNamecall(self, ...)
                     end
 
-                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and targetPart then
-                        local targetPos = (isDirectAimSkill() and Core.CurrentTargetRawPosition)
-                            or Core.CurrentTargetPosition
-                            or Core.CurrentTargetRawPosition
-                            or targetPart.Position
+                    if not (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) then
+                        return oldNamecall(self, ...)
+                    end
 
-                        if targetPos and (targetPos.X == targetPos.X) then
-                            for i, v in ipairs(args) do
-                                if typeof(v) == "Vector3" then
-                                    args[i] = targetPos
-                                elseif typeof(v) == "CFrame" then
-                                    args[i] = CFrame.new(targetPos)
-                                end
-                            end
-                            if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, string.upper(args[1]))) then
-                                args[2] = targetPos
-                            end
-                            return oldNamecall(self, unpack(args))
+                    local targetPos = (isDirectAimSkill() and Core.CurrentTargetRawPosition)
+                        or Core.CurrentTargetPosition
+                        or Core.CurrentTargetRawPosition
+                        or targetPart.Position
+
+                    if not targetPos or (targetPos.X ~= targetPos.X) then
+                        return oldNamecall(self, ...)
+                    end
+
+                    local selfName = tostring(self)
+                    local isSkillRemote = selfName:find("RemoteEvent") or selfName:find("CommE") or selfName:find("RE/")
+                    if not isSkillRemote then
+                        return oldNamecall(self, ...)
+                    end
+
+                    local modified = false
+                    for i, v in ipairs(args) do
+                        if typeof(v) == "Vector3" then
+                            args[i] = targetPos
+                            modified = true
                         end
                     end
 
+                    if modified then
+                        return oldNamecall(self, table.unpack(args))
+                    end
                     return oldNamecall(self, ...)
                 end))
             end)
