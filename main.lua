@@ -1,4 +1,4 @@
--- M_M Hub v2.0 | Blox Fruits PvP & Performance Suite
+-- M_M Hub v2.1 | Mobile-First Blox Fruits PvP & Look-Free Aimbot Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -11,7 +11,7 @@ local Stats = game:GetService("Stats")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.0"
+local APP_VERSION = "v2.1"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 
@@ -55,22 +55,25 @@ _G.MMHub = {
 	Settings = {
 		Aim = {
 			Enabled = true,
+			NoLookAim = true, -- Mobile look-free mode: targets & predicts without locking camera
+			MobileAimButton = true,
+			SilentHookEnabled = false, -- Optional metamethod hook when supported by executor
 			PlayerAim = true,
 			NPCAim = true,
 			LockPlayer = false,
 			Priority = "Nearest", -- "Nearest" | "Low HP" | "Looking At Me"
 			Mode = "360", -- "360" | "FOV" | "180"
 			TargetPart = "HumanoidRootPart", -- "HumanoidRootPart" | "Head" | "UpperTorso"
-			MaxRange = 1200,
+			MaxRange = 1400,
 			Prediction = true,
 			PredictionAmount = 0.13,
 			FOVEnabled = false,
-			FOVRadius = 130,
+			FOVRadius = 150,
 			FOVMode = "Center", -- "Center" | "Mouse"
 			TracersEnabled = false,
 		},
 		PvP = {
-			Camlock = false,
+			Camlock = false, -- Kept off by default for mobile look-free PvP
 			CamlockSmoothness = 0.35,
 			FastAttack = false,
 			FastAttackDelay = 0.11,
@@ -115,7 +118,7 @@ local function ConnectButton(button, callback)
 	local function fire()
 		if not IsScriptRunning then return end
 		local now = os.clock()
-		if now - lastClick < 0.1 then return end
+		if now - lastClick < 0.08 then return end
 		lastClick = now
 		task.spawn(function()
 			local ok, err = pcall(callback)
@@ -136,11 +139,11 @@ local function ConnectButton(button, callback)
 			end
 		end))
 		trackConn(button.InputEnded:Connect(function(input)
-			if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and downPos then
+			if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch) and downPos then
 				local dt = os.clock() - downTime
 				local dist = (input.Position - downPos).Magnitude
 				downPos = nil
-				if dt < 0.4 and dist < 16 then
+				if dt < 0.45 and dist < 20 then
 					fire()
 				end
 			end
@@ -231,14 +234,14 @@ local lastRainbowApply = 0
 trackConn(RunService.Heartbeat:Connect(function()
 	if not IsScriptRunning or not RainbowMode then return end
 	local now = os.clock()
-	if now - lastRainbowApply < 0.04 then return end -- ~25 Hz UI color update saves frame time
+	if now - lastRainbowApply < 0.04 then return end
 	lastRainbowApply = now
 	CurrentAccent = Color3.fromHSV((now * 0.35) % 1, 0.85, 1)
 	applyAccent()
 end))
 
 -- ============================================================
--- ENTITY & TARGET ENGINE (CACHED + PREDICTIVE)
+-- ENTITY & AIMBOT ENGINE (LOOK-FREE + PREDICTIVE)
 -- ============================================================
 local function getRoot(char)
 	if not char then return nil end
@@ -261,7 +264,7 @@ local function isEnemyPlayer(plr)
 	return plr.Character ~= nil and isAliveHumanoid(plr.Character)
 end
 
--- Event-driven NPC cache (no heavy descendant loops on a blind timer)
+-- Event-driven NPC cache
 local NPCModels = {}
 local npcDirty = true
 
@@ -299,7 +302,10 @@ end
 local LockedPlayer = nil
 
 local function computeBestTarget()
-	if not S.Aim.Enabled or (not S.Aim.PlayerAim and not S.Aim.NPCAim) then
+	if not S.Aim.Enabled or not S.Aim.NoLookAim then
+		return nil
+	end
+	if not S.Aim.PlayerAim and not S.Aim.NPCAim then
 		return nil
 	end
 
@@ -404,12 +410,73 @@ end
 local CurrentTargetModel = nil
 local CurrentTargetPos = nil
 
+local function getAimOrigin()
+	local myRoot = getRoot(lp and lp.Character)
+	if myRoot then
+		return myRoot.Position
+	end
+	return camera and camera.CFrame.Position or Vector3.zero
+end
+
 _G.MMHub.GetTarget = function()
 	return CurrentTargetModel, CurrentTargetPos
 end
 _G.MMHub.GetAimPosition = function()
 	return CurrentTargetPos
 end
+_G.MMHub.GetAimOrigin = function()
+	return getAimOrigin()
+end
+_G.MMHub.GetAimCFrame = function()
+	if not CurrentTargetPos then return nil end
+	return CFrame.lookAt(getAimOrigin(), CurrentTargetPos)
+end
+
+-- Optional metamethod silent-aim helper for mobile executors supporting hookmetamethod
+local silentHookInstalled = false
+local function installSilentAimHook()
+	if silentHookInstalled then return true end
+	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+		return false
+	end
+
+	local ok = pcall(function()
+		local oldNamecall
+		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if IsScriptRunning and S.Aim.Enabled and S.Aim.NoLookAim and S.Aim.SilentHookEnabled and CurrentTargetPos then
+				if self == Workspace and (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") then
+					local args = { ... }
+					if typeof(args[1]) == "Ray" then
+						local orig = args[1].Origin
+						local dir = (CurrentTargetPos - orig)
+						if dir.Magnitude > 0.01 then
+							args[1] = Ray.new(orig, dir.Unit * math.min(dir.Magnitude + 25, S.Aim.MaxRange))
+							return oldNamecall(self, table.unpack(args))
+						end
+					end
+				elseif self == Workspace and method == "Raycast" then
+					local args = { ... }
+					if typeof(args[1]) == "Vector3" then
+						local orig = args[1]
+						local dir = (CurrentTargetPos - orig)
+						if dir.Magnitude > 0.01 then
+							args[2] = dir.Unit * math.min(dir.Magnitude + 25, S.Aim.MaxRange)
+							return oldNamecall(self, table.unpack(args))
+						end
+					end
+				end
+			end
+			return oldNamecall(self, ...)
+		end)
+	end)
+
+	if ok then
+		silentHookInstalled = true
+	end
+	return ok
+end
+_G.MMHub.InstallSilentAimHook = installSilentAimHook
 
 -- ============================================================
 -- GUI CONSTRUCTION
@@ -485,6 +552,36 @@ TracerLine.Active = false
 TracerLine.ZIndex = 19
 registerFill(TracerLine)
 
+-- Floating Mobile Aim Toggle (Look-Free Aimbot)
+local MobileAimBtn = Instance.new("TextButton", ScreenGui)
+MobileAimBtn.Name = "MMHub_MobileAimBtn"
+MobileAimBtn.Size = UDim2.new(0, 84, 0, 32)
+MobileAimBtn.Position = UDim2.new(1, -100, 0.36, 0)
+MobileAimBtn.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
+MobileAimBtn.BackgroundTransparency = 0.2
+MobileAimBtn.Text = "AIM: ON"
+MobileAimBtn.Font = Enum.Font.GothamBold
+MobileAimBtn.TextSize = 10
+MobileAimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MobileAimBtn.Active = true
+MobileAimBtn.ZIndex = 120
+Instance.new("UICorner", MobileAimBtn).CornerRadius = UDim.new(0, 8)
+local mobAimStroke = Instance.new("UIStroke", MobileAimBtn); mobAimStroke.Thickness = 1.2; registerStroke(mobAimStroke)
+
+local function syncMobileAimUI()
+	MobileAimBtn.Visible = S.Aim.MobileAimButton == true
+	local active = S.Aim.Enabled and S.Aim.NoLookAim
+	MobileAimBtn.Text = active and "AIM: ON" or "AIM: OFF"
+	MobileAimBtn.BackgroundColor3 = active and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
+end
+
+ConnectButton(MobileAimBtn, function()
+	S.Aim.Enabled = true
+	S.Aim.NoLookAim = not S.Aim.NoLookAim
+	syncMobileAimUI()
+	Notify("Mobile Aim", S.Aim.NoLookAim and "Look-free aim ON" or "Look-free aim OFF", 1.2)
+end)
+
 -- Floating Reopen Button
 local ReopenBtn = Instance.new("ImageButton", ScreenGui)
 ReopenBtn.Size = UDim2.new(0, 44, 0, 44)
@@ -536,8 +633,8 @@ TitleLbl.Font = Enum.Font.GothamBold; TitleLbl.TextSize = 13; TitleLbl.TextColor
 TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
-SubLbl.Position = UDim2.new(0, 45, 0, 22); SubLbl.Size = UDim2.new(0, 200, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Blox Fruits PvP"
+SubLbl.Position = UDim2.new(0, 45, 0, 22); SubLbl.Size = UDim2.new(0, 220, 0, 12)
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Mobile Look-Free PvP"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -867,8 +964,25 @@ do
 	end)
 end
 
--- AIMBOT
+-- AIMBOT (MOBILE LOOK-FREE)
 do
+	local c0 = createCard(Pages.Aimbot, "Mobile Look-Free Aimbot")
+	addToggle(c0, "Look-Free Aimbot", "Target & predict without moving camera", true, function(s)
+		S.Aim.NoLookAim = s
+		syncMobileAimUI()
+	end)
+	addToggle(c0, "Floating Aim Button", "Show quick on-screen AIM toggle", true, function(s)
+		S.Aim.MobileAimButton = s
+		syncMobileAimUI()
+	end)
+	addToggle(c0, "Executor Silent Hook", "Hook Workspace raycasts if supported", false, function(s)
+		S.Aim.SilentHookEnabled = s
+		if s then
+			local ok = installSilentAimHook()
+			Notify("Silent Hook", ok and "Metamethod hook active" or "Executor lacks hookmetamethod; using _G.MMHub", 2.2)
+		end
+	end)
+
 	local c1 = createCard(Pages.Aimbot, "Targeting & Prediction")
 	addToggle(c1, "Player Aim", "Target enemy players", true, function(s) S.Aim.PlayerAim = s end)
 	addToggle(c1, "NPC Aim", "Target mobs and bosses", true, function(s) S.Aim.NPCAim = s end)
@@ -879,13 +993,13 @@ do
 	addChoice(c1, "Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(v) S.Aim.Priority = v end)
 	addChoice(c1, "Aim Mode", { "360", "FOV", "180" }, 1, function(v) S.Aim.Mode = v end)
 	addChoice(c1, "Hitbox", { "HumanoidRootPart", "Head", "UpperTorso" }, 1, function(v) S.Aim.TargetPart = v end)
-	addSlider(c1, "Max Range", 100, 3000, 1200, 50, function(v) S.Aim.MaxRange = v end)
+	addSlider(c1, "Max Range", 100, 3000, 1400, 50, function(v) S.Aim.MaxRange = v end)
 	addToggle(c1, "Velocity Prediction", "Lead moving targets using velocity & ping", true, function(s) S.Aim.Prediction = s end)
 	addSlider(c1, "Prediction Factor", 5, 30, 13, 1, function(v) S.Aim.PredictionAmount = v / 100 end)
 
 	local c2 = createCard(Pages.Aimbot, "FOV & Tracers")
 	addToggle(c2, "Show FOV Circle", "Draw aim radius circle", false, function(s) S.Aim.FOVEnabled = s end)
-	addSlider(c2, "FOV Radius", 30, 450, 130, 5, function(v) S.Aim.FOVRadius = v end)
+	addSlider(c2, "FOV Radius", 30, 450, 150, 5, function(v) S.Aim.FOVRadius = v end)
 	addChoice(c2, "FOV Origin", { "Center", "Mouse" }, 1, function(v) S.Aim.FOVMode = v end)
 	addToggle(c2, "2D Target Tracer", "Draw line to active target", false, function(s) S.Aim.TracersEnabled = s end)
 end
@@ -893,7 +1007,7 @@ end
 -- PVP
 do
 	local c1 = createCard(Pages.PvP, "Combat & Haki")
-	addToggle(c1, "Camlock", "Smoothly aim camera at target", false, function(s) S.PvP.Camlock = s end)
+	addToggle(c1, "Camlock (Optional)", "Locks camera (off for mobile look-free)", false, function(s) S.PvP.Camlock = s end)
 	addSlider(c1, "Camlock Smoothness", 5, 100, 35, 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
 	addToggle(c1, "Fast Attack", "Rapid tool activation & M1 loop", false, function(s) S.PvP.FastAttack = s end)
 	addSlider(c1, "Attack Delay (ms)", 50, 400, 110, 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
@@ -1007,7 +1121,7 @@ end
 do
 	local espFolder = Instance.new("Folder", ScreenGui)
 	espFolder.Name = "MMHub_ESP"
-	local activeHighlights = {} -- [Model] = Highlight
+	local activeHighlights = {}
 
 	local function setHighlight(model, fillTrans, outlineCol)
 		if not model or not model.Parent then return end
@@ -1094,6 +1208,7 @@ do
 	addButton(c2, "Reset All Settings", function()
 		for _, fn in ipairs(ResetCallbacks) do pcall(fn) end
 		setTheme("Purple")
+		syncMobileAimUI()
 		Notify(APP_TITLE, "Reset to defaults.")
 	end)
 end
@@ -1122,7 +1237,7 @@ trackConn(RunService.RenderStepped:Connect(function()
 		FOVCircle.Visible = false
 	end
 
-	-- Compute target once per frame
+	-- Compute look-free target and predicted aim point once per frame
 	CurrentTargetModel = computeBestTarget()
 	CurrentTargetPos = CurrentTargetModel and getAimPosition(CurrentTargetModel) or nil
 
@@ -1148,7 +1263,7 @@ trackConn(RunService.RenderStepped:Connect(function()
 		TracerLine.Visible = false
 	end
 
-	-- Camlock
+	-- Optional Camlock (disabled by default so mobile look-free aiming does not lock your camera)
 	if S.PvP.Camlock and CurrentTargetPos and camera then
 		local goal = CFrame.lookAt(camera.CFrame.Position, CurrentTargetPos)
 		camera.CFrame = camera.CFrame:Lerp(goal, math.clamp(S.PvP.CamlockSmoothness, 0.05, 1))
@@ -1218,5 +1333,6 @@ if lp then
 	end))
 end
 
+syncMobileAimUI()
 selectTab("Home")
-Notify(APP_TITLE, APP_VERSION .. " loaded.")
+Notify(APP_TITLE, APP_VERSION .. " mobile look-free loaded.")
