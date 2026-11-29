@@ -15,7 +15,7 @@ local Stats = game:GetService("Stats")
 local HttpService = game:GetService("HttpService")
 
 local APP_TITLE = "M_M HUB"
-local APP_VERSION = "v4.2"
+local APP_VERSION = "v4.3"
 local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -63,7 +63,7 @@ local function ConnectButton(button, callback)
 
     pcall(function()
         button.InputEnded:Connect(function(input)
-            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType.MouseButton1) and touchStartPos then
+            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and touchStartPos then
                 local dist = (input.Position - touchStartPos).Magnitude
                 touchStartPos = nil
                 if dist < 14 then
@@ -896,7 +896,7 @@ function FastAttackEngine.disable()
 end
 
 -- ============================================================
--- AIMBOT CORE, GUN M1 AIMBOT, BLACKLIST, FOV, PLAYER AIMBOT, NPC AIMBOT & TRACERS
+-- AIMBOT CORE, GUN M1, FRUIT M1, GODHUMAN Z, BUDDY SWORD X, BLACKLIST, FOV & TRACERS
 -- ============================================================
 local AimbotCore = (function()
     local LocalPlayer = Players.LocalPlayer
@@ -906,6 +906,7 @@ local AimbotCore = (function()
         PlayerAimEnabled = false,
         NPCAimEnabled = false,
         GunM1AimEnabled = false,
+        FruitM1AimEnabled = true,
         TeamCheck = false,
 
         AimMode = "360",
@@ -1000,9 +1001,14 @@ local AimbotCore = (function()
             if string.find(name, g) then return "Gun" end
         end
 
-        local meleeNames = { "claw", "godhuman", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine" }
+        local meleeNames = { "godhuman", "god human", "claw", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine" }
         for _, m in ipairs(meleeNames) do
             if string.find(name, m) then return "Melee" end
+        end
+
+        local fruitNames = { "kitsune", "leopard", "dragon", "dough", "venom", "shadow", "spirit", "control", "gas", "yeti", "trex", "t-rex", "mammoth", "light", "ice", "flame", "magma", "quake", "buddha", "portal", "rumble", "lightning", "blizzard", "pain", "gravity", "sound", "phoenix", "love", "spider", "creation", "eagle", "blade", "ghost", "rubber", "barrier", "diamond", "dark", "sand", "falcon", "spike", "smoke", "bomb", "spring", "spin", "rocket" }
+        for _, fn in ipairs(fruitNames) do
+            if string.find(name, fn) then return "Fruit" end
         end
 
         if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit") or string.find(name, "-") then
@@ -1012,12 +1018,47 @@ local AimbotCore = (function()
         return "Sword"
     end
 
-    function Core.isHoldingGun()
+    local function getEquippedTool()
         local char = LocalPlayer and LocalPlayer.Character
         local tool = (char and char:FindFirstChildOfClass("Tool")) or Core.CurrentTool
-        if not tool or not tool:IsA("Tool") then return false end
-        if char and not tool:IsDescendantOf(char) then return false end
+        if tool and tool:IsA("Tool") and char and tool:IsDescendantOf(char) then
+            Core.CurrentTool = tool
+            Core.CurrentToolCategory = Core.getToolCategory(tool)
+            return tool
+        end
+        return nil
+    end
+
+    function Core.isHoldingGun()
+        local tool = getEquippedTool()
+        if not tool then return false end
         return Core.getToolCategory(tool) == "Gun"
+    end
+
+    function Core.isHoldingFruit()
+        local tool = getEquippedTool()
+        if not tool then return false end
+        return Core.getToolCategory(tool) == "Fruit"
+    end
+
+    function Core.isBuddySwordRangedSkill(activeKey)
+        local tool = getEquippedTool()
+        if not tool then return false end
+        local lower = string.lower(tool.Name)
+        if string.find(lower, "buddy") and (activeKey == "X" or Core.CurrentSkillKey == "X") then
+            return true
+        end
+        return false
+    end
+
+    function Core.isGodhumanZ(activeKey)
+        local tool = getEquippedTool()
+        if not tool then return false end
+        local lower = string.lower(tool.Name)
+        if (string.find(lower, "godhuman") or string.find(lower, "god human")) and (activeKey == "Z" or Core.CurrentSkillKey == "Z") then
+            return true
+        end
+        return false
     end
 
     function Core.isKeyBlacklisted(category, key)
@@ -1127,8 +1168,11 @@ local AimbotCore = (function()
         local char = targetPart.Parent
         if not isAlive(char) then return targetPart.Position end
 
-        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-        if isSword then
+        local tool = getEquippedTool()
+        local toolNameLower = tool and string.lower(tool.Name) or ""
+        local isBuddyX = string.find(toolNameLower, "buddy") and Core.CurrentSkillKey == "X"
+        local isCloseSword = (Core.CurrentToolCategory == "Sword" or string.find(toolNameLower, "sword")) and not isBuddyX
+        if isCloseSword then
             return targetPart.Position
         end
 
@@ -1170,9 +1214,27 @@ local AimbotCore = (function()
         ping = math.clamp(ping, 0, 0.25)
 
         local factor = (aimCfg.PredictionAmount or Core.PredictionAmount or 0.12) + ping
-        if speed > 100 then factor = math.min(factor, 0.14) end
+        if isBuddyX then
+            factor = math.max(factor, 0.16)
+        end
+        if speed > 100 then factor = math.min(factor, 0.15) end
 
         return targetPart.Position + (vel * factor)
+    end
+
+    function Core.getEffectiveAimPosition(activeKey)
+        local targetPart = Core.CurrentTargetPart
+        if not targetPart then return nil end
+
+        local tool = getEquippedTool()
+        local toolNameLower = tool and string.lower(tool.Name) or ""
+        local isBuddyX = string.find(toolNameLower, "buddy") and (activeKey == "X" or Core.CurrentSkillKey == "X")
+        local isCloseSword = (Core.CurrentToolCategory == "Sword" or string.find(toolNameLower, "sword")) and not isBuddyX
+
+        if isCloseSword then
+            return Core.CurrentTargetRawPosition or targetPart.Position
+        end
+        return Core.predictPosition(targetPart) or Core.CurrentTargetPosition or targetPart.Position
     end
 
     local function resolvePlayerTarget(lpHRP)
@@ -1354,10 +1416,10 @@ local AimbotCore = (function()
     end
 
     local lastFaceTargetTick = 0
-    function Core.faceTarget(targetPos)
+    function Core.faceTarget(targetPos, allowVertical)
         if not targetPos then return end
         local now = os.clock()
-        if (now - lastFaceTargetTick) < 0.08 then return end
+        if (now - lastFaceTargetTick) < 0.03 then return end
         lastFaceTargetTick = now
         pcall(function()
             local char = LocalPlayer and LocalPlayer.Character
@@ -1365,40 +1427,42 @@ local AimbotCore = (function()
             if not hrp or not hrp.Parent then return end
 
             local currentPos = hrp.Position
-            local diff = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z) - currentPos
+            local aimPoint = allowVertical and targetPos or Vector3.new(targetPos.X, currentPos.Y, targetPos.Z)
+            local diff = aimPoint - currentPos
             if diff.Magnitude < 0.5 then return end
 
             local look = diff.Unit
-            if (look.X == look.X) and (look.Z == look.Z) then
+            if (look.X == look.X) and (look.Y == look.Y) and (look.Z == look.Z) then
                 hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0))
             end
         end)
     end
 
-    function Core.triggerGunM1Aim()
-        if not IsScriptRunning or not Core.GunM1AimEnabled then return end
-        if not Core.isHoldingGun() then return end
-
+    local function ensureActiveTarget()
         local char = LocalPlayer and LocalPlayer.Character
         local lpHRP = char and getHRP(char)
-        if not lpHRP then return end
+        if not lpHRP then return nil, nil end
 
         local part = Core.CurrentTargetPart
         local charTarget = Core.CurrentTargetCharacter
         local isPlr = Core.CurrentTargetIsPlayer
 
         if not part or not charTarget or not isAlive(charTarget) then
-            if Core.NPCAimEnabled then
+            if Core.PlayerAimEnabled then
+                part, _, charTarget = resolvePlayerTarget(lpHRP)
+                isPlr = true
+            end
+            if (not part or not charTarget) and (Core.NPCAimEnabled or Core.GunM1AimEnabled or Core.FruitM1AimEnabled) then
                 part, _, charTarget = resolveNPCTarget(lpHRP)
                 isPlr = false
             end
-            if (not part or not charTarget) and Core.PlayerAimEnabled then
+            if (not part or not charTarget) and (Core.GunM1AimEnabled or Core.FruitM1AimEnabled) then
                 part, _, charTarget = resolvePlayerTarget(lpHRP)
                 isPlr = true
             end
         end
 
-        if not part or not charTarget then return end
+        if not part or not charTarget then return nil, nil end
 
         local aimPos = Core.predictPosition(part) or part.Position
         Core.CurrentTargetPart = part
@@ -1408,10 +1472,20 @@ local AimbotCore = (function()
         Core.CurrentTargetIsPlayer = isPlr
         _G.DarlingSilentAimTarget = part
         _G.currentSilentAimTarget = part
+        return part, aimPos
+    end
 
-        Core.faceTarget(aimPos)
+    function Core.triggerGunM1Aim()
+        if not IsScriptRunning or not Core.GunM1AimEnabled then return end
+        if not Core.isHoldingGun() then return end
+
+        local part, aimPos = ensureActiveTarget()
+        if not part or not aimPos then return end
+
+        Core.faceTarget(aimPos, false)
 
         pcall(function()
+            local char = LocalPlayer and LocalPlayer.Character
             local mods = ReplicatedStorage:FindFirstChild("Modules")
             local net = mods and mods:FindFirstChild("Net")
             local shootEvent = net and net:FindFirstChild("RE/ShootGunEvent")
@@ -1427,14 +1501,48 @@ local AimbotCore = (function()
         end)
     end
 
+    function Core.triggerFruitM1Aim()
+        if not IsScriptRunning or not Core.FruitM1AimEnabled then return end
+        if not (Core.PlayerAimEnabled or Core.NPCAimEnabled) then return end
+        if not Core.isHoldingFruit() then return end
+        if Core.isKeyBlacklisted("Fruit", "TAP") then return end
+
+        local part, aimPos = ensureActiveTarget()
+        if not part or not aimPos then return end
+
+        Core.CurrentSkillKey = "TAP"
+        Core.LastSkillTime = os.clock()
+        Core.faceTarget(aimPos, true)
+
+        pcall(function()
+            local char = LocalPlayer and LocalPlayer.Character
+            local tool = char and char:FindFirstChildOfClass("Tool")
+            if tool then
+                local rf = tool:FindFirstChild("RemoteFunction") or tool:FindFirstChildWhichIsA("RemoteFunction")
+                local re = tool:FindFirstChild("RemoteEvent") or tool:FindFirstChildWhichIsA("RemoteEvent")
+                if rf then
+                    task.spawn(function()
+                        pcall(function() rf:InvokeServer("TAP", aimPos) end)
+                    end)
+                elseif re then
+                    pcall(function() re:FireServer("TAP", aimPos) end)
+                end
+            end
+        end)
+    end
+
     function Core.setCurrentSkillKey(key)
         Core.CurrentSkillKey = key
         Core.LastSkillTime = os.clock()
 
-        if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.GunM1AimEnabled) and Core.CurrentTargetPart then
-            local targetPart = Core.CurrentTargetPart
-            if targetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
-                task.spawn(function() Core.faceTarget(targetPart.Position) end)
+        local anyAimEnabled = Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.GunM1AimEnabled or Core.LockPlayer
+        if anyAimEnabled then
+            local part, aimPos = ensureActiveTarget()
+            if part and aimPos and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+                local isGodZ = Core.isGodhumanZ(key)
+                task.spawn(function()
+                    Core.faceTarget(aimPos, isGodZ)
+                end)
             end
         end
 
@@ -1464,8 +1572,11 @@ local AimbotCore = (function()
         if mouse then
             pcall(function()
                 mouse.Button1Down:Connect(function()
-                    if IsScriptRunning and Core.GunM1AimEnabled and Core.isHoldingGun() then
+                    if not IsScriptRunning then return end
+                    if Core.GunM1AimEnabled and Core.isHoldingGun() then
                         Core.triggerGunM1Aim()
+                    elseif Core.FruitM1AimEnabled and (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.isHoldingFruit() then
+                        Core.triggerFruitM1Aim()
                     end
                 end)
             end)
@@ -1482,14 +1593,14 @@ local AimbotCore = (function()
                         return oldIndex(self, key)
                     end
                     local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
+                    local fruitActive = Core.FruitM1AimEnabled and Core.isHoldingFruit() and (Core.PlayerAimEnabled or Core.NPCAimEnabled)
                     local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive or fruitActive or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
                         local activeKey = Core.CurrentSkillKey
                         if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
                             return oldIndex(self, key)
                         end
-                        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-                        local tp = (isSword and Core.CurrentTargetRawPosition) or (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+                        local tp = Core.getEffectiveAimPosition(activeKey) or (target and target.Position)
                         if tp and (tp.X == tp.X) then
                             local cam = Camera or Workspace.CurrentCamera
                             local cp = cam and cam.CFrame.Position or Vector3.zero
@@ -1525,36 +1636,53 @@ local AimbotCore = (function()
                     local method = getnamecallmethod()
                     local args = { ... }
 
-                    if args[1] == "TAP" then
-                        return oldNamecall(self, ...)
-                    end
-
                     local skillKey = getSkillKeyFromArgs(args)
                     if skillKey then
                         Core.setCurrentSkillKey(skillKey)
                     end
 
                     local activeKey = skillKey or Core.CurrentSkillKey
+                    local isTapCall = (args[1] == "TAP" or activeKey == "TAP")
+
+                    if isTapCall then
+                        if not Core.FruitM1AimEnabled or not Core.isHoldingFruit() then
+                            return oldNamecall(self, ...)
+                        end
+                        if Core.isKeyBlacklisted("Fruit", "TAP") then
+                            return oldNamecall(self, ...)
+                        end
+                    end
+
                     local isBlacklisted = false
                     if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
                         isBlacklisted = true
                     end
 
                     local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
-                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive) and Core.CurrentTargetPart then
-                        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-                        local targetPos = (isSword and Core.CurrentTargetRawPosition) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+                    local fruitActive = Core.FruitM1AimEnabled and Core.isHoldingFruit() and (Core.PlayerAimEnabled or Core.NPCAimEnabled)
+
+                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive or fruitActive) and Core.CurrentTargetPart then
+                        local targetPos = Core.getEffectiveAimPosition(activeKey)
                         if targetPos then
                             if method == "FireServer" or method == "InvokeServer" then
                                 local sName = tostring(self)
                                 if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" or sName == "RE/ShootGunEvent" then
+                                    local replacedAny = false
                                     for i, v in ipairs(args) do
                                         if typeof(v) == "Vector3" then
                                             args[i] = targetPos
+                                            replacedAny = true
+                                        elseif typeof(v) == "CFrame" then
+                                            args[i] = CFrame.new(v.Position, targetPos)
+                                            replacedAny = true
                                         end
                                     end
-                                    if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
-                                        args[2] = targetPos
+                                    if type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
+                                        if typeof(args[2]) == "Vector3" or args[2] == nil or not replacedAny then
+                                            args[2] = targetPos
+                                        elseif typeof(args[2]) == "CFrame" then
+                                            args[2] = CFrame.new(args[2].Position, targetPos)
+                                        end
                                     end
                                 end
                             end
@@ -1598,8 +1726,9 @@ local AimbotCore = (function()
             local char = LocalPlayer and LocalPlayer.Character
             local lpHRP = char and getHRP(char)
             local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
+            local fruitActive = Core.FruitM1AimEnabled and Core.isHoldingFruit() and (Core.PlayerAimEnabled or Core.NPCAimEnabled)
 
-            if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled and not gunActive) then
+            if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled and not gunActive and not fruitActive) then
                 clearStickyTarget()
                 Core.CurrentTargetPart = nil
                 Core.CurrentTargetRawPosition = nil
@@ -1612,7 +1741,6 @@ local AimbotCore = (function()
             local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
             local now = os.clock()
 
-            -- Keep sticky target locked while alive, in range, and within stick window (especially for NPCs)
             if Core.StickyPart and isCurrentTargetValid(Core.StickyPart, Core.StickyCharacter, lpHRP, maxRange) then
                 local withinWindow = now < Core.StickyUntil or (Core.LockNPCWhenActive and not Core.StickyIsPlayer)
                 if withinWindow then
@@ -1730,9 +1858,11 @@ local AimbotCore = (function()
     if UserInputService and UserInputService.InputBegan then
         UserInputService.InputBegan:Connect(function(input, processed)
             if processed or not IsScriptRunning then return end
-            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 if Core.GunM1AimEnabled and Core.isHoldingGun() then
                     Core.triggerGunM1Aim()
+                elseif Core.FruitM1AimEnabled and (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.isHoldingFruit() then
+                    Core.triggerFruitM1Aim()
                 end
             end
             local keyMap = {
@@ -2956,6 +3086,7 @@ SaveConfigNow = function(silent)
             TeamCheck = AimbotCore.TeamCheck,
             StickTime = AimbotCore.TargetStickTime,
             LockNPCWhenActive = AimbotCore.LockNPCWhenActive,
+            FruitM1AimEnabled = AimbotCore.FruitM1AimEnabled,
             SoruTargetMode = SoruController.TargetMode,
             SoruSelectedPlayer = SoruController.SelectedPlayer,
             SoruMaxDistance = SoruController.MaxDistance,
@@ -3694,7 +3825,7 @@ local TABS_MANIFEST = {
 
 local TAB_MIN_CANVAS = {
     Home = 950,
-    Aimbot = 1650,
+    Aimbot = 1750,
     PvP = 1200,
     Macro = 800,
     Soru = 1100,
@@ -4496,7 +4627,7 @@ end)
 -- 2. AIMBOT TAB
 local AimbotPage = Pages["Aimbot"]
 pcall(function()
-    local aimCard = CreateCard(AimbotPage, "Silent Aim & Gun M1")
+    local aimCard = CreateCard(AimbotPage, "Silent Aim & M1 Aimbot")
     local pAimToggle = AddToggle(aimCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
         if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
     end)
@@ -4517,6 +4648,12 @@ pcall(function()
         end
     end)
     BoundControls.GunM1AimToggle = gunM1Toggle
+
+    local fruitM1Toggle = AddToggle(aimCard, "Fruit M1 Aimbot", "Aim fruit M1 / TAP attacks toward active target", true, function(state)
+        AimbotCore.FruitM1AimEnabled = (state == true)
+        Notify("Fruit M1 Aimbot", AimbotCore.FruitM1AimEnabled and "Enabled" or "Disabled")
+    end)
+    BoundControls.FruitM1AimToggle = fruitM1Toggle
 
     AddToggle(aimCard, "Lock NPC Target", "Prevent rapid switching between nearby NPCs", true, function(state)
         AimbotCore.LockNPCWhenActive = (state == true)
@@ -4716,7 +4853,7 @@ pcall(function()
     AddToggle(saveCard, "Save Theme & Wallpaper", "Include theme, font, wallpaper & motion settings", AutoSaveState.SaveVisuals, function(state)
         AutoSaveState.SaveVisuals = (state == true)
     end)
-    AddToggle(saveCard, "Save Aim & Soru Settings", "Include aimbot, gun M1 & soru options", AutoSaveState.SaveCombatSoru, function(state)
+    AddToggle(saveCard, "Save Aim & Soru Settings", "Include aimbot, gun/fruit M1 & soru options", AutoSaveState.SaveCombatSoru, function(state)
         AutoSaveState.SaveCombatSoru = (state == true)
     end)
 
@@ -4971,6 +5108,10 @@ LoadConfigNow = function()
             end
             if type(cs.LockNPCWhenActive) == "boolean" then
                 AimbotCore.LockNPCWhenActive = cs.LockNPCWhenActive
+            end
+            if type(cs.FruitM1AimEnabled) == "boolean" then
+                AimbotCore.FruitM1AimEnabled = cs.FruitM1AimEnabled
+                if BoundControls.FruitM1AimToggle then BoundControls.FruitM1AimToggle.Set(cs.FruitM1AimEnabled, false) end
             end
             if type(cs.SoruTargetMode) == "string" then
                 SoruController.TargetMode = cs.SoruTargetMode
