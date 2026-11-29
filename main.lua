@@ -1,4 +1,4 @@
--- M_M Hub v3.1 | Aimbot Movement/Jump/Cam Fix, Buso Fix, Unbreakable Skills & Anti-Shake
+-- M_M Hub v3.2 | Buso Toggle Fix, Full Shake Kill, Safe Non-Blocking Aimbot
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -17,7 +17,7 @@ local VirtualUser = nil
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v3.1"
+local APP_VERSION = "v3.2"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local SAVE_FILE = "MMHub_Settings.json"
@@ -157,7 +157,7 @@ local DEFAULTS = {
 		ESPMode = "Tags",
 		StatsHUD = true,
 		CleanCam = true,
-		NoShake = true,
+		NoShake = false,
 		MuteMusic = false,
 		FPSBoost = false,
 	},
@@ -212,8 +212,7 @@ local function loadConfig()
 end
 
 local S = loadConfig()
--- Ensure AutoBuso starts OFF unless explicitly saved ON
-if S.PvP.AutoBuso == nil then S.PvP.AutoBuso = false end
+S.PvP.AutoBuso = false
 _G.MMHub = { Settings = S }
 
 local captureUIPositions = nil
@@ -231,7 +230,7 @@ local function maybeSave()
 end
 
 -- ============================================================
--- 2. INPUT, V3/V4 & UNBREAKABLE SKILLS
+-- 2. INPUT, BUSO STATE CHECK, V3/V4 & UNBREAKABLE SKILLS
 -- ============================================================
 local KEYCODES = {
 	Z = Enum.KeyCode.Z,
@@ -246,6 +245,44 @@ local KEYCODES = {
 local heldKeys = {}
 local heldTool = nil
 local lastSkillPulse = 0
+local busoWasActive = false
+
+local function isBusoActive()
+	local char = lp and lp.Character
+	if not char then return false end
+	if char:FindFirstChild("Buso") or char:FindFirstChild("BusoAura") or char:FindFirstChild("HasBuso") then
+		return true
+	end
+	if char:GetAttribute("Buso") == true or char:GetAttribute("Haki") == true then
+		return true
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	for _, part in ipairs(char:GetChildren()) do
+		if part:IsA("BasePart") and part ~= hrp then
+			for _, child in ipairs(part:GetChildren()) do
+				if child:IsA("Texture") or child:IsA("Decal") then
+					if child.Name:lower():find("buso") or child.Name:lower():find("haki") then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function ensureBusoOn()
+	if not S.PvP.AutoBuso then return end
+	if isBusoActive() then
+		busoWasActive = true
+		return
+	end
+	local cf = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
+	if cf then
+		pcall(function() cf:InvokeServer("Buso") end)
+		busoWasActive = true
+	end
+end
 
 local function keyDown(kc)
 	if not kc then return end
@@ -371,7 +408,7 @@ local function attackOnce()
 end
 
 -- ============================================================
--- 3. TARGETING & SAFE AIMBOT (DOES NOT HIJACK MOVEMENT/JUMP/CAM)
+-- 3. TARGETING & NON-BLOCKING AIMBOT (NO MOVEMENT/JUMP/DASH/CAM BREAKAGE)
 -- ============================================================
 local function getRoot(model)
 	if not model then return nil end
@@ -526,78 +563,43 @@ end
 _G.MMHub.GetTarget = function() return bestTargetModel, bestTargetPos end
 _G.MMHub.GetAimPosition = function() return bestTargetPos end
 
-local function isMovementOrCameraRay(origin, dir)
-	local char = lp and lp.Character
-	local root = getRoot(char)
-	local camPos = camera and camera.CFrame.Position
-	-- Ground/jump raycasts start near character/root and point downward
-	if root and (origin - root.Position).Magnitude < 12 and dir.Y < -0.25 then
-		return true
-	end
-	-- Camera occlusion/clipping raycasts start near camera
-	if camPos and (origin - camPos).Magnitude < 8 then
-		return true
-	end
-	return false
-end
-
-local hookReady = false
-local function installSilentAimHook()
-	if hookReady then return true end
-	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then return false end
-	local ok = pcall(function()
-		local orig
-		orig = hookmetamethod(game, "__namecall", function(self, ...)
-			if not Running or not S.Aim.Enabled or not bestTargetPos or self ~= Workspace then
-				return orig(self, ...)
-			end
-			if type(checkcaller) == "function" then
-				local isCallerOk, fromExploit = pcall(checkcaller)
-				if isCallerOk and fromExploit then
-					return orig(self, ...)
-				end
-			end
-			local m = getnamecallmethod()
-			if m == "Raycast" then
-				local args = { ... }
-				if typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
-					if not isMovementOrCameraRay(args[1], args[2]) then
-						local dir = bestTargetPos - args[1]
-						if dir.Magnitude > 0.05 then
-							args[2] = dir.Unit * math.min(dir.Magnitude + 20, S.Aim.Range)
-							return orig(self, table.unpack(args))
-						end
-					end
-				end
-			elseif m == "FindPartOnRay" or m == "FindPartOnRayWithIgnoreList" then
-				local args = { ... }
-				if typeof(args[1]) == "Ray" then
-					local ray = args[1]
-					if not isMovementOrCameraRay(ray.Origin, ray.Direction) then
-						local dir = bestTargetPos - ray.Origin
-						if dir.Magnitude > 0.05 then
-							args[1] = Ray.new(ray.Origin, dir.Unit * math.min(dir.Magnitude + 20, S.Aim.Range))
-							return orig(self, table.unpack(args))
-						end
-					end
-				end
-			end
-			return orig(self, ...)
-		end)
-	end)
-	hookReady = ok
-	return ok
-end
-
 -- ============================================================
--- 4. CAMERA SHAKE SUPPRESSION
+-- 4. FULL CAMERA SHAKE KILLER (ONLY ACTIVE WHEN TOGGLED ON)
 -- ============================================================
-local function stopCameraShake()
-	if not S.Visual.NoShake then return end
+local lastCleanCamCF = nil
+local lastCamPos = nil
+local lastShakeDelta = Vector3.zero
+
+local function suppressCameraShake()
+	if not S.Visual.NoShake then
+		lastCleanCamCF = nil
+		lastCamPos = nil
+		lastShakeDelta = Vector3.zero
+		return
+	end
+
 	local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-	if hum and hum.CameraOffset.Magnitude > 0 then
+	if hum and hum.CameraOffset ~= Vector3.zero then
 		hum.CameraOffset = Vector3.zero
 	end
+
+	if not camera or S.PvP.Camlock then return end
+
+	local curCF = camera.CFrame
+	local curPos = curCF.Position
+	if lastCleanCamCF and lastCamPos then
+		local posMove = (curPos - lastCamPos).Magnitude
+		-- Rapid sub-stud high-frequency jitter while character/camera isn't dashing/moving far
+		if posMove < 0.35 then
+			local _, _, roll = curCF:ToOrientation()
+			if math.abs(roll) > 0.015 then
+				local _, yaw, pitch = curCF:ToOrientation()
+				camera.CFrame = CFrame.new(curPos) * CFrame.fromOrientation(pitch, yaw, 0)
+			end
+		end
+	end
+	lastCamPos = curPos
+	lastCleanCamCF = camera.CFrame
 end
 
 -- ============================================================
@@ -854,7 +856,6 @@ end
 
 makeDrag(AimFloat, function()
 	S.Aim.Enabled = not S.Aim.Enabled
-	if S.Aim.Enabled then installSilentAimHook() end
 	maybeSave()
 	refreshFloats()
 	toast("Aimbot", S.Aim.Enabled and "ON" or "OFF", 1.1)
@@ -916,7 +917,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Combat & Cam Fix"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Buso, Shake & Aim Fix"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1229,9 +1230,9 @@ end
 
 do
 	local c0 = card(Pages.Aimbot, "Aimbot")
-	local _, aSync = toggle(c0, "Aimbot", "Keeps movement, jump & camera normal", S.Aim.Enabled, function(v)
+	local _, aSync = toggle(c0, "Aimbot", "Tracks target cleanly without locking cam/jump/dash", S.Aim.Enabled, function(v)
 		S.Aim.Enabled = v
-		if v then installSilentAimHook() end
+		if not v then bestTargetModel, bestTargetPos = nil, nil end
 		refreshFloats()
 	end)
 	syncAimUI = aSync
@@ -1272,11 +1273,16 @@ do
 	slider(c1, "Smoothness", 5, 100, math.floor((S.PvP.Smooth or 0.35) * 100 + 0.5), 5, function(v) S.PvP.Smooth = v / 100 end)
 	toggle(c1, "Fast Attack", "Auto-activate equipped tool", S.PvP.FastAttack, function(v) S.PvP.FastAttack = v end)
 	slider(c1, "Attack Delay (ms)", 90, 500, math.floor((S.PvP.AttackDelay or 0.16) * 1000 + 0.5), 10, function(v) S.PvP.AttackDelay = v / 1000 end)
-	toggle(c1, "Auto Buso", "Only enables Buso when toggled ON", S.PvP.AutoBuso, function(v)
+	toggle(c1, "Auto Buso", "Turns Buso ON only when inactive", S.PvP.AutoBuso, function(v)
 		S.PvP.AutoBuso = v
 		if v then
+			busoWasActive = isBusoActive()
+			ensureBusoOn()
+		elseif busoWasActive and isBusoActive() then
+			-- Turn Buso back off cleanly when user toggles Auto Buso OFF
 			local cf = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
 			if cf then pcall(function() cf:InvokeServer("Buso") end) end
+			busoWasActive = false
 		end
 	end)
 	toggle(c1, "Auto Ken", "Keep Observation active", S.PvP.AutoKen, function(v) S.PvP.AutoKen = v end)
@@ -1307,10 +1313,9 @@ do
 			local now = os.clock()
 			local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
-				if S.PvP.AutoBuso == true and now - tBuso >= 8 then
+				if S.PvP.AutoBuso == true and now - tBuso >= 6 then
 					tBuso = now
-					local cf = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
-					if cf then pcall(function() cf:InvokeServer("Buso") end) end
+					ensureBusoOn()
 				end
 				if S.PvP.AutoKen == true and now - tKen >= 6 then
 					tKen = now
@@ -1546,7 +1551,10 @@ do
 	local _, hSync = toggle(c1, "FPS & Ping HUD", nil, S.Visual.StatsHUD, function(v) S.Visual.StatsHUD = v; HudFrame.Visible = v end)
 	syncHudUI = hSync
 	toggle(c1, "Clean Camera", "Keep FOV steady & disable blur/DOF", S.Visual.CleanCam, function(v) S.Visual.CleanCam = v end)
-	toggle(c1, "Stop Camera Shake", "Zeroes camera shake offset continuously", S.Visual.NoShake, function(v) S.Visual.NoShake = v; stopCameraShake() end)
+	toggle(c1, "Stop Camera Shake", "Turns camera shake off when toggled ON", S.Visual.NoShake, function(v)
+		S.Visual.NoShake = v
+		suppressCameraShake()
+	end)
 	toggle(c1, "Mute Background Music", "Mute BGM/ambience sounds", S.Visual.MuteMusic, function(v)
 		S.Visual.MuteMusic = v
 		for _, s in ipairs(SoundService:GetDescendants()) do
@@ -1576,7 +1584,7 @@ do
 			else
 				for m in pairs(espMap) do dropEsp(m) end
 			end
-			if S.Visual.NoShake then stopCameraShake() end
+			if S.Visual.NoShake then suppressCameraShake() end
 			task.wait(0.45)
 		end
 	end)
@@ -1650,7 +1658,7 @@ end
 pcall(function()
 	RunService:BindToRenderStep("MMHub_AntiShake", Enum.RenderPriority.Camera.Value + 1, function()
 		if not Running then return end
-		if S.Visual.NoShake then stopCameraShake() end
+		if S.Visual.NoShake then suppressCameraShake() end
 	end)
 end)
 
@@ -1672,7 +1680,7 @@ on(RunService.RenderStepped:Connect(function()
 	end
 
 	if S.Visual.NoShake then
-		stopCameraShake()
+		suppressCameraShake()
 	end
 
 	if S.Visual.CleanCam and camera and baseFOV > 0 and math.abs(camera.FieldOfView - baseFOV) > 0.2 then
@@ -1801,8 +1809,7 @@ if lp then
 end
 
 applyTheme(S.Theme)
-if S.Aim.Enabled then installSilentAimHook() end
-if S.Visual.NoShake then stopCameraShake() end
+if S.Visual.NoShake then suppressCameraShake() end
 refreshFloats()
 openTab("Home")
 maybeSave()
