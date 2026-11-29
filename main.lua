@@ -1,5 +1,5 @@
 --[[
-    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru
+    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Auto Save
 ]]
 
 local Players = game:GetService("Players")
@@ -12,13 +12,15 @@ local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
 local ContentProvider = game:GetService("ContentProvider")
 local Stats = game:GetService("Stats")
+local HttpService = game:GetService("HttpService")
 
 local APP_TITLE = "M_M HUB"
-local APP_VERSION = "v4.1"
+local APP_VERSION = "v4.2"
 local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local GITHUB_REPO_RAW = "https://raw.githubusercontent.com/instagramusa/D/main"
+local CONFIG_FILE_PATH = "MMHub/config_v4.json"
 
 local FONT_ORDER = { "Gotham", "GothamBold", "GothamBlack", "SourceSans", "Code" }
 local CurrentFontName = "Gotham"
@@ -61,7 +63,7 @@ local function ConnectButton(button, callback)
 
     pcall(function()
         button.InputEnded:Connect(function(input)
-            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and touchStartPos then
+            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType.MouseButton1) and touchStartPos then
                 local dist = (input.Position - touchStartPos).Magnitude
                 touchStartPos = nil
                 if dist < 14 then
@@ -894,7 +896,7 @@ function FastAttackEngine.disable()
 end
 
 -- ============================================================
--- AIMBOT CORE, BLACKLIST, FOV, PLAYER AIMBOT, NPC AIMBOT & TRACERS
+-- AIMBOT CORE, GUN M1 AIMBOT, BLACKLIST, FOV, PLAYER AIMBOT, NPC AIMBOT & TRACERS
 -- ============================================================
 local AimbotCore = (function()
     local LocalPlayer = Players.LocalPlayer
@@ -903,6 +905,7 @@ local AimbotCore = (function()
     local Core = {
         PlayerAimEnabled = false,
         NPCAimEnabled = false,
+        GunM1AimEnabled = false,
         TeamCheck = false,
 
         AimMode = "360",
@@ -912,6 +915,14 @@ local AimbotCore = (function()
         MaxRange = 1000,
         PredictionEnabled = true,
         PredictionAmount = 0.12,
+
+        -- Anti-flicker stabilization for NPC & Player targets
+        TargetStickTime = 0.45,
+        LockNPCWhenActive = true,
+        StickyPart = nil,
+        StickyCharacter = nil,
+        StickyIsPlayer = false,
+        StickyUntil = 0,
 
         FOV = {
             Visible = false,
@@ -976,16 +987,15 @@ local AimbotCore = (function()
 
     function Core.getToolCategory(tool)
         if not tool or not tool:IsA("Tool") then return "Melee" end
-        pcall(function()
-            local tip = string.lower(tool.ToolTip or "")
-            if string.find(tip, "melee") then return "Melee" end
-            if string.find(tip, "sword") then return "Sword" end
-            if string.find(tip, "fruit") then return "Fruit" end
-            if string.find(tip, "gun") then return "Gun" end
-        end)
-        local name = string.lower(tool.Name)
+        local tipLower = ""
+        pcall(function() tipLower = string.lower(tool.ToolTip or "") end)
+        if string.find(tipLower, "melee") then return "Melee" end
+        if string.find(tipLower, "sword") then return "Sword" end
+        if string.find(tipLower, "fruit") then return "Fruit" end
+        if string.find(tipLower, "gun") then return "Gun" end
 
-        local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow" }
+        local name = string.lower(tool.Name)
+        local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow", "flintlock", "pistol" }
         for _, g in ipairs(gunNames) do
             if string.find(name, g) then return "Gun" end
         end
@@ -1000,6 +1010,14 @@ local AimbotCore = (function()
         end
 
         return "Sword"
+    end
+
+    function Core.isHoldingGun()
+        local char = LocalPlayer and LocalPlayer.Character
+        local tool = (char and char:FindFirstChildOfClass("Tool")) or Core.CurrentTool
+        if not tool or not tool:IsA("Tool") then return false end
+        if char and not tool:IsDescendantOf(char) then return false end
+        return Core.getToolCategory(tool) == "Gun"
     end
 
     function Core.isKeyBlacklisted(category, key)
@@ -1339,7 +1357,7 @@ local AimbotCore = (function()
     function Core.faceTarget(targetPos)
         if not targetPos then return end
         local now = os.clock()
-        if (now - lastFaceTargetTick) < 0.1 then return end
+        if (now - lastFaceTargetTick) < 0.08 then return end
         lastFaceTargetTick = now
         pcall(function()
             local char = LocalPlayer and LocalPlayer.Character
@@ -1357,11 +1375,63 @@ local AimbotCore = (function()
         end)
     end
 
+    function Core.triggerGunM1Aim()
+        if not IsScriptRunning or not Core.GunM1AimEnabled then return end
+        if not Core.isHoldingGun() then return end
+
+        local char = LocalPlayer and LocalPlayer.Character
+        local lpHRP = char and getHRP(char)
+        if not lpHRP then return end
+
+        local part = Core.CurrentTargetPart
+        local charTarget = Core.CurrentTargetCharacter
+        local isPlr = Core.CurrentTargetIsPlayer
+
+        if not part or not charTarget or not isAlive(charTarget) then
+            if Core.NPCAimEnabled then
+                part, _, charTarget = resolveNPCTarget(lpHRP)
+                isPlr = false
+            end
+            if (not part or not charTarget) and Core.PlayerAimEnabled then
+                part, _, charTarget = resolvePlayerTarget(lpHRP)
+                isPlr = true
+            end
+        end
+
+        if not part or not charTarget then return end
+
+        local aimPos = Core.predictPosition(part) or part.Position
+        Core.CurrentTargetPart = part
+        Core.CurrentTargetRawPosition = part.Position
+        Core.CurrentTargetPosition = aimPos
+        Core.CurrentTargetCharacter = charTarget
+        Core.CurrentTargetIsPlayer = isPlr
+        _G.DarlingSilentAimTarget = part
+        _G.currentSilentAimTarget = part
+
+        Core.faceTarget(aimPos)
+
+        pcall(function()
+            local mods = ReplicatedStorage:FindFirstChild("Modules")
+            local net = mods and mods:FindFirstChild("Net")
+            local shootEvent = net and net:FindFirstChild("RE/ShootGunEvent")
+            local tool = char and char:FindFirstChildOfClass("Tool")
+            if tool then
+                if tool:GetAttribute("LocalOverheat") then tool:SetAttribute("LocalOverheat", 0) end
+                if shootEvent then
+                    shootEvent:FireServer(aimPos, { part })
+                else
+                    tool:Activate()
+                end
+            end
+        end)
+    end
+
     function Core.setCurrentSkillKey(key)
         Core.CurrentSkillKey = key
         Core.LastSkillTime = os.clock()
 
-        if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+        if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.GunM1AimEnabled) and Core.CurrentTargetPart then
             local targetPart = Core.CurrentTargetPart
             if targetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
                 task.spawn(function() Core.faceTarget(targetPart.Position) end)
@@ -1391,6 +1461,16 @@ local AimbotCore = (function()
         Core.IsHooked = true
 
         local mouse = LocalPlayer and LocalPlayer:GetMouse()
+        if mouse then
+            pcall(function()
+                mouse.Button1Down:Connect(function()
+                    if IsScriptRunning and Core.GunM1AimEnabled and Core.isHoldingGun() then
+                        Core.triggerGunM1Aim()
+                    end
+                end)
+            end)
+        end
+
         if mouse and hookmetamethod and newcclosure then
             pcall(function()
                 local oldIndex
@@ -1401,8 +1481,9 @@ local AimbotCore = (function()
                     if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
                         return oldIndex(self, key)
                     end
+                    local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
                     local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
                         local activeKey = Core.CurrentSkillKey
                         if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
                             return oldIndex(self, key)
@@ -1459,13 +1540,14 @@ local AimbotCore = (function()
                         isBlacklisted = true
                     end
 
-                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+                    local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
+                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or gunActive) and Core.CurrentTargetPart then
                         local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
                         local targetPos = (isSword and Core.CurrentTargetRawPosition) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
                         if targetPos then
                             if method == "FireServer" or method == "InvokeServer" then
                                 local sName = tostring(self)
-                                if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
+                                if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" or sName == "RE/ShootGunEvent" then
                                     for i, v in ipairs(args) do
                                         if typeof(v) == "Vector3" then
                                             args[i] = targetPos
@@ -1486,7 +1568,7 @@ local AimbotCore = (function()
     end
 
     local lastTargetScanTick = 0
-    local TARGET_SCAN_INTERVAL = 0.08
+    local TARGET_SCAN_INTERVAL = 0.14
 
     local function isCurrentTargetValid(targetPart, targetChar, lpHRP, maxRange)
         if not targetPart or not targetPart.Parent or not targetChar or not targetChar.Parent then
@@ -1496,10 +1578,17 @@ local AimbotCore = (function()
         if not hum or hum.Health <= 0 then
             return false
         end
-        if (targetPart.Position - lpHRP.Position).Magnitude > (maxRange + 50) then
+        if (targetPart.Position - lpHRP.Position).Magnitude > (maxRange + 65) then
             return false
         end
         return true
+    end
+
+    local function clearStickyTarget()
+        Core.StickyPart = nil
+        Core.StickyCharacter = nil
+        Core.StickyIsPlayer = false
+        Core.StickyUntil = 0
     end
 
     local function updateTargetCycle()
@@ -1508,8 +1597,10 @@ local AimbotCore = (function()
             Camera = Workspace.CurrentCamera or Camera
             local char = LocalPlayer and LocalPlayer.Character
             local lpHRP = char and getHRP(char)
+            local gunActive = Core.GunM1AimEnabled and Core.isHoldingGun()
 
-            if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
+            if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled and not gunActive) then
+                clearStickyTarget()
                 Core.CurrentTargetPart = nil
                 Core.CurrentTargetRawPosition = nil
                 Core.CurrentTargetPosition = nil
@@ -1520,6 +1611,23 @@ local AimbotCore = (function()
             local aimCfg = getSettingsAim()
             local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
             local now = os.clock()
+
+            -- Keep sticky target locked while alive, in range, and within stick window (especially for NPCs)
+            if Core.StickyPart and isCurrentTargetValid(Core.StickyPart, Core.StickyCharacter, lpHRP, maxRange) then
+                local withinWindow = now < Core.StickyUntil or (Core.LockNPCWhenActive and not Core.StickyIsPlayer)
+                if withinWindow then
+                    Core.CurrentTargetPart = Core.StickyPart
+                    Core.CurrentTargetRawPosition = Core.StickyPart.Position
+                    Core.CurrentTargetPosition = Core.predictPosition(Core.StickyPart)
+                    Core.CurrentTargetCharacter = Core.StickyCharacter
+                    Core.CurrentTargetIsPlayer = Core.StickyIsPlayer
+                    _G.DarlingSilentAimTarget = Core.StickyPart
+                    _G.currentSilentAimTarget = Core.StickyPart
+                    return
+                end
+            else
+                clearStickyTarget()
+            end
 
             if Core.CurrentTargetPart and isCurrentTargetValid(Core.CurrentTargetPart, Core.CurrentTargetCharacter, lpHRP, maxRange) then
                 if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) then
@@ -1532,22 +1640,37 @@ local AimbotCore = (function()
             end
 
             lastTargetScanTick = now
-            local targetPart, predictedPos, targetChar = nil, nil, nil
+            local targetPart, predictedPos, targetChar, isPlr = nil, nil, nil, false
 
             if Core.PlayerAimEnabled then
                 targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
-                if targetPart then Core.CurrentTargetIsPlayer = true end
+                if targetPart then isPlr = true end
             end
 
-            if not targetPart and Core.NPCAimEnabled then
+            if not targetPart and (Core.NPCAimEnabled or gunActive) then
                 targetPart, predictedPos, targetChar = resolveNPCTarget(lpHRP)
-                if targetPart then Core.CurrentTargetIsPlayer = false end
+                if targetPart then isPlr = false end
+            end
+
+            if not targetPart and gunActive and Core.PlayerAimEnabled then
+                targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
+                if targetPart then isPlr = true end
+            end
+
+            if targetPart and targetChar then
+                Core.StickyPart = targetPart
+                Core.StickyCharacter = targetChar
+                Core.StickyIsPlayer = isPlr
+                Core.StickyUntil = now + (tonumber(Core.TargetStickTime) or 0.45)
+            else
+                clearStickyTarget()
             end
 
             Core.CurrentTargetPart = targetPart
             Core.CurrentTargetRawPosition = targetPart and targetPart.Position or nil
             Core.CurrentTargetPosition = predictedPos
             Core.CurrentTargetCharacter = targetChar
+            Core.CurrentTargetIsPlayer = isPlr
             _G.DarlingSilentAimTarget = targetPart
             _G.currentSilentAimTarget = targetPart
         end)
@@ -1561,12 +1684,14 @@ local AimbotCore = (function()
     end
 
     function Core.stopLoop()
-        if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer then return end
+        local gunActive = Core.GunM1AimEnabled
+        if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer or gunActive then return end
         if Core.RenderConnection then
             Core.RenderConnection:Disconnect()
             Core.RenderConnection = nil
         end
         lastTargetScanTick = 0
+        clearStickyTarget()
         Core.CurrentTargetPart = nil
         Core.CurrentTargetRawPosition = nil
         Core.CurrentTargetPosition = nil
@@ -1604,7 +1729,12 @@ local AimbotCore = (function()
 
     if UserInputService and UserInputService.InputBegan then
         UserInputService.InputBegan:Connect(function(input, processed)
-            if processed then return end
+            if processed or not IsScriptRunning then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                if Core.GunM1AimEnabled and Core.isHoldingGun() then
+                    Core.triggerGunM1Aim()
+                end
+            end
             local keyMap = {
                 [Enum.KeyCode.Z] = "Z",
                 [Enum.KeyCode.X] = "X",
@@ -1654,7 +1784,7 @@ local PlayerAimbotModule = (function()
     end
     function PlayerAimbot.disable()
         AimbotCore.PlayerAimEnabled = false
-        if not AimbotCore.NPCAimEnabled and not AimbotCore.LockPlayer then
+        if not AimbotCore.NPCAimEnabled and not AimbotCore.LockPlayer and not AimbotCore.GunM1AimEnabled then
             _G.currentSilentAimTarget = nil
             _G.DarlingSilentAimTarget = nil
         end
@@ -1710,7 +1840,7 @@ local NPCAimbotModule = (function()
     end
     function NPCAimbot.disable()
         AimbotCore.NPCAimEnabled = false
-        if not AimbotCore.PlayerAimEnabled and not AimbotCore.LockPlayer then
+        if not AimbotCore.PlayerAimEnabled and not AimbotCore.LockPlayer and not AimbotCore.GunM1AimEnabled then
             _G.currentSilentAimTarget = nil
             _G.DarlingSilentAimTarget = nil
         end
@@ -1725,6 +1855,24 @@ local NPCAimbotModule = (function()
         end
     end
     return NPCAimbot
+end)()
+
+local GunM1AimbotModule = (function()
+    local GunM1 = {}
+    function GunM1.enable()
+        AimbotCore.GunM1AimEnabled = true
+        AimbotCore.startLoop()
+        return true
+    end
+    function GunM1.disable()
+        AimbotCore.GunM1AimEnabled = false
+        if not AimbotCore.PlayerAimEnabled and not AimbotCore.NPCAimEnabled and not AimbotCore.LockPlayer then
+            _G.currentSilentAimTarget = nil
+            _G.DarlingSilentAimTarget = nil
+        end
+        AimbotCore.stopLoop()
+    end
+    return GunM1
 end)()
 
 local FOVModule = (function()
@@ -2560,6 +2708,8 @@ end)()
 -- ============================================================
 local exGetCustomAsset = getcustomasset or getsynasset or (syn and syn.get_custom_asset)
 local exIsFile = isfile or is_file or (syn and syn.isfile)
+local exWriteFile = writefile or write_file or (syn and syn.writefile)
+local exMakeFolder = makefolder or make_folder or (syn and syn.makefolder)
 local exRequest = request or http_request or (syn and syn.request) or (http and http.request)
 
 local function SafeHttpGet(url)
@@ -2606,6 +2756,7 @@ local LoadedModules = {
     ["modules/combat/blacklist.lua"] = BlacklistModule,
     ["modules/combat/player_aimbot.lua"] = PlayerAimbotModule,
     ["modules/combat/npc_aimbot.lua"] = NPCAimbotModule,
+    ["modules/combat/gun_m1_aimbot.lua"] = GunM1AimbotModule,
     ["modules/combat/fov.lua"] = FOVModule,
     ["modules/combat/tracers.lua"] = TracersModule,
     ["modules/esp/pvp_esp.lua"] = ESPModule,
@@ -2648,6 +2799,7 @@ _G.MMHub = {
     Blacklist = BlacklistModule,
     PlayerAimbot = PlayerAimbotModule,
     NPCAimbot = NPCAimbotModule,
+    GunM1Aimbot = GunM1AimbotModule,
     FOV = FOVModule,
     Tracers = TracersModule,
     ESP = ESPModule,
@@ -2682,6 +2834,7 @@ local WINDUI_LUCIDE_FALLBACK = {
     Soru     = "rbxassetid://130551565616516",
     Esp      = "rbxassetid://100033680381365",
     Config   = "rbxassetid://85538382643347",
+    AutoSave = "rbxassetid://85538382643347",
     Themes   = "rbxassetid://86350350950064",
 }
 
@@ -2753,6 +2906,98 @@ local function triggerUIOpen()
             Notify(APP_TITLE, "Version " .. APP_VERSION .. " loaded and ready.")
         end
     end
+end
+
+-- ============================================================
+-- AUTO SAVE SYSTEM
+-- ============================================================
+local AutoSaveState = {
+    Enabled = true,
+    LoadOnStart = true,
+    SaveVisuals = true,
+    SaveCombatSoru = true,
+    LastSavedText = "Last Save: Never",
+}
+local AutoSaveStatusLabel = nil
+local SaveConfigNow = nil
+local LoadConfigNow = nil
+local ClearConfigNow = nil
+
+local function setAutoSaveStatus(text)
+    AutoSaveState.LastSavedText = text
+    if AutoSaveStatusLabel and AutoSaveStatusLabel.Parent then
+        AutoSaveStatusLabel.Text = text
+    end
+end
+
+SaveConfigNow = function(silent)
+    if suspendSave then return false end
+    local payload = {
+        AutoSave = {
+            Enabled = AutoSaveState.Enabled,
+            LoadOnStart = AutoSaveState.LoadOnStart,
+            SaveVisuals = AutoSaveState.SaveVisuals,
+            SaveCombatSoru = AutoSaveState.SaveCombatSoru,
+        },
+        Visuals = AutoSaveState.SaveVisuals and {
+            Theme = CurrentThemeName,
+            Font = CurrentFontName,
+            WallpaperIdx = currentBgIdx,
+            MotionMode = LiveWallpaperMode,
+            MotionSpeed = LiveWallpaperSpeed,
+        } or nil,
+        CombatSoru = AutoSaveState.SaveCombatSoru and {
+            AimMode = AimbotCore.AimMode,
+            Priority = AimbotCore.TargetPriority,
+            Hitbox = AimbotCore.TargetHitbox,
+            MaxRange = AimbotCore.MaxRange,
+            Prediction = AimbotCore.PredictionEnabled,
+            PredictionAmount = AimbotCore.PredictionAmount,
+            TeamCheck = AimbotCore.TeamCheck,
+            StickTime = AimbotCore.TargetStickTime,
+            LockNPCWhenActive = AimbotCore.LockNPCWhenActive,
+            SoruTargetMode = SoruController.TargetMode,
+            SoruSelectedPlayer = SoruController.SelectedPlayer,
+            SoruMaxDistance = SoruController.MaxDistance,
+            SoruWeapon = SoruController.SkillWeapon,
+            SoruKey = SoruController.SkillKey,
+            SoruDelay = SoruController.SkillDelay,
+        } or nil,
+    }
+
+    local encoded = nil
+    pcall(function() encoded = HttpService:JSONEncode(payload) end)
+    if not encoded then return false end
+
+    if exWriteFile then
+        pcall(function()
+            if exMakeFolder and exIsFile then
+                local okDir, existsDir = pcall(exIsFile, "MMHub")
+                if not okDir or not existsDir then
+                    pcall(exMakeFolder, "MMHub")
+                end
+            end
+            exWriteFile(CONFIG_FILE_PATH, encoded)
+        end)
+    end
+
+    pcall(function()
+        if getgenv then
+            getgenv()._MMHub_SavedConfig = encoded
+        end
+    end)
+
+    local stamp = os.date("%H:%M:%S")
+    setAutoSaveStatus("Last Save: " .. tostring(stamp))
+    if not silent and Notify then
+        Notify("Auto Save", "Configuration saved (" .. tostring(stamp) .. ")")
+    end
+    return true
+end
+
+TriggerAutoSave = function()
+    if suspendSave or not AutoSaveState.Enabled then return end
+    SaveConfigNow(true)
 end
 
 -- ============================================================
@@ -3356,6 +3601,7 @@ local function fullCloseUI()
     FastAttackEngine.disable()
     PlayerAimbotModule.disable()
     NPCAimbotModule.disable()
+    GunM1AimbotModule.disable()
     FOVModule.disable()
     TracersModule.disable()
     ESPModule.disable()
@@ -3405,7 +3651,7 @@ BottomDock.ZIndex = 15
 BottomDock.BorderSizePixel = 0
 BottomDock.ScrollBarThickness = 0
 BottomDock.AutomaticCanvasSize = Enum.AutomaticSize.Y
-BottomDock.CanvasSize = UDim2.new(0, 0, 0, 240)
+BottomDock.CanvasSize = UDim2.new(0, 0, 0, 260)
 BottomDock.Active = true
 Instance.new("UICorner", BottomDock).CornerRadius = UDim.new(0, 14)
 table.insert(GlassFrames, BottomDock)
@@ -3435,24 +3681,26 @@ local DockButtons = {}
 local TabOrderCounter = 0
 
 local TABS_MANIFEST = {
-    { id = "Home",   name = "Home" },
-    { id = "Aimbot", name = "Aimbot" },
-    { id = "PvP",    name = "PvP" },
-    { id = "Macro",  name = "Macro" },
-    { id = "Soru",   name = "Soru" },
-    { id = "Esp",    name = "Visuals" },
-    { id = "Config", name = "Tweaks" },
-    { id = "Themes", name = "Themes" },
+    { id = "Home",     name = "Home" },
+    { id = "Aimbot",   name = "Aimbot" },
+    { id = "PvP",      name = "PvP" },
+    { id = "Macro",    name = "Macro" },
+    { id = "Soru",     name = "Soru" },
+    { id = "Esp",      name = "Visuals" },
+    { id = "Config",   name = "Tweaks" },
+    { id = "AutoSave", name = "Auto Save" },
+    { id = "Themes",   name = "Themes" },
 }
 
 local TAB_MIN_CANVAS = {
     Home = 950,
-    Aimbot = 1450,
+    Aimbot = 1650,
     PvP = 1200,
     Macro = 800,
     Soru = 1100,
     Esp = 1150,
     Config = 1100,
+    AutoSave = 950,
     Themes = 1550,
 }
 
@@ -3848,7 +4096,7 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
     RegisterThemeFill(fill)
 
-    local function updateValue(inputX)
+    local function updateValue(inputX, commitSave)
         local absPos = track.AbsolutePosition.X
         local absSize = track.AbsoluteSize.X
         if absSize <= 0 then return end
@@ -3858,28 +4106,39 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
         fill.Size = UDim2.new((currentVal - minVal) / (maxVal - minVal), 0, 1, 0)
         vLbl.Text = tostring(currentVal)
         if callback then pcall(callback, currentVal) end
+        if commitSave and not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end
 
     local sliding = false
     track.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             sliding = true
-            updateValue(input.Position.X)
+            updateValue(input.Position.X, false)
         end
     end)
     UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sliding = false
+            if sliding then
+                sliding = false
+                if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
+            end
         end
     end)
     UserInputService.InputChanged:Connect(function(input)
         if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            updateValue(input.Position.X)
+            updateValue(input.Position.X, false)
         end
     end)
 
     UpdateCardGeometry(parentCard)
-    return container
+    return {
+        SetValue = function(nextVal)
+            currentVal = math.clamp(tonumber(nextVal) or minVal, minVal, maxVal)
+            fill.Size = UDim2.new((currentVal - minVal) / (maxVal - minVal), 0, 1, 0)
+            vLbl.Text = tostring(currentVal)
+            if callback then pcall(callback, currentVal) end
+        end
+    }
 end
 
 local function AddChoice(parentCard, label, values, defaultIndex, callback)
@@ -3940,12 +4199,24 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
         index = (index % #values) + 1
         refresh()
         if callback then callback(values[index], index) end
+        if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end)
     UpdateCardGeometry(parentCard)
     return {
-        SetIndex = function(newIdx)
+        SetIndex = function(newIdx, runCb)
             index = math.clamp(tonumber(newIdx) or 1, 1, #values)
             refresh()
+            if runCb and callback then pcall(callback, values[index], index) end
+        end,
+        SetValue = function(valStr, runCb)
+            for i, v in ipairs(values) do
+                if tostring(v) == tostring(valStr) then
+                    index = i
+                    refresh()
+                    if runCb and callback then pcall(callback, values[index], index) end
+                    return
+                end
+            end
         end
     }
 end
@@ -4001,11 +4272,18 @@ local function AddInput(parentCard, titleText, placeholderText, defaultVal, call
     pcall(function()
         tb.FocusLost:Connect(function(enterPressed)
             if callback then callback(tb.Text, enterPressed) end
+            if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
         end)
     end)
 
     UpdateCardGeometry(parentCard)
-    return { GetText = function() return tb.Text end }
+    return {
+        GetText = function() return tb.Text end,
+        SetText = function(nextText, runCb)
+            tb.Text = tostring(nextText or "")
+            if runCb and callback then pcall(callback, tb.Text, false) end
+        end
+    }
 end
 
 local WallpaperListeners = {}
@@ -4020,6 +4298,7 @@ local function SetWallpaper(index, button)
     if selectedWallpaper.id == "" then
         WallpaperImage.Image = ""
         WallpaperImage.ImageTransparency = 1
+        if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
         return
     end
 
@@ -4033,6 +4312,7 @@ local function SetWallpaper(index, button)
             pcall(function() ContentProvider:PreloadAsync({ WallpaperImage }) end)
         end
     end)
+    if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
 end
 
 local function ApplyCustomWallpaper(input)
@@ -4058,6 +4338,7 @@ end
 -- ============================================================
 -- TABS
 -- ============================================================
+local BoundControls = {}
 
 -- 1. HOME TAB
 local HomePage = Pages["Home"]
@@ -4128,9 +4409,10 @@ pcall(function()
     AddToggle(quickCard, "Fast Attack", "Rapid weapon hit bursts", false, function(state)
         if state then FastAttackEngine.enable() else FastAttackEngine.disable() end
     end)
-    AddToggle(quickCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
+    local homePlayerAimToggle = AddToggle(quickCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
         if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
     end)
+    BoundControls.PlayerAimToggle = homePlayerAimToggle
 
     local wpHomeCard = CreateCard(HomePage, "Wallpaper")
     local wpNamesListHome = {}
@@ -4140,9 +4422,11 @@ pcall(function()
     local wpHomeChoice = AddChoice(wpHomeCard, "Wallpaper", wpNamesListHome, currentBgIdx, function(_, idx)
         SetWallpaper(idx)
     end)
-    AddChoice(wpHomeCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
+    BoundControls.WallpaperChoice = wpHomeChoice
+    local homeMotionChoice = AddChoice(wpHomeCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
         LiveWallpaperMode = val
     end)
+    BoundControls.MotionChoice = homeMotionChoice
     RegisterWallpaperListener(function(idx)
         if wpHomeChoice then wpHomeChoice.SetIndex(idx) end
     end)
@@ -4212,12 +4496,30 @@ end)
 -- 2. AIMBOT TAB
 local AimbotPage = Pages["Aimbot"]
 pcall(function()
-    local aimCard = CreateCard(AimbotPage, "Silent Aim")
-    AddToggle(aimCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
+    local aimCard = CreateCard(AimbotPage, "Silent Aim & Gun M1")
+    local pAimToggle = AddToggle(aimCard, "Player Silent Aim", "Redirect skills toward enemy players", false, function(state)
         if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
     end)
-    AddToggle(aimCard, "NPC Silent Aim", "Redirect skills toward mobs and bosses", false, function(state)
+    BoundControls.PlayerAimToggle = pAimToggle
+
+    local nAimToggle = AddToggle(aimCard, "NPC Silent Aim", "Redirect skills toward mobs and bosses", false, function(state)
         if state then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
+    end)
+    BoundControls.NPCAimToggle = nAimToggle
+
+    local gunM1Toggle = AddToggle(aimCard, "Gun M1 Aimbot", "Snap and aim gun M1 shots toward active target", false, function(state)
+        if state then
+            GunM1AimbotModule.enable()
+            Notify("Gun M1 Aimbot", "Enabled for Gun tools")
+        else
+            GunM1AimbotModule.disable()
+            Notify("Gun M1 Aimbot", "Disabled")
+        end
+    end)
+    BoundControls.GunM1AimToggle = gunM1Toggle
+
+    AddToggle(aimCard, "Lock NPC Target", "Prevent rapid switching between nearby NPCs", true, function(state)
+        AimbotCore.LockNPCWhenActive = (state == true)
     end)
     AddToggle(aimCard, "Show FOV Circle", "Display aim boundary circle when Aim Mode is FOV", false, function(state)
         if state then FOVModule.enable() else FOVModule.disable() end
@@ -4231,22 +4533,25 @@ pcall(function()
     AddToggle(aimCard, "Team Check", "Ignore same-team players", false, function(state)
         PlayerAimbotModule.setTeamCheck(state)
     end)
-    AddChoice(aimCard, "Target Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(val)
+    BoundControls.PriorityChoice = AddChoice(aimCard, "Target Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(val)
         PlayerAimbotModule.setPriority(val)
     end)
-    AddChoice(aimCard, "Aim Mode", { "360", "FOV", "180" }, 1, function(val)
+    BoundControls.AimModeChoice = AddChoice(aimCard, "Aim Mode", { "360", "FOV", "180" }, 1, function(val)
         PlayerAimbotModule.setAimMode(val)
     end)
-    AddChoice(aimCard, "Target Hitbox", { "HumanoidRootPart", "Head", "UpperTorso" }, 1, function(val)
+    BoundControls.HitboxChoice = AddChoice(aimCard, "Target Hitbox", { "HumanoidRootPart", "Head", "UpperTorso" }, 1, function(val)
         PlayerAimbotModule.setHitbox(val)
     end)
-    AddSlider(aimCard, "Max Range", 100, 3000, 1000, 50, function(val)
+    BoundControls.StickTimeSlider = AddSlider(aimCard, "Target Stick Time (s)", 0.1, 1.5, 0.45, 0.05, function(val)
+        AimbotCore.TargetStickTime = val
+    end)
+    BoundControls.MaxRangeSlider = AddSlider(aimCard, "Max Range", 100, 3000, 1000, 50, function(val)
         PlayerAimbotModule.setMaxRange(val)
     end)
-    AddSlider(aimCard, "FOV Radius", 20, 600, 100, 5, function(val)
+    BoundControls.FOVRadiusSlider = AddSlider(aimCard, "FOV Radius", 20, 600, 100, 5, function(val)
         FOVModule.setRadius(val)
     end)
-    AddSlider(aimCard, "Prediction Amount", 0, 0.35, 0.12, 0.01, function(val)
+    BoundControls.PredictionSlider = AddSlider(aimCard, "Prediction Amount", 0, 0.35, 0.12, 0.01, function(val)
         PlayerAimbotModule.setPrediction(nil, val)
     end)
 end)
@@ -4292,13 +4597,13 @@ pcall(function()
         SoruController.setAimbot(state)
         Notify("Soru", "Soru Aimbot: " .. (state and "Enabled" or "Disabled"))
     end)
-    AddChoice(soruCard, "Target Mode", { "Nearest Player", "Selected Player" }, 1, function(val)
+    BoundControls.SoruTargetModeChoice = AddChoice(soruCard, "Target Mode", { "Nearest Player", "Selected Player" }, 1, function(val)
         SoruController.TargetMode = val
     end)
-    AddSlider(soruCard, "Max Distance", 100, 3000, 2000, 50, function(val)
+    BoundControls.SoruMaxDistSlider = AddSlider(soruCard, "Max Distance", 100, 3000, 2000, 50, function(val)
         SoruController.MaxDistance = val
     end)
-    AddInput(soruCard, "Selected Player Name", "Exact username (optional)", "", function(val)
+    BoundControls.SoruSelectedPlayerInput = AddInput(soruCard, "Selected Player Name", "Exact username (optional)", "", function(val)
         local trimmed = val:gsub("^%s+", ""):gsub("%s+$", "")
         SoruController.SelectedPlayer = (#trimmed > 0) and trimmed or nil
     end)
@@ -4308,13 +4613,13 @@ pcall(function()
         SoruController.setSkillCombo(state)
         Notify("Soru", "Auto Skill Combo: " .. (state and "Enabled" or "Disabled"))
     end)
-    AddChoice(comboCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, 1, function(val)
+    BoundControls.SoruWeaponChoice = AddChoice(comboCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, 1, function(val)
         SoruController.SkillWeapon = val
     end)
-    AddChoice(comboCard, "Combo Skill Key", { "Z", "X", "C", "V", "F" }, 1, function(val)
+    BoundControls.SoruKeyChoice = AddChoice(comboCard, "Combo Skill Key", { "Z", "X", "C", "V", "F" }, 1, function(val)
         SoruController.SkillKey = val
     end)
-    AddSlider(comboCard, "Combo Delay (ms)", 50, 1000, 250, 25, function(val)
+    BoundControls.SoruDelaySlider = AddSlider(comboCard, "Combo Delay (ms)", 50, 1000, 250, 25, function(val)
         SoruController.SkillDelay = val / 1000
     end)
 end)
@@ -4392,7 +4697,68 @@ pcall(function()
     end)
 end)
 
--- 8. THEMES & LIVE WALLPAPERS TAB
+-- 8. AUTO SAVE TAB
+local AutoSavePage = Pages["AutoSave"]
+pcall(function()
+    local saveCard = CreateCard(AutoSavePage, "Auto Save Settings")
+    AddToggle(saveCard, "Auto Save Enabled", "Automatically save settings when values change", AutoSaveState.Enabled, function(state)
+        AutoSaveState.Enabled = (state == true)
+        if AutoSaveState.Enabled then
+            SaveConfigNow(true)
+            Notify("Auto Save", "Auto Save enabled")
+        else
+            Notify("Auto Save", "Auto Save paused")
+        end
+    end)
+    AddToggle(saveCard, "Auto Load on Start", "Restore saved settings when script starts", AutoSaveState.LoadOnStart, function(state)
+        AutoSaveState.LoadOnStart = (state == true)
+    end)
+    AddToggle(saveCard, "Save Theme & Wallpaper", "Include theme, font, wallpaper & motion settings", AutoSaveState.SaveVisuals, function(state)
+        AutoSaveState.SaveVisuals = (state == true)
+    end)
+    AddToggle(saveCard, "Save Aim & Soru Settings", "Include aimbot, gun M1 & soru options", AutoSaveState.SaveCombatSoru, function(state)
+        AutoSaveState.SaveCombatSoru = (state == true)
+    end)
+
+    local actionsCard = CreateCard(AutoSavePage, "Config Actions")
+    AddButton(actionsCard, "Save Config Now", function()
+        SaveConfigNow(false)
+    end)
+    AddButton(actionsCard, "Load Saved Config", function()
+        if LoadConfigNow then
+            local ok = LoadConfigNow()
+            Notify("Auto Save", ok and "Saved config loaded" or "No saved config found")
+        end
+    end)
+    AddButton(actionsCard, "Clear Saved Config", function()
+        if ClearConfigNow then
+            ClearConfigNow()
+            Notify("Auto Save", "Saved configuration cleared")
+        end
+    end)
+
+    local statusRow = Instance.new("Frame", actionsCard)
+    statusRow.LayoutOrder = (CardElementCounters[actionsCard] or 0) + 1
+    statusRow.Size = UDim2.new(1, 0, 0, 24)
+    statusRow.BackgroundColor3 = Color3.fromRGB(20, 20, 34)
+    statusRow.BackgroundTransparency = 0.52
+    Instance.new("UICorner", statusRow).CornerRadius = UDim.new(0, 8)
+    CardElementCounters[actionsCard] = statusRow.LayoutOrder
+
+    AutoSaveStatusLabel = Instance.new("TextLabel", statusRow)
+    AutoSaveStatusLabel.Size = UDim2.new(1, -12, 1, 0)
+    AutoSaveStatusLabel.Position = UDim2.fromOffset(6, 0)
+    AutoSaveStatusLabel.BackgroundTransparency = 1
+    AutoSaveStatusLabel.Text = AutoSaveState.LastSavedText
+    AutoSaveStatusLabel.Font = Enum.Font.GothamBold
+    AutoSaveStatusLabel.TextSize = 8.5
+    AutoSaveStatusLabel.TextColor3 = CurrentAccent
+    AutoSaveStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    RegisterThemeText(AutoSaveStatusLabel)
+    UpdateCardGeometry(actionsCard)
+end)
+
+-- 9. THEMES & LIVE WALLPAPERS TAB
 local ThemesPage = Pages["Themes"]
 pcall(function()
     local themeCard = CreateCard(ThemesPage, "Themes")
@@ -4438,10 +4804,11 @@ pcall(function()
     UpdateCardGeometry(themeCard)
 
     local liveCard = CreateCard(ThemesPage, "Live Wallpaper Motion")
-    AddChoice(liveCard, "Motion Mode", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
+    local themeMotionChoice = AddChoice(liveCard, "Motion Mode", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
         LiveWallpaperMode = val
     end)
-    AddSlider(liveCard, "Motion Speed", 0.2, 3.0, 1.0, 0.1, function(val)
+    BoundControls.ThemeMotionChoice = themeMotionChoice
+    BoundControls.MotionSpeedSlider = AddSlider(liveCard, "Motion Speed", 0.2, 3.0, 1.0, 0.1, function(val)
         LiveWallpaperSpeed = val
     end)
 
@@ -4500,7 +4867,7 @@ pcall(function()
             if frame and frame.Parent then frame.BackgroundTransparency = transparency end
         end
     end)
-    AddChoice(vfxCard, "Typography Font", FONT_ORDER, 1, function(val)
+    BoundControls.FontChoice = AddChoice(vfxCard, "Typography Font", FONT_ORDER, 1, function(val)
         ApplyFont(val)
     end)
     AddChoice(vfxCard, "Interface Scale", { "Compact (80%)", "Standard (100%)", "Large (120%)" }, 2, function(_, index)
@@ -4525,9 +4892,139 @@ pcall(function()
     end)
 end)
 
+LoadConfigNow = function()
+    local raw = nil
+    if exIsFile then
+        local okF, exists = pcall(exIsFile, CONFIG_FILE_PATH)
+        if okF and exists and (readfile or read_file) then
+            local rf = readfile or read_file
+            pcall(function() raw = rf(CONFIG_FILE_PATH) end)
+        end
+    end
+    if not raw and getgenv then
+        pcall(function() raw = getgenv()._MMHub_SavedConfig end)
+    end
+    if type(raw) ~= "string" or #raw < 2 then return false end
+
+    local okDecode, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not okDecode or type(data) ~= "table" then return false end
+
+    suspendSave = true
+    pcall(function()
+        if type(data.AutoSave) == "table" then
+            if type(data.AutoSave.Enabled) == "boolean" then AutoSaveState.Enabled = data.AutoSave.Enabled end
+            if type(data.AutoSave.LoadOnStart) == "boolean" then AutoSaveState.LoadOnStart = data.AutoSave.LoadOnStart end
+            if type(data.AutoSave.SaveVisuals) == "boolean" then AutoSaveState.SaveVisuals = data.AutoSave.SaveVisuals end
+            if type(data.AutoSave.SaveCombatSoru) == "boolean" then AutoSaveState.SaveCombatSoru = data.AutoSave.SaveCombatSoru end
+        end
+
+        if type(data.Visuals) == "table" then
+            if type(data.Visuals.Theme) == "string" and THEMES[data.Visuals.Theme] then
+                ApplyTheme(data.Visuals.Theme)
+            end
+            if type(data.Visuals.Font) == "string" then
+                ApplyFont(data.Visuals.Font)
+                if BoundControls.FontChoice then BoundControls.FontChoice.SetValue(data.Visuals.Font, false) end
+            end
+            if type(data.Visuals.WallpaperIdx) == "number" then
+                SetWallpaper(data.Visuals.WallpaperIdx)
+            end
+            if type(data.Visuals.MotionMode) == "string" then
+                LiveWallpaperMode = data.Visuals.MotionMode
+                if BoundControls.MotionChoice then BoundControls.MotionChoice.SetValue(LiveWallpaperMode, false) end
+                if BoundControls.ThemeMotionChoice then BoundControls.ThemeMotionChoice.SetValue(LiveWallpaperMode, false) end
+            end
+            if type(data.Visuals.MotionSpeed) == "number" then
+                LiveWallpaperSpeed = data.Visuals.MotionSpeed
+                if BoundControls.MotionSpeedSlider then BoundControls.MotionSpeedSlider.SetValue(LiveWallpaperSpeed) end
+            end
+        end
+
+        if type(data.CombatSoru) == "table" then
+            local cs = data.CombatSoru
+            if type(cs.AimMode) == "string" then
+                PlayerAimbotModule.setAimMode(cs.AimMode)
+                if BoundControls.AimModeChoice then BoundControls.AimModeChoice.SetValue(cs.AimMode, false) end
+            end
+            if type(cs.Priority) == "string" then
+                PlayerAimbotModule.setPriority(cs.Priority)
+                if BoundControls.PriorityChoice then BoundControls.PriorityChoice.SetValue(cs.Priority, false) end
+            end
+            if type(cs.Hitbox) == "string" then
+                PlayerAimbotModule.setHitbox(cs.Hitbox)
+                if BoundControls.HitboxChoice then BoundControls.HitboxChoice.SetValue(cs.Hitbox, false) end
+            end
+            if type(cs.MaxRange) == "number" then
+                PlayerAimbotModule.setMaxRange(cs.MaxRange)
+                if BoundControls.MaxRangeSlider then BoundControls.MaxRangeSlider.SetValue(cs.MaxRange) end
+            end
+            if type(cs.PredictionAmount) == "number" then
+                PlayerAimbotModule.setPrediction(cs.Prediction ~= false, cs.PredictionAmount)
+                if BoundControls.PredictionSlider then BoundControls.PredictionSlider.SetValue(cs.PredictionAmount) end
+            end
+            if type(cs.TeamCheck) == "boolean" then
+                PlayerAimbotModule.setTeamCheck(cs.TeamCheck)
+            end
+            if type(cs.StickTime) == "number" then
+                AimbotCore.TargetStickTime = cs.StickTime
+                if BoundControls.StickTimeSlider then BoundControls.StickTimeSlider.SetValue(cs.StickTime) end
+            end
+            if type(cs.LockNPCWhenActive) == "boolean" then
+                AimbotCore.LockNPCWhenActive = cs.LockNPCWhenActive
+            end
+            if type(cs.SoruTargetMode) == "string" then
+                SoruController.TargetMode = cs.SoruTargetMode
+                if BoundControls.SoruTargetModeChoice then BoundControls.SoruTargetModeChoice.SetValue(cs.SoruTargetMode, false) end
+            end
+            if cs.SoruSelectedPlayer ~= nil then
+                SoruController.SelectedPlayer = cs.SoruSelectedPlayer
+                if BoundControls.SoruSelectedPlayerInput then BoundControls.SoruSelectedPlayerInput.SetText(tostring(cs.SoruSelectedPlayer), false) end
+            end
+            if type(cs.SoruMaxDistance) == "number" then
+                SoruController.MaxDistance = cs.SoruMaxDistance
+                if BoundControls.SoruMaxDistSlider then BoundControls.SoruMaxDistSlider.SetValue(cs.SoruMaxDistance) end
+            end
+            if type(cs.SoruWeapon) == "string" then
+                SoruController.SkillWeapon = cs.SoruWeapon
+                if BoundControls.SoruWeaponChoice then BoundControls.SoruWeaponChoice.SetValue(cs.SoruWeapon, false) end
+            end
+            if type(cs.SoruKey) == "string" then
+                SoruController.SkillKey = cs.SoruKey
+                if BoundControls.SoruKeyChoice then BoundControls.SoruKeyChoice.SetValue(cs.SoruKey, false) end
+            end
+            if type(cs.SoruDelay) == "number" then
+                SoruController.SkillDelay = cs.SoruDelay
+                if BoundControls.SoruDelaySlider then BoundControls.SoruDelaySlider.SetValue(math.floor(cs.SoruDelay * 1000)) end
+            end
+        end
+    end)
+    suspendSave = false
+    setAutoSaveStatus("Last Save: Loaded")
+    return true
+end
+
+ClearConfigNow = function()
+    pcall(function()
+        if getgenv then getgenv()._MMHub_SavedConfig = nil end
+        if exIsFile and (delfile or del_file) then
+            local okF, exists = pcall(exIsFile, CONFIG_FILE_PATH)
+            if okF and exists then
+                local df = delfile or del_file
+                pcall(df, CONFIG_FILE_PATH)
+            end
+        end
+    end)
+    setAutoSaveStatus("Last Save: Cleared")
+end
+
 -- ============================================================
 -- INITIALIZATION
 -- ============================================================
 SelectTabById("Home")
+pcall(function()
+    if AutoSaveState.LoadOnStart then
+        LoadConfigNow()
+    end
+end)
 uiReadyToOpen = true
 triggerUIOpen()
