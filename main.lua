@@ -1,4 +1,4 @@
--- M_M Hub v2.5 | Blox Fruits PvP, Aimbot, Custom Macro, Fly & Auto-Save Suite
+-- M_M Hub v2.6 | Blox Fruits PvP, Aimbot, Macro, Hold-Skills & Full Auto-Save Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -13,10 +13,10 @@ local VirtualInputManager = pcall(function() return game:GetService("VirtualInpu
 local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.5"
+local APP_VERSION = "v2.6"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local SAVE_FILE_PATH = "MMHub_v25_Config.json"
+local SAVE_FILE_PATH = "MMHub_v26_FullSave.json"
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -59,8 +59,26 @@ trackConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end))
 
 -- ============================================================
--- STATE & AUTO-SAVE SETTINGS
+-- STATE & FULL AUTO-SAVE (SETTINGS + UI POSITIONS)
 -- ============================================================
+local function posToTable(udim)
+	return {
+		xs = udim.X.Scale,
+		xo = udim.X.Offset,
+		ys = udim.Y.Scale,
+		yo = udim.Y.Offset,
+	}
+end
+
+local function tableToPos(t, fallback)
+	if type(t) == "table"
+		and tonumber(t.xs) and tonumber(t.xo)
+		and tonumber(t.ys) and tonumber(t.yo) then
+		return UDim2.new(t.xs, t.xo, t.ys, t.yo)
+	end
+	return fallback
+end
+
 local DEFAULT_SETTINGS = {
 	Aim = {
 		Enabled = true,
@@ -91,6 +109,7 @@ local DEFAULT_SETTINGS = {
 		AutoV4 = false,
 		AntiStun = false,
 		UnbreakableSkills = false,
+		-- Aimbot skill blacklist: skips targets currently using these skill keys/attributes
 		BlacklistZ = false,
 		BlacklistX = false,
 		BlacklistC = false,
@@ -110,7 +129,7 @@ local DEFAULT_SETTINGS = {
 			{ slot = "Slot 2", move = "Z" },
 			{ slot = "Slot 2", move = "X" },
 		},
-		StepDelay = 0.24,
+		StepDelay = 0.22,
 		Loop = true,
 		AutoEquipTool = true,
 	},
@@ -135,6 +154,14 @@ local DEFAULT_SETTINGS = {
 		NoCameraShake = true,
 		MuteMusic = false,
 		FPSBoost = false,
+	},
+	Theme = "Purple",
+	UI = {
+		MainPos = nil,
+		AimBtnPos = nil,
+		MacroBtnPos = nil,
+		ReopenBtnPos = nil,
+		StatsHudPos = nil,
 	},
 }
 
@@ -163,8 +190,8 @@ end
 
 local function loadSavedSettings()
 	local loaded = nil
-	if _G.MMHubSavedSettings and type(_G.MMHubSavedSettings) == "table" then
-		loaded = deepCopy(_G.MMHubSavedSettings)
+	if _G.MMHubFullSave and type(_G.MMHubFullSave) == "table" then
+		loaded = deepCopy(_G.MMHubFullSave)
 	elseif type(isfile) == "function" and type(readfile) == "function" then
 		local ok, raw = pcall(function()
 			if isfile(SAVE_FILE_PATH) then
@@ -194,10 +221,14 @@ _G.DarlingX = _G.MMHub
 _G.DarlingHub = _G.MMHub
 
 local S = _G.MMHub.Settings
+local CurrentTheme = S.Theme or "Purple"
 
+local savePositionsHook = nil
 local function saveSettings()
+	if savePositionsHook then pcall(savePositionsHook) end
+	S.Theme = CurrentTheme
 	pcall(function()
-		_G.MMHubSavedSettings = deepCopy(S)
+		_G.MMHubFullSave = deepCopy(S)
 		if type(writefile) == "function" then
 			writefile(SAVE_FILE_PATH, HttpService:JSONEncode(S))
 		end
@@ -217,12 +248,28 @@ local KEY_MAP = {
 	Y = Enum.KeyCode.Y,
 }
 
-local function isSkillBlacklisted(moveName)
-	if moveName == "Z" then return S.PvP.BlacklistZ == true end
-	if moveName == "X" then return S.PvP.BlacklistX == true end
-	if moveName == "C" then return S.PvP.BlacklistC == true end
-	if moveName == "V" then return S.PvP.BlacklistV == true end
-	if moveName == "F" then return S.PvP.BlacklistF == true end
+local function isSkillBlacklistedForAimbot(skillKey)
+	if skillKey == "Z" then return S.PvP.BlacklistZ == true end
+	if skillKey == "X" then return S.PvP.BlacklistX == true end
+	if skillKey == "C" then return S.PvP.BlacklistC == true end
+	if skillKey == "V" then return S.PvP.BlacklistV == true end
+	if skillKey == "F" then return S.PvP.BlacklistF == true end
+	return false
+end
+
+local function isModelUsingBlacklistedSkill(model)
+	if not model then return false end
+	local keys = { "Z", "X", "C", "V", "F" }
+	for _, k in ipairs(keys) do
+		if isSkillBlacklistedForAimbot(k) then
+			if model:GetAttribute("Skill" .. k) == true
+				or model:GetAttribute("Using" .. k) == true
+				or model:FindFirstChild("Skill" .. k) ~= nil
+				or model:FindFirstChild(k .. "Active") ~= nil then
+				return true
+			end
+		end
+	end
 	return false
 end
 
@@ -291,7 +338,9 @@ local function makeDraggable(guiObj, onTap)
 					if endConn then endConn:Disconnect() end
 					local wasDragging = dragging and moved
 					dragging = false
-					if not wasDragging and onTap then
+					if wasDragging then
+						saveSettings()
+					elseif onTap then
 						onTap()
 					end
 				end
@@ -321,24 +370,86 @@ local function makeDraggable(guiObj, onTap)
 	end))
 end
 
-local function pressKey(keyCode)
+-- Hold-to-release Unbreakable Skills state
+local heldKeys = {}
+local heldMouseDown = false
+
+local function setKeyHold(keyCode, hold)
 	if not VirtualInputManager or not keyCode then return end
 	pcall(function()
+		if hold then
+			heldKeys[keyCode] = true
+			VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+		else
+			heldKeys[keyCode] = nil
+			VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+		end
+	end)
+end
+
+local function pressKey(keyCode)
+	if not VirtualInputManager or not keyCode then return end
+	if S.PvP.UnbreakableSkills then
+		setKeyHold(keyCode, true)
+		return
+	end
+	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.wait(0.02)
+		task.wait(0.015)
 		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 	end)
 end
 
 local function clickCenter()
 	if not VirtualInputManager or not camera then return end
+	local c = camera.ViewportSize * 0.5
+	if S.PvP.UnbreakableSkills then
+		heldMouseDown = true
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 1)
+		end)
+		return
+	end
 	pcall(function()
-		local c = camera.ViewportSize * 0.5
 		VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 1)
-		task.wait(0.015)
+		task.wait(0.01)
 		VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 1)
 	end)
 end
+
+local function releaseAllHeldSkills()
+	for kc, _ in pairs(heldKeys) do
+		heldKeys[kc] = nil
+		if VirtualInputManager then
+			pcall(function() VirtualInputManager:SendKeyEvent(false, kc, false, game) end)
+		end
+	end
+	if heldMouseDown then
+		heldMouseDown = false
+		if VirtualInputManager and camera then
+			local c = camera.ViewportSize * 0.5
+			pcall(function() VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 1) end)
+		end
+	end
+end
+
+-- Release held skills when user manually releases any tracked key/touch
+trackConn(UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		if heldKeys[input.KeyCode] then
+			setKeyHold(input.KeyCode, false)
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if heldMouseDown then
+			heldMouseDown = false
+			if VirtualInputManager then
+				pcall(function()
+					VirtualInputManager:SendMouseButtonEvent(input.Position.X, input.Position.Y, 0, false, game, 1)
+				end)
+			end
+		end
+	end
+end))
 
 local function getBackpackTools()
 	local list = {}
@@ -366,7 +477,7 @@ local function getBackpackTools()
 	return list
 end
 
-local function equipSlot(slotName)
+local function equipSlotFast(slotName)
 	if not lp or not slotName or slotName == "Equipped" then return end
 	local char = lp.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -378,13 +489,15 @@ local function equipSlot(slotName)
 	local tools = getBackpackTools()
 	local targetTool = tools[slotNum]
 	if targetTool and targetTool.Parent ~= char then
-		pcall(function() hum:EquipTool(targetTool) end)
-		task.wait(0.05)
+		pcall(function()
+			hum.AutoRotate = true
+			hum:EquipTool(targetTool)
+		end)
 	end
 end
 
 local function executeMove(moveName)
-	if not moveName or isSkillBlacklisted(moveName) then return end
+	if not moveName then return end
 	if moveName == "M1" then
 		local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
 		if tool then pcall(function() tool:Activate() end) end
@@ -421,6 +534,7 @@ local Notify -- forward declaration
 
 local function rejoinServer()
 	if not lp then return end
+	saveSettings()
 	Notify("Server", "Rejoining current server...", 2)
 	local ok, err = pcall(function()
 		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
@@ -433,6 +547,7 @@ end
 
 local function serverHop()
 	if not lp then return end
+	saveSettings()
 	Notify("Server", "Searching for another server...", 2)
 	local cursor = ""
 	for _ = 1, 4 do
@@ -468,7 +583,7 @@ local function serverHop()
 end
 
 -- ============================================================
--- CLEAN CAMERA, MUSIC & FPS BOOST HELPERS
+-- CLEAN CAMERA, NO SHAKE, MUSIC & FPS BOOST HELPERS
 -- ============================================================
 local savedVolumes = {}
 local fpsBoostApplied = false
@@ -556,9 +671,8 @@ local THEMES = {
 }
 local THEME_ORDER = { "Purple", "Blue", "Pink", "Green", "Yellow", "Orange", "Red", "Cyan", "White", "Rainbow" }
 
-local CurrentTheme = "Purple"
-local CurrentAccent = THEMES.Purple
-local RainbowMode = false
+local CurrentAccent = THEMES[CurrentTheme] or THEMES.Purple
+local RainbowMode = (CurrentTheme == "Rainbow")
 local ThemeStrokes, ThemeTexts, ThemeFills, ActiveToggleFrames = {}, {}, {}, {}
 local refreshESP = nil
 
@@ -610,7 +724,7 @@ trackConn(RunService.Heartbeat:Connect(function()
 end))
 
 -- ============================================================
--- ENTITY & AIMBOT ENGINE
+-- ENTITY & AIMBOT ENGINE (WITH AIMBOT SKILL BLACKLIST)
 -- ============================================================
 local function getRoot(char)
 	if not char then return nil end
@@ -678,7 +792,7 @@ local function computeBestTarget()
 	if not origin then return nil end
 
 	if S.Aim.LockPlayer and S.Aim.PlayerAim then
-		if LockedPlayer and isEnemyPlayer(LockedPlayer) then
+		if LockedPlayer and isEnemyPlayer(LockedPlayer) and not isModelUsingBlacklistedSkill(LockedPlayer.Character) then
 			local tRoot = getRoot(LockedPlayer.Character)
 			if tRoot and (tRoot.Position - origin).Magnitude <= S.Aim.MaxRange then
 				return LockedPlayer.Character
@@ -696,6 +810,7 @@ local function computeBestTarget()
 	local bestScore = math.huge
 
 	local function evaluateModel(model, plr)
+		if isModelUsingBlacklistedSkill(model) then return end
 		local root = getRoot(model)
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if not root or not hum or hum.Health <= 0 then return end
@@ -819,7 +934,7 @@ local function ensureSilentHook()
 		local oldNamecall
 		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			local method = getnamecallmethod()
-			if IsScriptRunning and S.Aim.Enabled and CurrentTargetPos then
+			if IsScriptRunning and S.Aim.Enabled and CurrentTargetPos and not isModelUsingBlacklistedSkill(CurrentTargetModel) then
 				if self == Workspace and (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") then
 					local args = { ... }
 					if typeof(args[1]) == "Ray" then
@@ -905,7 +1020,7 @@ end
 local StatsHud = Instance.new("Frame", ScreenGui)
 StatsHud.Name = "MMHub_StatsHUD"
 StatsHud.Size = UDim2.new(0, 138, 0, 24)
-StatsHud.Position = UDim2.new(0.5, -69, 0, 8)
+StatsHud.Position = tableToPos(S.UI.StatsHudPos, UDim2.new(0.5, -69, 0, 8))
 StatsHud.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
 StatsHud.BackgroundTransparency = 0.22
 StatsHud.Active = true
@@ -926,7 +1041,7 @@ StatsHudLbl.ZIndex = 111
 
 makeDraggable(StatsHud, nil)
 
--- FOV Circle & Clean Tracer Line (Drawing API if available, otherwise compact non-blocking line)
+-- FOV Circle & Clean Tracer Line
 local FOVCircle = Instance.new("Frame", ScreenGui)
 FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
 FOVCircle.BackgroundTransparency = 1
@@ -987,7 +1102,7 @@ end
 local MobileAimBtn = Instance.new("TextButton", ScreenGui)
 MobileAimBtn.Name = "MMHub_MobileAimBtn"
 MobileAimBtn.Size = UDim2.new(0, 82, 0, 30)
-MobileAimBtn.Position = UDim2.new(1, -98, 0.34, 0)
+MobileAimBtn.Position = tableToPos(S.UI.AimBtnPos, UDim2.new(1, -98, 0.34, 0))
 MobileAimBtn.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
 MobileAimBtn.BackgroundTransparency = 0.2
 MobileAimBtn.Text = "AIM: ON"
@@ -1003,7 +1118,7 @@ local mobAimStroke = Instance.new("UIStroke", MobileAimBtn); mobAimStroke.Thickn
 local MobileMacroBtn = Instance.new("TextButton", ScreenGui)
 MobileMacroBtn.Name = "MMHub_MobileMacroBtn"
 MobileMacroBtn.Size = UDim2.new(0, 82, 0, 30)
-MobileMacroBtn.Position = UDim2.new(1, -98, 0.42, 0)
+MobileMacroBtn.Position = tableToPos(S.UI.MacroBtnPos, UDim2.new(1, -98, 0.42, 0))
 MobileMacroBtn.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
 MobileMacroBtn.BackgroundTransparency = 0.2
 MobileMacroBtn.Text = "MACRO: OFF"
@@ -1020,6 +1135,7 @@ local AimbotToggleSync = nil
 local MacroToggleSync = nil
 local StatsHudToggleSync = nil
 local FlyToggleSync = nil
+local UnbreakableToggleSync = nil
 
 local function syncFloatingButtons()
 	MobileAimBtn.Visible = S.Aim.ShowAimButton == true
@@ -1039,6 +1155,7 @@ local function syncFloatingButtons()
 	if StatsHudToggleSync then StatsHudToggleSync(hudActive, false) end
 
 	if FlyToggleSync then FlyToggleSync(S.Mobility.FlyEnabled == true, false) end
+	if UnbreakableToggleSync then UnbreakableToggleSync(S.PvP.UnbreakableSkills == true, false) end
 end
 
 local function toggleAimbot()
@@ -1062,7 +1179,7 @@ makeDraggable(MobileMacroBtn, toggleMacro)
 -- Floating Draggable Reopen Button
 local ReopenBtn = Instance.new("ImageButton", ScreenGui)
 ReopenBtn.Size = UDim2.new(0, 44, 0, 44)
-ReopenBtn.Position = UDim2.new(0, 14, 0.22, 0)
+ReopenBtn.Position = tableToPos(S.UI.ReopenBtnPos, UDim2.new(0, 14, 0.22, 0))
 ReopenBtn.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
 ReopenBtn.Image = DEFAULT_LOGO_ID
 ReopenBtn.ScaleType = Enum.ScaleType.Crop
@@ -1075,7 +1192,7 @@ local rStroke = Instance.new("UIStroke", ReopenBtn); rStroke.Thickness = 1.6; re
 -- Main Window (fixed initial scale so screen never pulses/zooms)
 local Main = Instance.new("Frame", ScreenGui)
 Main.Size = UDim2.new(0, 446, 0, 300)
-Main.Position = UDim2.new(0.5, -223, 0.5, -150)
+Main.Position = tableToPos(S.UI.MainPos, UDim2.new(0.5, -223, 0.5, -150))
 Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
 Main.BackgroundTransparency = 0.14
 Main.BorderSizePixel = 0
@@ -1083,6 +1200,14 @@ Main.ClipsDescendants = true
 Main.Active = true
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local mainStroke = Instance.new("UIStroke", Main); mainStroke.Thickness = 1.2; mainStroke.Transparency = 0.35; registerStroke(mainStroke)
+
+savePositionsHook = function()
+	S.UI.MainPos = posToTable(Main.Position)
+	S.UI.AimBtnPos = posToTable(MobileAimBtn.Position)
+	S.UI.MacroBtnPos = posToTable(MobileMacroBtn.Position)
+	S.UI.ReopenBtnPos = posToTable(ReopenBtn.Position)
+	S.UI.StatsHudPos = posToTable(StatsHud.Position)
+end
 
 local MainScale = Instance.new("UIScale", Main)
 do
@@ -1110,7 +1235,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Auto-Save Enabled"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Full Auto-Save"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1129,12 +1254,15 @@ end
 makeHdrBtn("-", -58, Color3.fromRGB(255, 255, 255), function()
 	Main.Visible = false
 	ReopenBtn.Visible = true
+	saveSettings()
 	Notify(APP_TITLE, "Minimized.")
 end)
 
 makeHdrBtn("X", -28, Color3.fromRGB(255, 80, 80), function()
 	IsScriptRunning = false
+	releaseAllHeldSkills()
 	saveSettings()
+	pcall(function() RunService:UnbindFromRenderStep("MMHub_CameraStabilizer") end)
 	setTracerVisible(false)
 	if drawTracer then pcall(function() drawTracer:Remove() end) end
 	for _, c in ipairs(ActiveConnections) do pcall(function() c:Disconnect() end) end
@@ -1146,13 +1274,20 @@ makeDraggable(ReopenBtn, function()
 	Main.Visible = true
 end)
 
--- Dragging main window
+-- Dragging main window + auto-saving position
 local dragging, dragStart, startPos, lastWinDrag = false, nil, nil, 0
 Header.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true; dragStart = input.Position; startPos = Main.Position
+		if not S.Aim.LockUIPositions then
+			dragging = true; dragStart = input.Position; startPos = Main.Position
+		end
 		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			if input.UserInputState == Enum.UserInputState.End then
+				if dragging then
+					dragging = false
+					saveSettings()
+				end
+			end
 		end)
 	end
 end)
@@ -1411,6 +1546,13 @@ local function addChoice(card, label, options, defaultIdx, cb)
 	return row, setIdx
 end
 
+local function findOptionIndex(options, value)
+	for i, opt in ipairs(options) do
+		if opt == value then return i end
+	end
+	return 1
+end
+
 -- ============================================================
 -- PAGES
 -- ============================================================
@@ -1451,7 +1593,7 @@ do
 	end)
 end
 
--- AIMBOT
+-- AIMBOT (INCLUDES AIMBOT SKILL BLACKLIST)
 do
 	local c0 = createCard(Pages.Aimbot, "Aimbot & Floating Controls")
 	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", S.Aim.Enabled, function(s)
@@ -1478,24 +1620,35 @@ do
 		S.Aim.LockPlayer = s
 		if not s then LockedPlayer = nil end
 	end)
-	addChoice(c1, "Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(v) S.Aim.Priority = v end)
-	addChoice(c1, "Aim Mode", { "360", "FOV", "180" }, 1, function(v) S.Aim.Mode = v end)
-	addChoice(c1, "Hitbox", { "HumanoidRootPart", "Head", "UpperTorso" }, 1, function(v) S.Aim.TargetPart = v end)
+	local prioOpts = { "Nearest", "Low HP", "Looking At Me" }
+	addChoice(c1, "Priority", prioOpts, findOptionIndex(prioOpts, S.Aim.Priority), function(v) S.Aim.Priority = v end)
+	local modeOpts = { "360", "FOV", "180" }
+	addChoice(c1, "Aim Mode", modeOpts, findOptionIndex(modeOpts, S.Aim.Mode), function(v) S.Aim.Mode = v end)
+	local partOpts = { "HumanoidRootPart", "Head", "UpperTorso" }
+	addChoice(c1, "Hitbox", partOpts, findOptionIndex(partOpts, S.Aim.TargetPart), function(v) S.Aim.TargetPart = v end)
 	addSlider(c1, "Max Range", 100, 3000, S.Aim.MaxRange, 50, function(v) S.Aim.MaxRange = v end)
 	addToggle(c1, "Velocity Prediction", "Lead moving targets using velocity & ping", S.Aim.Prediction, function(s) S.Aim.Prediction = s end)
 	addSlider(c1, "Prediction Factor", 5, 30, math.floor((S.Aim.PredictionAmount or 0.13) * 100 + 0.5), 1, function(v) S.Aim.PredictionAmount = v / 100 end)
 
+	local cBl = createCard(Pages.Aimbot, "Aimbot Skill Blacklist")
+	addToggle(cBl, "Blacklist Z", "Skip aimbot on targets using Z skill", S.PvP.BlacklistZ, function(s) S.PvP.BlacklistZ = s end)
+	addToggle(cBl, "Blacklist X", "Skip aimbot on targets using X skill", S.PvP.BlacklistX, function(s) S.PvP.BlacklistX = s end)
+	addToggle(cBl, "Blacklist C", "Skip aimbot on targets using C skill", S.PvP.BlacklistC, function(s) S.PvP.BlacklistC = s end)
+	addToggle(cBl, "Blacklist V", "Skip aimbot on targets using V skill", S.PvP.BlacklistV, function(s) S.PvP.BlacklistV = s end)
+	addToggle(cBl, "Blacklist F", "Skip aimbot on targets using F skill", S.PvP.BlacklistF, function(s) S.PvP.BlacklistF = s end)
+
 	local c2 = createCard(Pages.Aimbot, "FOV & Tracers")
 	addToggle(c2, "Show FOV Circle", "Draw aim radius circle", S.Aim.FOVEnabled, function(s) S.Aim.FOVEnabled = s end)
 	addSlider(c2, "FOV Radius", 30, 450, S.Aim.FOVRadius, 5, function(v) S.Aim.FOVRadius = v end)
-	addChoice(c2, "FOV Origin", { "Center", "Mouse" }, 1, function(v) S.Aim.FOVMode = v end)
+	local fovOriginOpts = { "Center", "Mouse" }
+	addChoice(c2, "FOV Origin", fovOriginOpts, findOptionIndex(fovOriginOpts, S.Aim.FOVMode), function(v) S.Aim.FOVMode = v end)
 	addToggle(c2, "2D Target Tracer", "Draw line to active target", S.Aim.TracersEnabled, function(s)
 		S.Aim.TracersEnabled = s
 		if not s then setTracerVisible(false) end
 	end)
 end
 
--- PVP (AUTO V3, AUTO V4, ANTI-STUN, UNBREAKABLE SKILLS, SKILLS BLACKLIST)
+-- PVP (AUTO V3, AUTO V4, ANTI-STUN, HOLD-TO-RELEASE UNBREAKABLE SKILLS)
 do
 	local c1 = createCard(Pages.PvP, "Combat & Race")
 	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", S.PvP.Camlock, function(s) S.PvP.Camlock = s end)
@@ -1507,25 +1660,22 @@ do
 	addToggle(c1, "Auto V3", "Automatically trigger Race V3 ability", S.PvP.AutoV3, function(s) S.PvP.AutoV3 = s end)
 	addToggle(c1, "Auto V4", "Automatically trigger Race V4 awakening", S.PvP.AutoV4, function(s) S.PvP.AutoV4 = s end)
 
-	local cProt = createCard(Pages.PvP, "Protection & Skills Blacklist")
-	addToggle(cProt, "Anti-Stun", "Prevents stun & restores movement/states", S.PvP.AntiStun, function(s) S.PvP.AntiStun = s end)
-	addToggle(cProt, "Unbreakable Skills", "Keeps character & skill states unbroken", S.PvP.UnbreakableSkills, function(s) S.PvP.UnbreakableSkills = s end)
-	addToggle(cProt, "Blacklist Z", "Skip Z move in macros & combos", S.PvP.BlacklistZ, function(s) S.PvP.BlacklistZ = s end)
-	addToggle(cProt, "Blacklist X", "Skip X move in macros & combos", S.PvP.BlacklistX, function(s) S.PvP.BlacklistX = s end)
-	addToggle(cProt, "Blacklist C", "Skip C move in macros & combos", S.PvP.BlacklistC, function(s) S.PvP.BlacklistC = s end)
-	addToggle(cProt, "Blacklist V", "Skip V move in macros & combos", S.PvP.BlacklistV, function(s) S.PvP.BlacklistV = s end)
-	addToggle(cProt, "Blacklist F", "Skip F move in macros & combos", S.PvP.BlacklistF, function(s) S.PvP.BlacklistF = s end)
+	local cProt = createCard(Pages.PvP, "Protection")
+	addToggle(cProt, "Anti-Stun", "Prevents stun & keeps movement active", S.PvP.AntiStun, function(s) S.PvP.AntiStun = s end)
+	local _, applyUnbreakable = addToggle(cProt, "Unbreakable Skills", "Holds skills until you release them", S.PvP.UnbreakableSkills, function(s)
+		S.PvP.UnbreakableSkills = s
+		if not s then releaseAllHeldSkills() end
+	end)
+	UnbreakableToggleSync = applyUnbreakable
 
 	local c2 = createCard(Pages.PvP, "Quick Combo (Z - X - C)")
-	addToggle(c2, "Auto Z-X-C Combo", "Cycles non-blacklisted Z, X, C skills", S.PvP.ComboEnabled, function(s) S.PvP.ComboEnabled = s end)
+	addToggle(c2, "Auto Z-X-C Combo", "Cycles Z, X, C skills", S.PvP.ComboEnabled, function(s) S.PvP.ComboEnabled = s end)
 	addSlider(c2, "Skill Delay (ms)", 100, 800, math.floor((S.PvP.ComboDelay or 0.22) * 1000 + 0.5), 20, function(v) S.PvP.ComboDelay = v / 1000 end)
 	addButton(c2, "Run Z-X-C Combo Once", function()
 		for _, kName in ipairs({ "Z", "X", "C" }) do
 			if not IsScriptRunning then break end
-			if not isSkillBlacklisted(kName) then
-				pressKey(KEY_MAP[kName])
-				task.wait(S.PvP.ComboDelay)
-			end
+			pressKey(KEY_MAP[kName])
+			task.wait(S.PvP.ComboDelay)
 		end
 	end)
 
@@ -1605,7 +1755,7 @@ do
 				local char = lp and lp.Character
 				local kName = keys[idx]
 				idx = (idx % #keys) + 1
-				if char and char:FindFirstChildOfClass("Tool") and not isSkillBlacklisted(kName) then
+				if char and char:FindFirstChildOfClass("Tool") then
 					pressKey(KEY_MAP[kName])
 					task.wait(S.PvP.ComboDelay)
 				else
@@ -1618,7 +1768,7 @@ do
 	end)
 end
 
--- MACRO TAB (CUSTOM WEAPON SLOT + MOVE STEP BUILDER)
+-- MACRO TAB (CUSTOM WEAPON SLOT + MOVE STEP BUILDER, NON-ROOTING)
 do
 	local c1 = createCard(Pages.Macro, "Custom Macro Builder")
 	local _, applyMacroToggle = addToggle(c1, "Enable Macro", "Run custom weapon & move steps", S.Macro.Enabled, function(s)
@@ -1632,11 +1782,13 @@ do
 		syncFloatingButtons()
 	end)
 
-	addChoice(c1, "Weapon Slot", { "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Equipped" }, 1, function(v)
+	local slotOpts = { "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Equipped" }
+	addChoice(c1, "Weapon Slot", slotOpts, findOptionIndex(slotOpts, S.Macro.SelectedSlot), function(v)
 		S.Macro.SelectedSlot = v
 	end)
 
-	addChoice(c1, "Move Key", { "Z", "X", "C", "V", "F", "M1" }, 1, function(v)
+	local moveOpts = { "Z", "X", "C", "V", "F", "M1" }
+	addChoice(c1, "Move Key", moveOpts, findOptionIndex(moveOpts, S.Macro.SelectedMove), function(v)
 		S.Macro.SelectedMove = v
 	end)
 
@@ -1684,7 +1836,7 @@ do
 	end)
 
 	local c2 = createCard(Pages.Macro, "Macro Playback")
-	addSlider(c2, "Step Delay (ms)", 80, 900, math.floor((S.Macro.StepDelay or 0.24) * 1000 + 0.5), 20, function(v)
+	addSlider(c2, "Step Delay (ms)", 80, 900, math.floor((S.Macro.StepDelay or 0.22) * 1000 + 0.5), 20, function(v)
 		S.Macro.StepDelay = v / 1000
 	end)
 	addToggle(c2, "Loop Sequence", "Repeat custom macro continuously", S.Macro.Loop, function(s) S.Macro.Loop = s end)
@@ -1693,11 +1845,11 @@ do
 	local function runCustomSequenceOnce()
 		if type(S.Macro.Steps) ~= "table" or #S.Macro.Steps == 0 then return end
 		if S.Macro.AutoEquipTool and lp and lp.Character and not lp.Character:FindFirstChildOfClass("Tool") then
-			equipSlot("Slot 1")
+			equipSlotFast("Slot 1")
 		end
 		for _, step in ipairs(S.Macro.Steps) do
 			if not IsScriptRunning then break end
-			equipSlot(step.slot)
+			equipSlotFast(step.slot)
 			executeMove(step.move)
 			task.wait(S.Macro.StepDelay)
 		end
@@ -1813,7 +1965,7 @@ do
 		if s then applyCleanCamera() end
 	end)
 
-	addToggle(cHud, "Turn Off Camera Shake", "Reduces camera shake/bobbing", S.Visuals.NoCameraShake, function(s)
+	addToggle(cHud, "Turn Off Camera Shake", "Stops camera shake & bobbing offset", S.Visuals.NoCameraShake, function(s)
 		S.Visuals.NoCameraShake = s
 	end)
 
@@ -1865,6 +2017,18 @@ do
 		Lighting.GlobalShadows = not s
 	end)
 	addButton(c2, "Reset All Settings", function()
+		S.UI = {
+			MainPos = nil,
+			AimBtnPos = nil,
+			MacroBtnPos = nil,
+			ReopenBtnPos = nil,
+			StatsHudPos = nil,
+		}
+		Main.Position = UDim2.new(0.5, -223, 0.5, -150)
+		MobileAimBtn.Position = UDim2.new(1, -98, 0.34, 0)
+		MobileMacroBtn.Position = UDim2.new(1, -98, 0.42, 0)
+		ReopenBtn.Position = UDim2.new(0, 14, 0.22, 0)
+		StatsHud.Position = UDim2.new(0.5, -69, 0, 8)
 		for _, fn in ipairs(ResetCallbacks) do pcall(fn) end
 		setTheme("Purple")
 		saveSettings()
@@ -1874,7 +2038,7 @@ do
 end
 
 -- ============================================================
--- FRAME, FLY, ANTI-STUN & PHYSICS LOOPS
+-- CAMERA STABILIZER, FRAME, FLY, ANTI-STUN & PHYSICS LOOPS
 -- ============================================================
 local waterPart = nil
 local flyBodyVel = nil
@@ -1911,11 +2075,22 @@ local function getMoveVector()
 	return Vector3.new(x, 0, z)
 end
 
+-- Camera shake stabilizer bound after camera update
+pcall(function()
+	RunService:BindToRenderStep("MMHub_CameraStabilizer", Enum.RenderPriority.Camera.Value + 1, function()
+		if not IsScriptRunning or not S.Visuals.NoCameraShake then return end
+		local char = lp and lp.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.CameraOffset.Magnitude > 0.01 then
+			hum.CameraOffset = Vector3.zero
+		end
+	end)
+end)
+
 local lastPhysicsStep = 0
 local frameCount = 0
 local lastFpsClock = os.clock()
 local currentFps = 60
-local lastCamPos = nil
 
 trackConn(RunService.RenderStepped:Connect(function()
 	if not IsScriptRunning then return end
@@ -1969,13 +2144,7 @@ trackConn(RunService.RenderStepped:Connect(function()
 	if S.PvP.Camlock and CurrentTargetPos and camera then
 		local goal = CFrame.lookAt(camera.CFrame.Position, CurrentTargetPos)
 		camera.CFrame = camera.CFrame:Lerp(goal, math.clamp(S.PvP.CamlockSmoothness, 0.05, 1))
-	elseif S.Visuals.NoCameraShake and camera and lastCamPos then
-		local delta = camera.CFrame.Position - lastCamPos
-		if delta.Magnitude > 0 and delta.Magnitude < 0.25 then
-			camera.CFrame = camera.CFrame - delta
-		end
 	end
-	if camera then lastCamPos = camera.CFrame.Position end
 
 	local char = lp and lp.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1983,9 +2152,7 @@ trackConn(RunService.RenderStepped:Connect(function()
 		if S.PvP.AntiStun then
 			if hum.PlatformStand then hum.PlatformStand = false end
 			if hum.Sit then hum.Sit = false end
-		end
-		if S.PvP.UnbreakableSkills then
-			hum.BreakJointsOnDeath = false
+			hum.AutoRotate = true
 		end
 		if S.Mobility.WalkSpeedEnabled then
 			hum.WalkSpeed = S.Mobility.WalkSpeed
@@ -2075,6 +2242,7 @@ if lp then
 	end))
 end
 
+setTheme(CurrentTheme)
 if S.Aim.Enabled then
 	ensureSilentHook()
 end
