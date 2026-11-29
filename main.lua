@@ -1,17 +1,15 @@
--- M_M Hub v2.2 | Mobile-First Blox Fruits PvP & Aimbot Suite
+-- M_M Hub v2.3 | Smooth Mobile Blox Fruits PvP, Aimbot & Macro Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local CoreGui = game:GetService("CoreGui")
-local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Stats = game:GetService("Stats")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.2"
+local APP_VERSION = "v2.3"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 
@@ -19,9 +17,12 @@ local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
 local parentGui = nil
-pcall(function() if gethui then parentGui = gethui() end end)
-if not parentGui then pcall(function() parentGui = CoreGui end) end
-if not parentGui and lp then pcall(function() parentGui = lp:WaitForChild("PlayerGui", 5) end) end
+if lp then
+	pcall(function() parentGui = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5) end)
+end
+if not parentGui then
+	pcall(function() if gethui then parentGui = gethui() end end)
+end
 
 -- Clean previous instances
 pcall(function()
@@ -72,14 +73,22 @@ _G.MMHub = {
 			TracersEnabled = false,
 		},
 		PvP = {
-			Camlock = false, -- Kept off by default so camera stays free on mobile
+			Camlock = false,
 			CamlockSmoothness = 0.35,
 			FastAttack = false,
-			FastAttackDelay = 0.11,
+			FastAttackDelay = 0.12,
 			AutoBuso = false,
 			AutoKen = false,
 			ComboEnabled = false,
 			ComboDelay = 0.22,
+		},
+		Macro = {
+			Enabled = false,
+			ShowMacroButton = true,
+			Preset = "Z-X-C-V", -- "Z-X-C-V" | "Z-X-C" | "1-2-3-4" | "F-Z-X-C"
+			StepDelay = 0.22,
+			Loop = true,
+			AutoEquipTool = true,
 		},
 		Mobility = {
 			WalkSpeedEnabled = false,
@@ -138,7 +147,7 @@ local function ConnectButton(button, callback)
 			end
 		end))
 		trackConn(button.InputEnded:Connect(function(input)
-			if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch) and downPos then
+			if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and downPos then
 				local dt = os.clock() - downTime
 				local dist = (input.Position - downPos).Magnitude
 				downPos = nil
@@ -156,6 +165,7 @@ local function makeDraggable(guiObj, onTap)
 	local moved = false
 	local dragStart = nil
 	local startPos = nil
+	local lastDragStep = 0
 
 	trackConn(guiObj.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -179,19 +189,23 @@ local function makeDraggable(guiObj, onTap)
 	end))
 
 	trackConn(UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			if delta.Magnitude > 6 then
-				moved = true
-			end
-			if moved then
-				guiObj.Position = UDim2.new(
-					startPos.X.Scale,
-					startPos.X.Offset + delta.X,
-					startPos.Y.Scale,
-					startPos.Y.Offset + delta.Y
-				)
-			end
+		if not dragging then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		local now = os.clock()
+		if now - lastDragStep < 0.016 then return end
+		lastDragStep = now
+
+		local delta = input.Position - dragStart
+		if delta.Magnitude > 6 then
+			moved = true
+		end
+		if moved then
+			guiObj.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
 		end
 	end))
 end
@@ -200,7 +214,7 @@ local function pressKey(keyCode)
 	if not VirtualInputManager then return end
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.wait(0.025)
+		task.wait(0.02)
 		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 	end)
 end
@@ -210,9 +224,31 @@ local function clickCenter()
 	pcall(function()
 		local c = camera.ViewportSize * 0.5
 		VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 1)
-		task.wait(0.02)
+		task.wait(0.015)
 		VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 1)
 	end)
+end
+
+local MACRO_PRESETS = {
+	["Z-X-C-V"] = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V },
+	["Z-X-C"]   = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C },
+	["1-2-3-4"] = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four },
+	["F-Z-X-C"] = { Enum.KeyCode.F, Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C },
+}
+
+local function equipFirstToolIfNeeded()
+	if not S.Macro.AutoEquipTool or not lp then return end
+	local char = lp.Character
+	if not char then return end
+	if char:FindFirstChildOfClass("Tool") then return end
+	local bp = lp:FindFirstChildOfClass("Backpack")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if bp and hum then
+		local firstTool = bp:FindFirstChildOfClass("Tool")
+		if firstTool then
+			pcall(function() hum:EquipTool(firstTool) end)
+		end
+	end
 end
 
 -- ============================================================
@@ -279,7 +315,7 @@ local lastRainbowApply = 0
 trackConn(RunService.Heartbeat:Connect(function()
 	if not IsScriptRunning or not RainbowMode then return end
 	local now = os.clock()
-	if now - lastRainbowApply < 0.04 then return end
+	if now - lastRainbowApply < 0.06 then return end
 	lastRainbowApply = now
 	CurrentAccent = Color3.fromHSV((now * 0.35) % 1, 0.85, 1)
 	applyAccent()
@@ -309,35 +345,30 @@ local function isEnemyPlayer(plr)
 	return plr.Character ~= nil and isAliveHumanoid(plr.Character)
 end
 
--- Event-driven NPC cache
+-- Lightweight child-based NPC cache (avoids heavy full-workspace GetDescendants scans)
 local NPCModels = {}
 local npcDirty = true
-
-local function markNPCDirty()
-	npcDirty = true
-end
+local lastNPCScan = 0
 
 local enemiesFolder = Workspace:FindFirstChild("Enemies")
 local npcSearchRoot = enemiesFolder or Workspace
-trackConn(npcSearchRoot.DescendantAdded:Connect(function(obj)
-	if obj:IsA("Humanoid") then markNPCDirty() end
-end))
-trackConn(npcSearchRoot.DescendantRemoving:Connect(function(obj)
-	if obj:IsA("Humanoid") then markNPCDirty() end
-end))
+trackConn(npcSearchRoot.ChildAdded:Connect(function() npcDirty = true end))
+trackConn(npcSearchRoot.ChildRemoved:Connect(function() npcDirty = true end))
 
 local function getNPCs()
-	if not npcDirty then
+	local now = os.clock()
+	if not npcDirty and (now - lastNPCScan) < 0.4 then
 		return NPCModels
 	end
 	npcDirty = false
+	lastNPCScan = now
 	table.clear(NPCModels)
 
-	for _, obj in ipairs(npcSearchRoot:GetDescendants()) do
-		if obj:IsA("Humanoid") and obj.Health > 0 then
-			local model = obj.Parent
-			if model and model:IsA("Model") and (not lp or model ~= lp.Character) and not Players:GetPlayerFromCharacter(model) and getRoot(model) then
-				table.insert(NPCModels, model)
+	for _, child in ipairs(npcSearchRoot:GetChildren()) do
+		if child:IsA("Model") and (not lp or child ~= lp.Character) and not Players:GetPlayerFromCharacter(child) then
+			local hum = child:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 and getRoot(child) then
+				table.insert(NPCModels, child)
 			end
 		end
 	end
@@ -434,6 +465,8 @@ local function computeBestTarget()
 	return bestModel
 end
 
+local cachedPing = 0
+local lastPingRead = 0
 local function getAimPosition(model)
 	if not model then return nil end
 	local part = model:FindFirstChild(S.Aim.TargetPart) or getRoot(model)
@@ -442,11 +475,14 @@ local function getAimPosition(model)
 	local pos = part.Position
 	if S.Aim.Prediction then
 		local vel = part.AssemblyLinearVelocity or Vector3.zero
-		local pingSec = 0
-		pcall(function()
-			pingSec = math.clamp(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() / 1000, 0, 0.25)
-		end)
-		local leadTime = math.clamp((S.Aim.PredictionAmount or 0.13) + (pingSec * 0.35), 0, 0.45)
+		local now = os.clock()
+		if now - lastPingRead > 1.0 then
+			lastPingRead = now
+			pcall(function()
+				cachedPing = math.clamp(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() / 1000, 0, 0.25)
+			end)
+		end
+		local leadTime = math.clamp((S.Aim.PredictionAmount or 0.13) + (cachedPing * 0.35), 0, 0.45)
 		pos = pos + (vel * leadTime)
 	end
 	return pos
@@ -477,7 +513,6 @@ _G.MMHub.GetAimCFrame = function()
 	return CFrame.lookAt(getAimOrigin(), CurrentTargetPos)
 end
 
--- Silent raycast redirection automatically active whenever Aimbot is enabled and supported
 local silentHookInstalled = false
 local function ensureSilentHook()
 	if silentHookInstalled then return true end
@@ -523,55 +558,49 @@ local function ensureSilentHook()
 end
 
 -- ============================================================
--- GUI CONSTRUCTION
+-- GUI CONSTRUCTION (PRESERVES MOBILE GAME UI)
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MMHub_UI"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.DisplayOrder = 10000
-ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 50
+ScreenGui.IgnoreGuiInset = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-pcall(function()
-	if syn and syn.protect_gui then syn.protect_gui(ScreenGui) end
-	ScreenGui.Parent = parentGui
-end)
+ScreenGui.Parent = parentGui
 
 local ToastHolder = Instance.new("Frame", ScreenGui)
-ToastHolder.Size = UDim2.new(0, 220, 1, -30)
-ToastHolder.Position = UDim2.new(1, -234, 0, 15)
+ToastHolder.Size = UDim2.new(0, 210, 0, 60)
+ToastHolder.Position = UDim2.new(1, -222, 1, -74)
 ToastHolder.BackgroundTransparency = 1
-ToastHolder.ZIndex = 500
-Instance.new("UIListLayout", ToastHolder).VerticalAlignment = Enum.VerticalAlignment.Bottom
+ToastHolder.ZIndex = 200
 
 local activeToast, activeToastTask
 local function Notify(title, msg, dur)
-	dur = dur or 2.0
+	dur = dur or 1.8
 	if activeToastTask then pcall(task.cancel, activeToastTask); activeToastTask = nil end
 	if activeToast and activeToast.Parent then pcall(function() activeToast:Destroy() end); activeToast = nil end
 
 	local f = Instance.new("Frame", ToastHolder)
-	f.Size = UDim2.new(1, 0, 0, 44)
+	f.Size = UDim2.new(1, 0, 0, 42)
 	f.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
 	f.BackgroundTransparency = 0.2
 	Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
 	local st = Instance.new("UIStroke", f); st.Thickness = 1; st.Transparency = 0.35; registerStroke(st)
 
 	local t1 = Instance.new("TextLabel", f)
-	t1.Size = UDim2.new(1, -16, 0, 15); t1.Position = UDim2.new(0, 8, 0, 6)
+	t1.Size = UDim2.new(1, -16, 0, 15); t1.Position = UDim2.new(0, 8, 0, 5)
 	t1.BackgroundTransparency = 1; t1.Text = title; t1.Font = Enum.Font.GothamBold; t1.TextSize = 10.5
 	t1.TextColor3 = Color3.fromRGB(255, 255, 255); t1.TextXAlignment = Enum.TextXAlignment.Left
 
 	local t2 = Instance.new("TextLabel", f)
-	t2.Size = UDim2.new(1, -16, 0, 13); t2.Position = UDim2.new(0, 8, 0, 22)
+	t2.Size = UDim2.new(1, -16, 0, 13); t2.Position = UDim2.new(0, 8, 0, 21)
 	t2.BackgroundTransparency = 1; t2.Text = msg; t2.Font = Enum.Font.Gotham; t2.TextSize = 9
 	t2.TextColor3 = Color3.fromRGB(185, 180, 205); t2.TextXAlignment = Enum.TextXAlignment.Left
 
 	activeToast = f
 	activeToastTask = task.delay(dur, function()
 		if f and f.Parent then
-			TweenService:Create(f, TweenInfo.new(0.2), { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0) }):Play()
-			task.wait(0.2)
-			if f and f.Parent then f:Destroy() end
+			pcall(function() f:Destroy() end)
 			if activeToast == f then activeToast = nil end
 		end
 	end)
@@ -599,8 +628,8 @@ registerFill(TracerLine)
 -- Floating Draggable Aimbot Button
 local MobileAimBtn = Instance.new("TextButton", ScreenGui)
 MobileAimBtn.Name = "MMHub_MobileAimBtn"
-MobileAimBtn.Size = UDim2.new(0, 84, 0, 32)
-MobileAimBtn.Position = UDim2.new(1, -100, 0.36, 0)
+MobileAimBtn.Size = UDim2.new(0, 82, 0, 30)
+MobileAimBtn.Position = UDim2.new(1, -98, 0.34, 0)
 MobileAimBtn.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
 MobileAimBtn.BackgroundTransparency = 0.2
 MobileAimBtn.Text = "AIM: ON"
@@ -613,28 +642,55 @@ MobileAimBtn.ZIndex = 120
 Instance.new("UICorner", MobileAimBtn).CornerRadius = UDim.new(0, 8)
 local mobAimStroke = Instance.new("UIStroke", MobileAimBtn); mobAimStroke.Thickness = 1.2; registerStroke(mobAimStroke)
 
-local AimbotToggleSync = nil
+-- Floating Draggable Macro Button
+local MobileMacroBtn = Instance.new("TextButton", ScreenGui)
+MobileMacroBtn.Name = "MMHub_MobileMacroBtn"
+MobileMacroBtn.Size = UDim2.new(0, 82, 0, 30)
+MobileMacroBtn.Position = UDim2.new(1, -98, 0.42, 0)
+MobileMacroBtn.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
+MobileMacroBtn.BackgroundTransparency = 0.2
+MobileMacroBtn.Text = "MACRO: OFF"
+MobileMacroBtn.Font = Enum.Font.GothamBold
+MobileMacroBtn.TextSize = 9.5
+MobileMacroBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MobileMacroBtn.Active = true
+MobileMacroBtn.AutoButtonColor = false
+MobileMacroBtn.ZIndex = 120
+Instance.new("UICorner", MobileMacroBtn).CornerRadius = UDim.new(0, 8)
+local mobMacroStroke = Instance.new("UIStroke", MobileMacroBtn); mobMacroStroke.Thickness = 1.2; registerStroke(mobMacroStroke)
 
-local function syncMobileAimUI()
+local AimbotToggleSync = nil
+local MacroToggleSync = nil
+
+local function syncFloatingButtons()
 	MobileAimBtn.Visible = S.Aim.ShowAimButton == true
-	local active = S.Aim.Enabled == true
-	MobileAimBtn.Text = active and "AIM: ON" or "AIM: OFF"
-	MobileAimBtn.BackgroundColor3 = active and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
-	if AimbotToggleSync then
-		AimbotToggleSync(active, false)
-	end
+	local aimActive = S.Aim.Enabled == true
+	MobileAimBtn.Text = aimActive and "AIM: ON" or "AIM: OFF"
+	MobileAimBtn.BackgroundColor3 = aimActive and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
+	if AimbotToggleSync then AimbotToggleSync(aimActive, false) end
+
+	MobileMacroBtn.Visible = S.Macro.ShowMacroButton == true
+	local macroActive = S.Macro.Enabled == true
+	MobileMacroBtn.Text = macroActive and "MACRO: ON" or "MACRO: OFF"
+	MobileMacroBtn.BackgroundColor3 = macroActive and Color3.fromRGB(24, 18, 38) or Color3.fromRGB(16, 14, 24)
+	if MacroToggleSync then MacroToggleSync(macroActive, false) end
 end
 
 local function toggleAimbot()
 	S.Aim.Enabled = not S.Aim.Enabled
-	if S.Aim.Enabled then
-		ensureSilentHook()
-	end
-	syncMobileAimUI()
+	if S.Aim.Enabled then ensureSilentHook() end
+	syncFloatingButtons()
 	Notify("Aimbot", S.Aim.Enabled and "Aimbot enabled" or "Aimbot disabled", 1.2)
 end
 
+local function toggleMacro()
+	S.Macro.Enabled = not S.Macro.Enabled
+	syncFloatingButtons()
+	Notify("Macro", S.Macro.Enabled and ("Running " .. S.Macro.Preset) or "Macro stopped", 1.2)
+end
+
 makeDraggable(MobileAimBtn, toggleAimbot)
+makeDraggable(MobileMacroBtn, toggleMacro)
 
 -- Floating Draggable Reopen Button
 local ReopenBtn = Instance.new("ImageButton", ScreenGui)
@@ -651,27 +707,27 @@ local rStroke = Instance.new("UIStroke", ReopenBtn); rStroke.Thickness = 1.6; re
 
 -- Main Window
 local Main = Instance.new("Frame", ScreenGui)
-Main.Size = UDim2.new(0, 450, 0, 305)
-Main.Position = UDim2.new(0.5, -225, 0.5, -152)
+Main.Size = UDim2.new(0, 440, 0, 295)
+Main.Position = UDim2.new(0.5, -220, 0.5, -147)
 Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
 Main.BackgroundTransparency = 0.14
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Active = true
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 20)
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local mainStroke = Instance.new("UIStroke", Main); mainStroke.Thickness = 1.2; mainStroke.Transparency = 0.35; registerStroke(mainStroke)
 
 local MainScale = Instance.new("UIScale", Main)
 local function fitScreen()
 	local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	MainScale.Scale = math.clamp(math.min((vp.X - 20) / 450, (vp.Y - 20) / 305), 0.65, 1.05)
+	MainScale.Scale = math.clamp(math.min((vp.X - 24) / 440, (vp.Y - 24) / 295), 0.65, 1.0)
 end
 fitScreen()
 if camera then trackConn(camera:GetPropertyChangedSignal("ViewportSize"):Connect(fitScreen)) end
 
 -- Header
 local Header = Instance.new("Frame", Main)
-Header.Size = UDim2.new(1, 0, 0, 42)
+Header.Size = UDim2.new(1, 0, 0, 40)
 Header.BackgroundTransparency = 1
 Header.ZIndex = 15
 
@@ -682,13 +738,13 @@ Instance.new("UICorner", Logo).CornerRadius = UDim.new(0, 6)
 local lStroke = Instance.new("UIStroke", Logo); lStroke.Thickness = 1; registerStroke(lStroke)
 
 local TitleLbl = Instance.new("TextLabel", Header)
-TitleLbl.Position = UDim2.new(0, 45, 0, 6); TitleLbl.Size = UDim2.new(0, 220, 0, 16)
+TitleLbl.Position = UDim2.new(0, 45, 0, 5); TitleLbl.Size = UDim2.new(0, 220, 0, 16)
 TitleLbl.BackgroundTransparency = 1; TitleLbl.Text = APP_TITLE .. " • " .. APP_VERSION
 TitleLbl.Font = Enum.Font.GothamBold; TitleLbl.TextSize = 13; TitleLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
-SubLbl.Position = UDim2.new(0, 45, 0, 22); SubLbl.Size = UDim2.new(0, 220, 0, 12)
+SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 220, 0, 12)
 SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Mobile Blox Fruits PvP"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -723,7 +779,7 @@ makeDraggable(ReopenBtn, function()
 end)
 
 -- Dragging main window
-local dragging, dragStart, startPos
+local dragging, dragStart, startPos, lastWinDrag = false, nil, nil, 0
 Header.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		dragging = true; dragStart = input.Position; startPos = Main.Position
@@ -733,25 +789,28 @@ Header.InputBegan:Connect(function(input)
 	end
 end)
 UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
-		local d = input.Position - dragStart
-		Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-	end
+	if not dragging then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local now = os.clock()
+	if now - lastWinDrag < 0.016 then return end
+	lastWinDrag = now
+	local d = input.Position - dragStart
+	Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
 end)
 
 -- Dock & Content Area
 local Dock = Instance.new("ScrollingFrame", Main)
-Dock.Size = UDim2.new(0, 102, 1, -52); Dock.Position = UDim2.new(0, 8, 0, 44)
+Dock.Size = UDim2.new(0, 100, 1, -50); Dock.Position = UDim2.new(0, 8, 0, 42)
 Dock.BackgroundColor3 = Color3.fromRGB(14, 12, 22); Dock.BackgroundTransparency = 0.55
 Dock.BorderSizePixel = 0; Dock.ScrollBarThickness = 0; Dock.AutomaticCanvasSize = Enum.AutomaticSize.Y; Dock.CanvasSize = UDim2.new(0, 0, 0, 0)
 Dock.ZIndex = 12
 Instance.new("UICorner", Dock).CornerRadius = UDim.new(0, 12)
 local dStroke = Instance.new("UIStroke", Dock); dStroke.Thickness = 1; dStroke.Transparency = 0.45; registerStroke(dStroke)
-local dPad = Instance.new("UIPadding", Dock); dPad.PaddingTop = UDim.new(0, 6); dPad.PaddingBottom = UDim.new(0, 6); dPad.PaddingLeft = UDim.new(0, 4); dPad.PaddingRight = UDim.new(0, 4)
+local dPad = Instance.new("UIPadding", Dock); dPad.PaddingTop = UDim.new(0, 5); dPad.PaddingBottom = UDim.new(0, 5); dPad.PaddingLeft = UDim.new(0, 4); dPad.PaddingRight = UDim.new(0, 4)
 local dList = Instance.new("UIListLayout", Dock); dList.SortOrder = Enum.SortOrder.LayoutOrder; dList.Padding = UDim.new(0, 4)
 
 local Content = Instance.new("Frame", Main)
-Content.Size = UDim2.new(1, -122, 1, -52); Content.Position = UDim2.new(0, 116, 0, 44)
+Content.Size = UDim2.new(1, -118, 1, -50); Content.Position = UDim2.new(0, 114, 0, 42)
 Content.BackgroundTransparency = 1; Content.ZIndex = 10
 
 -- ============================================================
@@ -764,6 +823,7 @@ local TABS = {
 	{ id = "Home",     name = "Home" },
 	{ id = "Aimbot",   name = "Aimbot" },
 	{ id = "PvP",      name = "PvP" },
+	{ id = "Macro",    name = "Macro" },
 	{ id = "Mobility", name = "Mobility" },
 	{ id = "Visuals",  name = "Visuals" },
 	{ id = "Themes",   name = "Themes" },
@@ -797,13 +857,13 @@ for idx, t in ipairs(TABS) do
 	local pPad = Instance.new("UIPadding", page); pPad.PaddingRight = UDim.new(0, 4)
 
 	local btn = Instance.new("TextButton", Dock)
-	btn.LayoutOrder = idx; btn.Size = UDim2.new(1, 0, 0, 28)
+	btn.LayoutOrder = idx; btn.Size = UDim2.new(1, 0, 0, 26)
 	btn.BackgroundColor3 = Color3.fromRGB(22, 18, 34); btn.BackgroundTransparency = 0.55
 	btn.Text = ""; btn.AutoButtonColor = false; btn.ZIndex = 13
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
 	local pill = Instance.new("Frame", btn)
-	pill.Size = UDim2.new(0, 3, 0, 14); pill.Position = UDim2.new(0, 3, 0.5, -7)
+	pill.Size = UDim2.new(0, 3, 0, 13); pill.Position = UDim2.new(0, 3, 0.5, -6.5)
 	pill.BackgroundColor3 = CurrentAccent; pill.BackgroundTransparency = 1; pill.ZIndex = 14
 	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 	registerFill(pill)
@@ -883,9 +943,7 @@ local function addToggle(card, title, desc, default, cb)
 		state = (nextState == true)
 		ActiveToggleFrames[sw] = state
 		sw.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(34, 30, 48)
-		TweenService:Create(knob, TweenInfo.new(0.15, Enum.EasingStyle.Quart), {
-			Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
-		}):Play()
+		knob.Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 		if runCb and cb then pcall(cb, state) end
 	end
 
@@ -1014,7 +1072,7 @@ do
 				end
 				tgtLbl.Text = CurrentTargetModel and ("Target: " .. CurrentTargetModel.Name) or "Target: None"
 			end)
-			task.wait(0.35)
+			task.wait(0.4)
 		end
 	end)
 end
@@ -1025,13 +1083,13 @@ do
 	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", true, function(s)
 		S.Aim.Enabled = s
 		if s then ensureSilentHook() end
-		syncMobileAimUI()
+		syncFloatingButtons()
 	end)
 	AimbotToggleSync = applyAimbotToggle
 
 	addToggle(c0, "Show Aim Button", "Display floating AIM button on screen", true, function(s)
 		S.Aim.ShowAimButton = s
-		syncMobileAimUI()
+		syncFloatingButtons()
 	end)
 
 	addToggle(c0, "Lock UI Positions", "Lock or unlock dragging on floating buttons", false, function(s)
@@ -1066,7 +1124,7 @@ do
 	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", false, function(s) S.PvP.Camlock = s end)
 	addSlider(c1, "Camlock Smoothness", 5, 100, 35, 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
 	addToggle(c1, "Fast Attack", "Rapid tool activation & M1 loop", false, function(s) S.PvP.FastAttack = s end)
-	addSlider(c1, "Attack Delay (ms)", 50, 400, 110, 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
+	addSlider(c1, "Attack Delay (ms)", 60, 400, 120, 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
 	addToggle(c1, "Auto Buso Haki", "Keep Armament Haki active", false, function(s) S.PvP.AutoBuso = s end)
 	addToggle(c1, "Auto Observation", "Keep Ken/Observation active", false, function(s) S.PvP.AutoKen = s end)
 
@@ -1081,7 +1139,6 @@ do
 		end
 	end)
 
-	-- Auto Haki loop
 	task.spawn(function()
 		local lastBuso, lastKen = 0, 0
 		while IsScriptRunning do
@@ -1111,11 +1168,10 @@ do
 					end
 				end
 			end)
-			task.wait(0.4)
+			task.wait(0.45)
 		end
 	end)
 
-	-- Fast attack loop
 	task.spawn(function()
 		while IsScriptRunning do
 			if S.PvP.FastAttack then
@@ -1134,7 +1190,6 @@ do
 		end
 	end)
 
-	-- Combo loop
 	task.spawn(function()
 		local keys = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C }
 		local idx = 1
@@ -1148,6 +1203,68 @@ do
 				task.wait(S.PvP.ComboDelay)
 			else
 				task.wait(0.2)
+			end
+		end
+	end)
+end
+
+-- MACRO TAB
+do
+	local c1 = createCard(Pages.Macro, "Macro Sequence")
+	local _, applyMacroToggle = addToggle(c1, "Enable Macro", "Run key sequence on loop or once", false, function(s)
+		S.Macro.Enabled = s
+		syncFloatingButtons()
+	end)
+	MacroToggleSync = applyMacroToggle
+
+	addToggle(c1, "Show Macro Button", "Display floating MACRO button on screen", true, function(s)
+		S.Macro.ShowMacroButton = s
+		syncFloatingButtons()
+	end)
+
+	addChoice(c1, "Key Sequence", { "Z-X-C-V", "Z-X-C", "1-2-3-4", "F-Z-X-C" }, 1, function(v)
+		S.Macro.Preset = v
+	end)
+
+	addSlider(c1, "Step Delay (ms)", 80, 900, 220, 20, function(v)
+		S.Macro.StepDelay = v / 1000
+	end)
+
+	addToggle(c1, "Loop Sequence", "Repeat macro continuously while enabled", true, function(s)
+		S.Macro.Loop = s
+	end)
+
+	addToggle(c1, "Auto-Equip Tool", "Equip first tool from backpack if unarmed", true, function(s)
+		S.Macro.AutoEquipTool = s
+	end)
+
+	addButton(c1, "Run Sequence Once", function()
+		equipFirstToolIfNeeded()
+		local seq = MACRO_PRESETS[S.Macro.Preset] or MACRO_PRESETS["Z-X-C-V"]
+		for _, key in ipairs(seq) do
+			if not IsScriptRunning then break end
+			pressKey(key)
+			task.wait(S.Macro.StepDelay)
+		end
+	end)
+
+	task.spawn(function()
+		while IsScriptRunning do
+			if S.Macro.Enabled then
+				equipFirstToolIfNeeded()
+				local seq = MACRO_PRESETS[S.Macro.Preset] or MACRO_PRESETS["Z-X-C-V"]
+				for _, key in ipairs(seq) do
+					if not IsScriptRunning or not S.Macro.Enabled then break end
+					pressKey(key)
+					task.wait(S.Macro.StepDelay)
+				end
+				if not S.Macro.Loop then
+					S.Macro.Enabled = false
+					syncFloatingButtons()
+					task.wait(0.2)
+				end
+			else
+				task.wait(0.18)
 			end
 		end
 	end)
@@ -1236,7 +1353,7 @@ do
 			if S.ESP.Players or S.ESP.NPCs then
 				pcall(refreshESP)
 			end
-			task.wait(1.0)
+			task.wait(1.1)
 		end
 	end)
 end
@@ -1246,7 +1363,7 @@ do
 	local c1 = createCard(Pages.Themes, "Accent Theme")
 	local grid = Instance.new("Frame", c1)
 	grid.Size = UDim2.new(1, 0, 0, 56); grid.BackgroundTransparency = 1
-	local gl = Instance.new("UIGridLayout", grid); gl.CellSize = UDim2.new(0, 62, 0, 25); gl.CellPadding = UDim2.new(0, 5, 0, 5)
+	local gl = Instance.new("UIGridLayout", grid); gl.CellSize = UDim2.new(0, 60, 0, 25); gl.CellPadding = UDim2.new(0, 5, 0, 5)
 	for _, name in ipairs(THEME_ORDER) do
 		local b = Instance.new("TextButton", grid)
 		b.BackgroundColor3 = THEMES[name]; b.Text = name
@@ -1264,7 +1381,7 @@ do
 	addButton(c2, "Reset All Settings", function()
 		for _, fn in ipairs(ResetCallbacks) do pcall(fn) end
 		setTheme("Purple")
-		syncMobileAimUI()
+		syncFloatingButtons()
 		Notify(APP_TITLE, "Reset to defaults.")
 	end)
 end
@@ -1273,12 +1390,12 @@ end
 -- FRAME & PHYSICS LOOPS
 -- ============================================================
 local waterPart = nil
+local lastPhysicsStep = 0
 
 trackConn(RunService.RenderStepped:Connect(function()
 	if not IsScriptRunning then return end
 	if not camera and Workspace.CurrentCamera then camera = Workspace.CurrentCamera end
 
-	-- Update FOV circle
 	if S.Aim.FOVEnabled and camera then
 		FOVCircle.Visible = true
 		local d = S.Aim.FOVRadius * 2
@@ -1293,11 +1410,9 @@ trackConn(RunService.RenderStepped:Connect(function()
 		FOVCircle.Visible = false
 	end
 
-	-- Compute target and predicted aim point once per frame
 	CurrentTargetModel = computeBestTarget()
 	CurrentTargetPos = CurrentTargetModel and getAimPosition(CurrentTargetModel) or nil
 
-	-- 2D Tracer
 	if S.Aim.TracersEnabled and CurrentTargetPos and camera then
 		local myRoot = getRoot(lp and lp.Character)
 		local sp, onScreen = camera:WorldToViewportPoint(CurrentTargetPos)
@@ -1319,13 +1434,11 @@ trackConn(RunService.RenderStepped:Connect(function()
 		TracerLine.Visible = false
 	end
 
-	-- Optional Camlock
 	if S.PvP.Camlock and CurrentTargetPos and camera then
 		local goal = CFrame.lookAt(camera.CFrame.Position, CurrentTargetPos)
 		camera.CFrame = camera.CFrame:Lerp(goal, math.clamp(S.PvP.CamlockSmoothness, 0.05, 1))
 	end
 
-	-- WalkSpeed / JumpPower
 	local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
 	if hum then
 		if S.Mobility.WalkSpeedEnabled then
@@ -1340,6 +1453,10 @@ end))
 
 trackConn(RunService.Stepped:Connect(function()
 	if not IsScriptRunning then return end
+	local now = os.clock()
+	if now - lastPhysicsStep < 0.05 then return end
+	lastPhysicsStep = now
+
 	local char = lp and lp.Character
 	if not char then return end
 
@@ -1378,7 +1495,6 @@ trackConn(UserInputService.JumpRequest:Connect(function()
 	end
 end))
 
--- Anti-AFK
 if lp then
 	trackConn(lp.Idled:Connect(function()
 		if S.Mobility.AntiAFK and camera then
@@ -1392,6 +1508,6 @@ end
 if S.Aim.Enabled then
 	ensureSilentHook()
 end
-syncMobileAimUI()
+syncFloatingButtons()
 selectTab("Home")
 Notify(APP_TITLE, APP_VERSION .. " loaded.")
