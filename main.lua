@@ -1,4 +1,4 @@
--- M_M-HUB (Loader Fix + Anti-AFK + No Camera Shake + Mute BGM + SafeZone Check + Modern UI + Live Wallpapers + PvP Lock UI)
+-- M_M-HUB (Execute Fix + Anti-AFK + No Camera Shake + Mute BGM + SafeZone Check + Modern UI + Live Wallpapers + PvP Lock UI)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -11,54 +11,70 @@ local Stats = game:GetService("Stats")
 local Lighting = game:GetService("Lighting")
 local SoundService = game:GetService("SoundService")
 
-local VirtualUser = select(2, pcall(function()
-	return game:GetService("VirtualUser")
-end))
-local VirtualInputManager = select(2, pcall(function()
-	return game:GetService("VirtualInputManager")
-end))
+local function safeService(name)
+	local ok, svc = pcall(function()
+		return game:GetService(name)
+	end)
+	return ok and svc or nil
+end
+
+local VirtualUser = safeService("VirtualUser")
+local VirtualInputManager = safeService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
+	local t0 = os.clock()
 	repeat
-		task.wait(0.1)
+		task.wait(0.05)
 		LocalPlayer = Players.LocalPlayer
-	until LocalPlayer
+	until LocalPlayer or (os.clock() - t0) > 10
 end
 
 local Camera = Workspace.CurrentCamera
 task.spawn(function()
-	while not Camera do
-		task.wait(0.1)
+	local t0 = os.clock()
+	while not Camera and (os.clock() - t0) < 10 do
+		task.wait(0.05)
 		Camera = Workspace.CurrentCamera
 	end
 end)
 
-local parentGui = nil
-pcall(function()
+local function resolveParentGui()
+	local target = nil
 	if type(gethui) == "function" then
-		parentGui = gethui()
+		pcall(function()
+			target = gethui()
+		end)
 	end
-end)
-if not parentGui then
-	pcall(function()
-		parentGui = CoreGui
-	end)
-end
-if not parentGui and LocalPlayer then
-	pcall(function()
-		parentGui = LocalPlayer:WaitForChild("PlayerGui", 5)
-	end)
-end
-if not parentGui then
-	parentGui = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if not target then
+		pcall(function()
+			target = CoreGui
+		end)
+	end
+	if not target and LocalPlayer then
+		pcall(function()
+			target = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
+		end)
+	end
+	return target
 end
 
+local parentGui = resolveParentGui()
+
 pcall(function()
-	local target = parentGui or (LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui"))
-	if target then
-		for _, old in ipairs(target:GetChildren()) do
-			if old.Name:find("MMHub_") or old.Name:find("DarlingX") or old.Name:find("DarlingHub_") or old.Name:find("DarlingPvPESPOverlay") then
+	local containers = {}
+	if parentGui then
+		table.insert(containers, parentGui)
+	end
+	if LocalPlayer then
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if pg and not table.find(containers, pg) then
+			table.insert(containers, pg)
+		end
+	end
+	for _, container in ipairs(containers) do
+		for _, old in ipairs(container:GetChildren()) do
+			if old:IsA("ScreenGui") and (old.Name:find("MMHub_") or old.Name:find("DarlingX") or old.Name:find("DarlingHub_") or old.Name:find("DarlingPvPESPOverlay")) then
 				pcall(function()
 					old:Destroy()
 				end)
@@ -150,7 +166,7 @@ end
 local function getPingMs()
 	local ms = 0
 	pcall(function()
-		local netStats = Stats:FindFirstChild("Network")
+		local netStats = Stats and Stats:FindFirstChild("Network")
 		local item = netStats and netStats:FindFirstChild("ServerStatsItem") and netStats.ServerStatsItem:FindFirstChild("Data Ping")
 		if item then
 			ms = math.floor(item:GetValue() + 0.5)
@@ -162,7 +178,9 @@ end
 local function getMemoryMb()
 	local mb = 0
 	pcall(function()
-		mb = math.floor(Stats:GetTotalMemoryUsageMb() + 0.5)
+		if Stats then
+			mb = math.floor(Stats:GetTotalMemoryUsageMb() + 0.5)
+		end
 	end)
 	return math.max(mb, 0)
 end
@@ -233,7 +251,8 @@ local function isSilentAimAlly(player)
 	if not player then
 		return false
 	end
-	local main = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("Main")
+	local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local main = pg and pg:FindFirstChild("Main")
 	local frame = main and main:FindFirstChild("Allies")
 		and main.Allies:FindFirstChild("Container")
 		and main.Allies.Container:FindFirstChild("Allies")
@@ -708,12 +727,19 @@ function Core.installHooks()
 	end
 	Core.IsHooked = true
 
-	local mouse = LocalPlayer and LocalPlayer:GetMouse()
+	local wrapClosure = (type(newcclosure) == "function") and newcclosure or function(fn)
+		return fn
+	end
+
+	local mouse = nil
+	pcall(function()
+		mouse = LocalPlayer and LocalPlayer:GetMouse()
+	end)
 	if mouse and type(hookmetamethod) == "function" then
 		pcall(function()
 			local oldIndex
-			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-				if not IsScriptRunning or self ~= mouse or (checkcaller and checkcaller()) then
+			oldIndex = hookmetamethod(game, "__index", wrapClosure(function(self, key)
+				if not IsScriptRunning or self ~= mouse or (type(checkcaller) == "function" and checkcaller()) then
 					return oldIndex(self, key)
 				end
 				if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
@@ -749,19 +775,16 @@ function Core.installHooks()
 	end
 
 	local function hookMouseModule()
-		local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
-		if not mouseModInstance then
-			pcall(function()
-				mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2)
-			end)
-		end
+		local mouseModInstance = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Mouse")
 		if mouseModInstance and type(getrawmetatable) == "function" then
 			local ok, mouseMod = pcall(require, mouseModInstance)
 			if ok and typeof(mouseMod) == "table" then
 				pcall(function()
 					local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
 					local mmt = getrawmetatable(mouseMod) or {}
-					pcall(setreadonly, mmt, false)
+					if type(setreadonly) == "function" then
+						pcall(setreadonly, mmt, false)
+					end
 					rawset(mouseMod, "Hit", nil)
 					rawset(mouseMod, "Target", nil)
 					mmt.__index = function(_, key)
@@ -786,22 +809,19 @@ function Core.installHooks()
 						end
 					end
 					setmetatable(mouseMod, mmt)
-					pcall(setreadonly, mmt, true)
+					if type(setreadonly) == "function" then
+						pcall(setreadonly, mmt, true)
+					end
 				end)
 			end
 		end
 	end
 	hookMouseModule()
-	task.delay(1, function()
-		if IsScriptRunning then
-			hookMouseModule()
-		end
-	end)
 
 	if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
 		pcall(function()
 			local oldNamecall
-			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			oldNamecall = hookmetamethod(game, "__namecall", wrapClosure(function(self, ...)
 				local method = getnamecallmethod()
 				local args = { ... }
 				if not IsScriptRunning or args[1] == "TAP" then
@@ -865,13 +885,21 @@ local function getESPOverlayGui()
 	if ESPOverlayGui and ESPOverlayGui.Parent then
 		return ESPOverlayGui
 	end
+	if not parentGui then
+		parentGui = resolveParentGui()
+	end
+	if not parentGui then
+		return nil
+	end
 	local gui = Instance.new("ScreenGui")
 	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "MMHub_PvPESPOverlay", false, true
 	gui.DisplayOrder, gui.ZIndexBehavior = 2147480000, Enum.ZIndexBehavior.Sibling
 	if syn and syn.protect_gui then
 		pcall(syn.protect_gui, gui)
 	end
-	gui.Parent = parentGui
+	pcall(function()
+		gui.Parent = parentGui
+	end)
 	ESPOverlayGui = gui
 	return gui
 end
@@ -1400,9 +1428,11 @@ function ClientTweaks.SetMuteBGM(state)
 	ClientTweaks.MuteBgmEnabled = target
 	if target then
 		for _, container in ipairs({ SoundService, Workspace, ReplicatedStorage }) do
-			for _, desc in ipairs(container:GetDescendants()) do
-				if desc:IsA("Sound") then
-					applyMuteToSound(desc)
+			if container then
+				for _, desc in ipairs(container:GetDescendants()) do
+					if desc:IsA("Sound") then
+						applyMuteToSound(desc)
+					end
 				end
 			end
 		end
@@ -1479,9 +1509,20 @@ end
 -- ============================================================
 -- FOV OVERLAY & AIM TRACERS
 -- ============================================================
+local function attachGui(gui)
+	if not parentGui then
+		parentGui = resolveParentGui()
+	end
+	if parentGui then
+		pcall(function()
+			gui.Parent = parentGui
+		end)
+	end
+end
+
 local FovGui = Instance.new("ScreenGui")
 FovGui.Name, FovGui.ResetOnSpawn, FovGui.IgnoreGuiInset, FovGui.DisplayOrder = "MMHub_FOV", false, true, 999999
-FovGui.Parent = parentGui
+attachGui(FovGui)
 
 local FovRing = Instance.new("Frame", FovGui)
 FovRing.AnchorPoint, FovRing.BackgroundTransparency, FovRing.Visible = Vector2.new(0.5, 0.5), 1, false
@@ -1492,7 +1533,7 @@ RegisterThemeStroke(fovStroke)
 
 local TracerGui = Instance.new("ScreenGui")
 TracerGui.Name, TracerGui.ResetOnSpawn, TracerGui.IgnoreGuiInset, TracerGui.DisplayOrder = "MMHub_Tracers", false, true, 1000001
-TracerGui.Parent = parentGui
+attachGui(TracerGui)
 
 local TracerLineFrame = Instance.new("Frame", TracerGui)
 TracerLineFrame.AnchorPoint, TracerLineFrame.BorderSizePixel, TracerLineFrame.Visible = Vector2.new(0.5, 0.5), 0, false
@@ -1554,7 +1595,8 @@ end
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name, ScreenGui.ResetOnSpawn, ScreenGui.DisplayOrder, ScreenGui.IgnoreGuiInset = "MMHub_UI", false, 10000, true
-ScreenGui.Parent = parentGui
+ScreenGui.Enabled = true
+attachGui(ScreenGui)
 
 local DEFAULT_STATS_POS = UDim2.new(0, 14, 0.72, 0)
 local StatsHud = Instance.new("Frame", ScreenGui)
@@ -1634,7 +1676,7 @@ RegisterThemeStroke(Instance.new("UIStroke", FloatingOpen))
 local Main = Instance.new("Frame")
 Main.Name, Main.Size, Main.Position = "MMHub_MainWindow", UDim2.new(0, 470, 0, 322), UDim2.new(0.5, -235, 0.5, -161)
 Main.BackgroundColor3, Main.BackgroundTransparency, Main.BorderSizePixel = Color3.fromRGB(11, 10, 17), 0.18, 0
-Main.ClipsDescendants, Main.Active, Main.ZIndex = true, true, 10
+Main.ClipsDescendants, Main.Active, Main.Visible, Main.ZIndex = true, true, true, 10
 Main.Parent = ScreenGui
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
 local MainStroke = Instance.new("UIStroke", Main)
@@ -1648,7 +1690,6 @@ bgGrad.Color = ColorSequence.new({
 })
 bgGrad.Rotation = 135
 
--- Live Wallpaper Layer inside Main
 local WallpaperLayer = Instance.new("Frame", Main)
 WallpaperLayer.Name = "LiveWallpaperLayer"
 WallpaperLayer.Size, WallpaperLayer.Position = UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0)
@@ -1708,7 +1749,6 @@ local function stepWallpaper(dt)
 	end
 end
 
--- Top Accent Bar & Header
 local topAccentBar = Instance.new("Frame", Main)
 topAccentBar.Size, topAccentBar.Position = UDim2.new(1, 0, 0, 2), UDim2.new(0, 0, 0, 0)
 topAccentBar.BorderSizePixel, topAccentBar.ZIndex = 0, 17
@@ -2254,7 +2294,7 @@ local function clearIgnoredDistractions()
 end
 
 local function switchTeam(teamName)
-	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local remotes = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and (remotes:FindFirstChild("CommF_") or remotes:FindFirstChild("CommF"))
 	if commF then
 		pcall(function()
@@ -2346,7 +2386,7 @@ local function performFastAttack()
 			return
 		end
 		if basePart and #hits > 0 then
-			local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+			local net = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
 			local regAttack = net and (net:FindFirstChild("RE/RegisterAttack") or net:FindFirstChild("RegisterAttack"))
 			local regHit = net and (net:FindFirstChild("RE/RegisterHit") or net:FindFirstChild("RegisterHit"))
 			if regAttack and PvPConfig.FastAttack then
@@ -2395,7 +2435,7 @@ local function performGunAutoFire()
 		return
 	end
 	local aimPos = Core.CurrentTargetPosition or targetPart.Position
-	local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+	local net = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
 	local shootEvent = net and net:FindFirstChild("RE/ShootGunEvent")
 	pcall(function()
 		tool:SetAttribute("LocalOverheat", 0)
@@ -2417,7 +2457,7 @@ local function runAutoBuffs()
 	if not char or not hum or hum.Health <= 0 then
 		return
 	end
-	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local remotes = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Remotes")
 	local commF = remotes and (remotes:FindFirstChild("CommF_") or remotes:FindFirstChild("CommF"))
 	local commE = remotes and remotes:FindFirstChild("CommE")
 
@@ -2456,7 +2496,7 @@ local function runAutoBuffs()
 end
 
 -- ============================================================
--- TABS & CONTROLS (NO DUPLICATES IN HOME)
+-- TABS & CONTROLS
 -- ============================================================
 local homePage = CreateTab("Home", "Home")
 local lockPage = CreateTab("LockUI", "Lock UI")
@@ -2471,7 +2511,6 @@ local tweakPage = CreateTab("Tweaks", "Tweaks")
 local savePage = CreateTab("AutoSave", "Auto Save")
 local themePage = CreateTab("Themes", "Themes")
 
--- Home (Unique quick toggles only)
 local homeCard = CreateCard(homePage, "Status & Core Quick Toggles")
 local statusLbl = AddLabel(homeCard, "Aimbot: OFF", 20)
 
@@ -2482,7 +2521,6 @@ AddToggle(homeCard, "Ping & FPS HUD", "Show live performance overlay", false, fu
 	PvPConfig.ShowStatsHud, StatsHud.Visible = v, v
 end, "StatsHud")
 
--- PvP Lock UI Tab
 local lockCard = CreateCard(lockPage, "PvP Target Lock & Distraction Filter")
 lockStatusLbl = AddLabel(lockCard, "[AUTO] Target: None", 20)
 ignoredCountLbl = AddLabel(lockCard, "Ignored Distractions: 0", 18)
@@ -2506,7 +2544,6 @@ AddButton(lockCard, "Reset Lock HUD Position", function()
 	PvPLockPanel.Position = DEFAULT_LOCK_HUD_POS
 end)
 
--- Aimbot
 local aimCard = CreateCard(aimPage, "Player & NPC Silent Aim")
 AddToggle(aimCard, "Player Aimbot", "Silent aim onto enemy players", false, function(v)
 	Core.PlayerAimEnabled = v
@@ -2567,7 +2604,6 @@ AddToggle(blCard, "Blacklist Melee C", "Keeps Melee C unredirected", false, func
 	Core.BlacklistedKeys.Melee.C = v
 end, "BLMeleeC")
 
--- ESP
 local espMainCard = CreateCard(espPage, "PvP ESP Style & Master")
 AddToggle(espMainCard, "Enable Player ESP", "Strict player-only ESP", false, function(v)
 	if v then
@@ -2610,7 +2646,6 @@ AddToggle(espDataCard, "PvP / SafeZone Status", nil, true, function(v)
 	ESP.PvPStatus = v
 end, "ESPPvPStatus")
 
--- PvP
 local pvpLockCard = CreateCard(pvpPage, "Camlock & Gun")
 AddToggle(pvpLockCard, "Camlock", "Toggle with Key C", false, function(v)
 	setCamlock(v)
@@ -2663,7 +2698,6 @@ AddToggle(pvpCombatCard, "Anti-Stun", nil, false, function(v)
 	PvPConfig.AntiStun = v
 end, "AntiStun")
 
--- Switch Teams Tab
 local teamsCard = CreateCard(teamsPage, "Team Switcher")
 local currentTeamLbl = AddLabel(teamsCard, "Current Team: " .. (LocalPlayer and LocalPlayer.Team and LocalPlayer.Team.Name or "Neutral"), 20)
 local pirateBtn = AddButton(teamsCard, "Join Pirates", function()
@@ -2676,7 +2710,6 @@ local marineBtn = AddButton(teamsCard, "Join Marines", function()
 end)
 marineBtn.BackgroundColor3 = Color3.fromRGB(32, 78, 165)
 
--- Ping & FPS Tab
 local statsCard = CreateCard(statsPage, "Live Performance Monitor")
 local pingFpsLbl = AddLabel(statsCard, "FPS: --  |  Ping: -- ms", 22)
 local memLbl = AddLabel(statsCard, "Memory: -- MB  |  Players: --", 20)
@@ -2689,7 +2722,6 @@ AddButton(statsCard, "Reset HUD Position", function()
 	StatsHud.Position = DEFAULT_STATS_POS
 end)
 
--- Player Profile Tab
 local profileCard = CreateCard(profilePage, "Player Profile")
 local profileIdentityLbl = AddLabel(profileCard, "Player: -- (@--)", 22)
 local profileMetaLbl = AddLabel(profileCard, "Team: --  |  Level: --", 20)
@@ -2716,7 +2748,6 @@ end
 
 AddButton(profileCard, "Refresh Profile", refreshProfile)
 
--- Macro
 local macroCard = CreateCard(macroPage, "Skill Combo Sequence")
 AddToggle(macroCard, "Include V Skill in Combo", "Cycles Z-X-C-V instead of Z-X-C", false, function(v)
 	PvPConfig.ComboIncludeV = v
@@ -2739,7 +2770,6 @@ AddButton(macroCard, "Run Skill Combo Once", function()
 	end
 end)
 
--- Tweaks
 local tweakCard = CreateCard(tweakPage, "Performance, Audio, Camera & AFK")
 AddToggle(tweakCard, "Anti-AFK", "Prevents idle kick while standing or farming", false, function(v)
 	ClientTweaks.SetAntiAFK(v)
@@ -2757,7 +2787,6 @@ AddToggle(tweakCard, "No Animations", "Stops movement freeze & sideways anim bug
 	ClientTweaks.SetNoAnimations(v)
 end, "NoAnimations")
 
--- Auto Save Tab
 local saveCard = CreateCard(savePage, "Configuration Auto Save")
 local saveStatusLbl = AddLabel(saveCard, "Status: Ready", 20)
 local SAVE_FILE_NAME = "MMHub_Config.json"
@@ -2969,7 +2998,6 @@ AddButton(saveCard, "Reset Defaults", function()
 	saveStatusLbl.Text = "Defaults restored"
 end)
 
--- Themes & Live Wallpapers
 local wallpaperCard = CreateCard(themePage, "Live Wallpaper")
 AddChoice(wallpaperCard, "Wallpaper", WALLPAPER_MODES, 1, function(v)
 	CurrentWallpaper = v
@@ -2986,30 +3014,6 @@ for _, name in ipairs(THEME_ORDER) do
 		b.TextColor3 = Color3.fromRGB(0, 0, 0)
 	end
 end
-
--- ============================================================
--- SIMPLE LOADING ANIMATION (GUARANTEED FINISH)
--- ============================================================
-local LoaderOverlay = Instance.new("Frame", Main)
-LoaderOverlay.Name = "SimpleLoader"
-LoaderOverlay.Size, LoaderOverlay.Position = UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0)
-LoaderOverlay.BackgroundColor3, LoaderOverlay.BorderSizePixel, LoaderOverlay.ZIndex = Color3.fromRGB(11, 10, 17), 0, 50
-Instance.new("UICorner", LoaderOverlay).CornerRadius = UDim.new(0, 16)
-
-local loaderLbl = Instance.new("TextLabel", LoaderOverlay)
-loaderLbl.Size, loaderLbl.Position = UDim2.new(1, -40, 0, 22), UDim2.new(0, 20, 0.5, -24)
-loaderLbl.BackgroundTransparency, loaderLbl.Text = 1, "Loading M_M-HUB..."
-loaderLbl.Font, loaderLbl.TextSize, loaderLbl.TextColor3, loaderLbl.ZIndex = Enum.Font.GothamBold, 12, Color3.fromRGB(255, 255, 255), 51
-
-local loaderTrack = Instance.new("Frame", LoaderOverlay)
-loaderTrack.Size, loaderTrack.Position = UDim2.new(0.6, 0, 0, 6), UDim2.new(0.2, 0, 0.5, 6)
-loaderTrack.BackgroundColor3, loaderTrack.BorderSizePixel, loaderTrack.ZIndex = Color3.fromRGB(28, 25, 42), 0, 51
-Instance.new("UICorner", loaderTrack).CornerRadius = UDim.new(1, 0)
-
-local loaderFill = Instance.new("Frame", loaderTrack)
-loaderFill.Size, loaderFill.BorderSizePixel, loaderFill.ZIndex = UDim2.new(0, 0, 1, 0), 0, 52
-Instance.new("UICorner", loaderFill).CornerRadius = UDim.new(1, 0)
-RegisterThemeFill(loaderFill)
 
 -- ============================================================
 -- CHARACTER, INPUT & LOOPS
@@ -3295,36 +3299,5 @@ SelectTab("Home")
 UpdateThemeColors()
 refreshProfile()
 refreshLockLabels()
-
-task.spawn(function()
-	local finished = false
-	local function dismissLoader()
-		if finished then
-			return
-		end
-		finished = true
-		pcall(function()
-			if LoaderOverlay and LoaderOverlay.Parent then
-				LoaderOverlay:Destroy()
-			end
-		end)
-	end
-	task.delay(1.5, dismissLoader)
-	pcall(function()
-		local barTween = TweenService:Create(loaderFill, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = UDim2.new(1, 0, 1, 0),
-		})
-		barTween:Play()
-		barTween.Completed:Wait()
-		task.wait(0.08)
-		if LoaderOverlay and LoaderOverlay.Parent then
-			local fade = TweenService:Create(LoaderOverlay, TweenInfo.new(0.2), { BackgroundTransparency = 1 })
-			TweenService:Create(loaderLbl, TweenInfo.new(0.2), { TextTransparency = 1 }):Play()
-			TweenService:Create(loaderTrack, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
-			TweenService:Create(loaderFill, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
-			fade:Play()
-			fade.Completed:Wait()
-		end
-	end)
-	dismissLoader()
-end)
+Main.Visible = true
+print("[M_M-HUB] Loaded successfully.")
