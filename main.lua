@@ -1,4 +1,4 @@
--- M_M Hub v4.4 | Darling X Liquid Glass & Touch Polish + Working Wallpaper + Smooth Combat
+-- M_M Hub v4.4 (Delta Mobile / Blox Fruits)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -21,8 +21,8 @@ local APP_TITLE = "M_M Hub"
 local APP_VERSION = "v4.4"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local SAVE_FILE = "MMHub_Settings_v4_4.json"
-local SAVE_GLOBAL_KEY = "_MMHub_Persistent_Save_v4_4"
+local SAVE_FILE = "MMHub_BloxFruits_v4_4.json"
+local SAVE_GLOBAL_KEY = "_MMHub_BF_Save_v4_4"
 
 local MEDIA_PRESETS = {
 	None = {
@@ -105,22 +105,30 @@ local function resolveLocalAsset(preset)
 end
 
 local lp = Players.LocalPlayer
+if not lp then
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	lp = Players.LocalPlayer
+end
+
 local camera = Workspace.CurrentCamera
 
 local function getGuiParent()
 	local pg = nil
 	if lp then
-		pcall(function() pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 4) end)
+		pcall(function() pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5) end)
 	end
-	if pg then return pg end
 	if type(gethui) == "function" then
 		local ok, h = pcall(gethui)
 		if ok and h then return h end
 	end
-	return game:GetService("CoreGui")
+	if pg then return pg end
+	local cg = nil
+	pcall(function() cg = game:GetService("CoreGui") end)
+	return cg or pg
 end
 
 local guiParent = getGuiParent()
+if not guiParent then return end
 
 pcall(function() RunService:UnbindFromRenderStep("MMHub_AntiShake") end)
 pcall(function()
@@ -310,7 +318,7 @@ local function loadConfig()
 	end
 
 	local cfg = cloneTbl(DEFAULTS)
-	if rawData then fillMissing(cfg, rawData) end
+	if rawData then pcall(fillMissing, cfg, rawData) end
 	return cfg
 end
 
@@ -614,7 +622,9 @@ local function getPing()
 	if now - lastPingTick >= 2.5 then
 		lastPingTick = now
 		pcall(function()
-			local v = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+			local net = Stats and Stats:FindFirstChild("Network")
+			local item = net and net:FindFirstChild("ServerStatsItem") and net.ServerStatsItem:FindFirstChild("Data Ping")
+			local v = item and item:GetValue()
 			if tonumber(v) then cachedPing = math.clamp(math.floor(v + 0.5), 0, 2500) end
 		end)
 	end
@@ -792,9 +802,11 @@ local rebuildESP = nil
 local applyVisualMedia = nil
 local cancelActiveDrags = nil
 
-on(GuiService.MenuOpened:Connect(function()
-	if cancelActiveDrags then pcall(cancelActiveDrags) end
-end))
+pcall(function()
+	on(GuiService.MenuOpened:Connect(function()
+		if cancelActiveDrags then pcall(cancelActiveDrags) end
+	end))
+end)
 
 on(UserInputService.TouchEnded:Connect(function()
 	if cancelActiveDrags then pcall(cancelActiveDrags) end
@@ -889,7 +901,7 @@ local function toast(title, msg, secs)
 	end)
 end
 
--- Tap-vs-swipe filter inspired by Darling X v3.3 for smooth scrolling & touch screens
+-- Tap-vs-swipe filter for mobile scrolling & touch reliability
 local function bindClick(btn, fn)
 	if not btn or not fn then return end
 	pcall(function() btn.Active = true; btn.Selectable = true end)
@@ -1040,9 +1052,6 @@ Instance.new("UICorner", MacroFloat).CornerRadius = UDim.new(0, 8)
 local macFSt = Instance.new("UIStroke", MacroFloat); macFSt.Thickness = 1.2; regStroke(macFSt)
 
 local syncAimUI, syncMacroUI, syncHudUI, syncFlyUI, syncUnbreakUI, syncSaveUI
-local syncSpeedUI, syncJumpUI, syncInfJumpUI, syncNoclipUI, syncWaterUI, syncAntiAfkUI
-local syncCleanCamUI, syncNoShakeUI, syncMuteUI, syncFpsBoostUI, syncPlayerEspUI, syncNpcEspUI
-local syncCamlockUI, syncFastAtkUI, syncBusoUI, syncKenUI, syncV3UI, syncV4UI, syncAntiStunUI, syncComboUI
 local syncHomeWallChoice = nil
 
 local function refreshFloats()
@@ -1104,7 +1113,6 @@ Main.BorderSizePixel = 0; Main.ClipsDescendants = true; Main.Active = true
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local mainSt = Instance.new("UIStroke", Main); mainSt.Thickness = 1.2; mainSt.Transparency = 0.35; regStroke(mainSt)
 
--- Wallpaper layer: shows custom image if present on disk, or rich Liquid Glass preset gradient/tint when set
 local Wallpaper = Instance.new("ImageLabel", Main)
 Wallpaper.Name = "MMHub_Wallpaper"
 Wallpaper.Size = UDim2.new(1, 0, 1, 0)
@@ -1187,7 +1195,6 @@ applyVisualMedia = function()
 	local wallPreset = MEDIA_PRESETS[wallKey] or MEDIA_PRESETS.None
 	local customWall = resolveLocalAsset(wallPreset)
 	local opacity = math.clamp(tonumber(S.Visual.WallpaperOpacity) or 0.35, 0.05, 0.9)
-	-- WallpaperOpacity = desired visibility (0.35 => 0.65 ImageTransparency / BackgroundTransparency)
 	local trans = math.clamp(1 - opacity, 0.1, 0.95)
 
 	if wallKey == "None" then
@@ -1221,7 +1228,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Liquid Glass & Fast Combat"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Delta Mobile Blox Fruits"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1534,7 +1541,6 @@ do
 	hl.Size = UDim2.new(1, 0, 0, 14); hl.BackgroundTransparency = 1; hl.TextXAlignment = Enum.TextXAlignment.Left
 	hl.Font = Enum.Font.GothamBold; hl.TextSize = 9; hl.Text = "HP: --"; regText(hl)
 
-	-- Quick Wallpaper Switcher (inspired by Darling X v2.2 Home quick controls)
 	local cw = card(Pages.Home, "Quick Wallpaper")
 	local _, homeWallSet = choice(cw, "Wallpaper", MEDIA_CHOICES, idxOf(MEDIA_CHOICES, S.Visual.WallpaperImage), function(v)
 		S.Visual.WallpaperImage = v
@@ -1602,13 +1608,11 @@ end
 
 do
 	local c1 = card(Pages.PvP, "Combat & Race")
-	local _, cSync = toggle(c1, "Camlock", "Softly aim camera when toggled ON", S.PvP.Camlock, function(v) S.PvP.Camlock = v end)
-	syncCamlockUI = cSync
+	toggle(c1, "Camlock", "Softly aim camera when toggled ON", S.PvP.Camlock, function(v) S.PvP.Camlock = v end)
 	slider(c1, "Smoothness", 5, 100, math.floor((S.PvP.Smooth or 0.35) * 100 + 0.5), 5, function(v) S.PvP.Smooth = v / 100 end)
-	local _, faSync = toggle(c1, "Fast Attack", "Auto-activate equipped tool", S.PvP.FastAttack, function(v) S.PvP.FastAttack = v end)
-	syncFastAtkUI = faSync
+	toggle(c1, "Fast Attack", "Auto-activate equipped tool", S.PvP.FastAttack, function(v) S.PvP.FastAttack = v end)
 	slider(c1, "Attack Delay (ms)", 80, 500, math.floor((S.PvP.AttackDelay or 0.14) * 1000 + 0.5), 10, function(v) S.PvP.AttackDelay = v / 1000 end)
-	local _, bSync = toggle(c1, "Auto Buso", "Turns Buso ON only when inactive", S.PvP.AutoBuso, function(v)
+	toggle(c1, "Auto Buso", "Turns Buso ON only when inactive", S.PvP.AutoBuso, function(v)
 		S.PvP.AutoBuso = v
 		if v then
 			busoWasActive = isBusoActive()
@@ -1619,25 +1623,19 @@ do
 			busoWasActive = false
 		end
 	end)
-	syncBusoUI = bSync
-	local _, kSync = toggle(c1, "Auto Ken", "Keep Observation active", S.PvP.AutoKen, function(v) S.PvP.AutoKen = v end)
-	syncKenUI = kSync
-	local _, v3Sync = toggle(c1, "Auto V3", "Auto-trigger Race V3", S.PvP.AutoV3, function(v) S.PvP.AutoV3 = v; if v then activateV3() end end)
-	syncV3UI = v3Sync
-	local _, v4Sync = toggle(c1, "Auto V4", "Auto-trigger Race V4", S.PvP.AutoV4, function(v) S.PvP.AutoV4 = v; if v then activateV4() end end)
-	syncV4UI = v4Sync
+	toggle(c1, "Auto Ken", "Keep Observation active", S.PvP.AutoKen, function(v) S.PvP.AutoKen = v end)
+	toggle(c1, "Auto V3", "Auto-trigger Race V3", S.PvP.AutoV3, function(v) S.PvP.AutoV3 = v; if v then activateV3() end end)
+	toggle(c1, "Auto V4", "Auto-trigger Race V4", S.PvP.AutoV4, function(v) S.PvP.AutoV4 = v; if v then activateV4() end end)
 
 	local c2 = card(Pages.PvP, "Skills & Combo")
-	local _, asSync = toggle(c2, "Anti-Stun", "Clear stun/sit/platform states", S.PvP.AntiStun, function(v) S.PvP.AntiStun = v end)
-	syncAntiStunUI = asSync
+	toggle(c2, "Anti-Stun", "Clear stun/sit/platform states", S.PvP.AntiStun, function(v) S.PvP.AntiStun = v end)
 	local _, uSync = toggle(c2, "Unbreakable Skills", "Hold & keep active skills engaged until released", S.PvP.UnbreakableSkills, function(v)
 		S.PvP.UnbreakableSkills = v
 		if not v then releaseAllHeld() end
 	end)
 	syncUnbreakUI = uSync
 
-	local _, cbSync = toggle(c2, "Auto Z-X-C", "Cycle Z, X, C skills", S.PvP.Combo, function(v) S.PvP.Combo = v end)
-	syncComboUI = cbSync
+	toggle(c2, "Auto Z-X-C", "Cycle Z, X, C skills", S.PvP.Combo, function(v) S.PvP.Combo = v end)
 	slider(c2, "Combo Delay (ms)", 120, 800, math.floor((S.PvP.ComboDelay or 0.25) * 1000 + 0.5), 20, function(v) S.PvP.ComboDelay = v / 1000 end)
 	btn(c2, "Run Z-X-C Once", function()
 		for _, k in ipairs({ "Z", "X", "C" }) do
@@ -1803,18 +1801,16 @@ local restoreCharacterJump = nil
 
 do
 	local c = card(Pages.Mobility, "Movement")
-	local _, spSync = toggle(c, "Custom WalkSpeed", nil, S.Move.SpeedOn, function(v)
+	toggle(c, "Custom WalkSpeed", nil, S.Move.SpeedOn, function(v)
 		S.Move.SpeedOn = v
 		if not v and restoreCharacterSpeed then restoreCharacterSpeed() end
 	end)
-	syncSpeedUI = spSync
 	slider(c, "WalkSpeed", 16, 250, S.Move.Speed, 2, function(v) S.Move.Speed = v end)
 
-	local _, jpSync = toggle(c, "Custom JumpPower", nil, S.Move.JumpOn, function(v)
+	toggle(c, "Custom JumpPower", nil, S.Move.JumpOn, function(v)
 		S.Move.JumpOn = v
 		if not v and restoreCharacterJump then restoreCharacterJump() end
 	end)
-	syncJumpUI = jpSync
 	slider(c, "JumpPower", 50, 300, S.Move.Jump, 5, function(v) S.Move.Jump = v end)
 
 	local _, fSync = toggle(c, "Fly", "Fly with joystick / WASD", S.Move.FlyOn, function(v)
@@ -1830,20 +1826,13 @@ do
 		if r then r.CFrame = r.CFrame + r.CFrame.LookVector * S.Move.SoruDist end
 	end)
 
-	local _, ijSync = toggle(c, "Infinite Jump", nil, S.Move.InfJump, function(v) S.Move.InfJump = v end)
-	syncInfJumpUI = ijSync
-
-	local _, ncSync = toggle(c, "Noclip", nil, S.Move.Noclip, function(v)
+	toggle(c, "Infinite Jump", nil, S.Move.InfJump, function(v) S.Move.InfJump = v end)
+	toggle(c, "Noclip", nil, S.Move.Noclip, function(v)
 		S.Move.Noclip = v
 		if not v and restoreCharacterCollide then restoreCharacterCollide() end
 	end)
-	syncNoclipUI = ncSync
-
-	local _, wwSync = toggle(c, "Walk on Water", nil, S.Move.WaterWalk, function(v) S.Move.WaterWalk = v end)
-	syncWaterUI = wwSync
-
-	local _, afSync = toggle(c, "Anti-AFK", nil, S.Move.AntiAFK, function(v) S.Move.AntiAFK = v end)
-	syncAntiAfkUI = afSync
+	toggle(c, "Walk on Water", nil, S.Move.WaterWalk, function(v) S.Move.WaterWalk = v end)
+	toggle(c, "Anti-AFK", nil, S.Move.AntiAFK, function(v) S.Move.AntiAFK = v end)
 end
 
 do
@@ -1952,39 +1941,35 @@ do
 	local c1 = card(Pages.Visuals, "Camera & Audio")
 	local _, hSync = toggle(c1, "FPS & Ping HUD", nil, S.Visual.StatsHUD, function(v) S.Visual.StatsHUD = v; HudFrame.Visible = v end)
 	syncHudUI = hSync
-	local _, ccSync = toggle(c1, "Clean Camera", "Keep FOV steady when toggled ON", S.Visual.CleanCam, function(v) S.Visual.CleanCam = v end)
-	syncCleanCamUI = ccSync
-	local _, nsSync = toggle(c1, "Stop Camera Shake", "Turns off in-game shake & clears offset", S.Visual.NoShake, function(v)
+	toggle(c1, "Clean Camera", "Keep FOV steady when toggled ON", S.Visual.CleanCam, function(v) S.Visual.CleanCam = v end)
+	toggle(c1, "Stop Camera Shake", "Turns off in-game shake & clears offset", S.Visual.NoShake, function(v)
 		S.Visual.NoShake = v
 		if v then
 			disableGameCameraShakeSetting()
 			suppressCameraShake()
 		end
 	end)
-	syncNoShakeUI = nsSync
-	local _, muSync = toggle(c1, "Mute Background Music", "Mute BGM/ambience sounds", S.Visual.MuteMusic, function(v)
+	toggle(c1, "Mute Background Music", "Mute BGM/ambience sounds", S.Visual.MuteMusic, function(v)
 		S.Visual.MuteMusic = v
 		applyMusicMute(v)
 	end)
-	syncMuteUI = muSync
-	local _, fbSync = toggle(c1, "FPS Boost (Light)", "Disable shadows & post effects", S.Visual.FPSBoost, function(v)
+	toggle(c1, "FPS Boost (Light)", "Disable shadows & post effects", S.Visual.FPSBoost, function(v)
 		S.Visual.FPSBoost = v
 		if v then
-			Lighting.GlobalShadows = false
-			for _, e in ipairs(Lighting:GetChildren()) do
-				if e:IsA("PostEffect") or e:IsA("Atmosphere") then e.Enabled = false end
-			end
+			pcall(function()
+				Lighting.GlobalShadows = false
+				for _, e in ipairs(Lighting:GetChildren()) do
+					if e:IsA("PostEffect") or e:IsA("Atmosphere") then e.Enabled = false end
+				end
+			end)
 		end
 	end)
-	syncFpsBoostUI = fbSync
 
 	local c2 = card(Pages.Visuals, "ESP")
 	local eModes = { "Tags", "Tags + Box" }
 	choice(c2, "ESP Style", eModes, idxOf(eModes, S.Visual.ESPMode), function(v) S.Visual.ESPMode = v; rebuildESP() end)
-	local _, peSync = toggle(c2, "Player ESP", nil, S.Visual.PlayerESP, function(v) S.Visual.PlayerESP = v; rebuildESP() end)
-	syncPlayerEspUI = peSync
-	local _, neSync = toggle(c2, "NPC ESP", nil, S.Visual.NPCESP, function(v) S.Visual.NPCESP = v; rebuildESP() end)
-	syncNpcEspUI = neSync
+	toggle(c2, "Player ESP", nil, S.Visual.PlayerESP, function(v) S.Visual.PlayerESP = v; rebuildESP() end)
+	toggle(c2, "NPC ESP", nil, S.Visual.NPCESP, function(v) S.Visual.NPCESP = v; rebuildESP() end)
 
 	task.spawn(function()
 		while Running do
@@ -2082,9 +2067,10 @@ end
 local ctrlMod = nil
 if lp then
 	pcall(function()
-		local ps = lp:WaitForChild("PlayerScripts", 3)
+		local ps = lp:FindFirstChild("PlayerScripts")
 		local pm = ps and ps:FindFirstChild("PlayerModule")
-		if pm then ctrlMod = require(pm:FindFirstChild("ControlModule")) end
+		local cm = pm and pm:FindFirstChild("ControlModule")
+		if cm then ctrlMod = require(cm) end
 	end)
 end
 
