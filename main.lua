@@ -1,4 +1,4 @@
--- M_M Hub v3.0 | Clean, Lag-Free Rewrite
+-- M_M Hub v3.1 | Aimbot Movement/Jump/Cam Fix, Buso Fix, Unbreakable Skills & Anti-Shake
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -17,7 +17,7 @@ local VirtualUser = nil
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v3.0"
+local APP_VERSION = "v3.1"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local SAVE_FILE = "MMHub_Settings.json"
@@ -41,7 +41,6 @@ end
 
 local guiParent = getGuiParent()
 
--- Destroy previous UI & unbind old render steps safely
 pcall(function() RunService:UnbindFromRenderStep("MMHub_AntiShake") end)
 pcall(function()
 	for _, container in ipairs({ guiParent, lp and lp:FindFirstChildOfClass("PlayerGui") }) do
@@ -73,7 +72,7 @@ on(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end))
 
 -- ============================================================
--- 1. PERSISTENT SAVE SYSTEM (SURVIVES SCRIPT UPDATES)
+-- 1. PERSISTENT SAVE SYSTEM
 -- ============================================================
 local function encodePos(ud)
 	return { xs = ud.X.Scale, xo = ud.X.Offset, ys = ud.Y.Scale, yo = ud.Y.Offset }
@@ -155,7 +154,7 @@ local DEFAULTS = {
 	Visual = {
 		PlayerESP = false,
 		NPCESP = false,
-		ESPMode = "Tags", -- "Tags" or "Tags + Box"
+		ESPMode = "Tags",
 		StatsHUD = true,
 		CleanCam = true,
 		NoShake = true,
@@ -213,6 +212,8 @@ local function loadConfig()
 end
 
 local S = loadConfig()
+-- Ensure AutoBuso starts OFF unless explicitly saved ON
+if S.PvP.AutoBuso == nil then S.PvP.AutoBuso = false end
 _G.MMHub = { Settings = S }
 
 local captureUIPositions = nil
@@ -244,6 +245,7 @@ local KEYCODES = {
 
 local heldKeys = {}
 local heldTool = nil
+local lastSkillPulse = 0
 
 local function keyDown(kc)
 	if not kc then return end
@@ -286,7 +288,6 @@ local function triggerSkillKey(kc)
 	task.delay(0.02, function() keyUp(kc) end)
 end
 
--- Hold skill keys while held if Unbreakable Skills is ON
 on(UserInputService.InputBegan:Connect(function(inp, gp)
 	if gp or not Running or not S.PvP.UnbreakableSkills then return end
 	if inp.UserInputType == Enum.UserInputType.Keyboard then
@@ -370,7 +371,7 @@ local function attackOnce()
 end
 
 -- ============================================================
--- 3. LIGHTWEIGHT TARGETING & AIMBOT (NO HEAVY PER-FRAME SCANS)
+-- 3. TARGETING & SAFE AIMBOT (DOES NOT HIJACK MOVEMENT/JUMP/CAM)
 -- ============================================================
 local function getRoot(model)
 	if not model then return nil end
@@ -525,6 +526,21 @@ end
 _G.MMHub.GetTarget = function() return bestTargetModel, bestTargetPos end
 _G.MMHub.GetAimPosition = function() return bestTargetPos end
 
+local function isMovementOrCameraRay(origin, dir)
+	local char = lp and lp.Character
+	local root = getRoot(char)
+	local camPos = camera and camera.CFrame.Position
+	-- Ground/jump raycasts start near character/root and point downward
+	if root and (origin - root.Position).Magnitude < 12 and dir.Y < -0.25 then
+		return true
+	end
+	-- Camera occlusion/clipping raycasts start near camera
+	if camPos and (origin - camPos).Magnitude < 8 then
+		return true
+	end
+	return false
+end
+
 local hookReady = false
 local function installSilentAimHook()
 	if hookReady then return true end
@@ -535,23 +551,34 @@ local function installSilentAimHook()
 			if not Running or not S.Aim.Enabled or not bestTargetPos or self ~= Workspace then
 				return orig(self, ...)
 			end
+			if type(checkcaller) == "function" then
+				local isCallerOk, fromExploit = pcall(checkcaller)
+				if isCallerOk and fromExploit then
+					return orig(self, ...)
+				end
+			end
 			local m = getnamecallmethod()
 			if m == "Raycast" then
 				local args = { ... }
-				if typeof(args[1]) == "Vector3" then
-					local dir = bestTargetPos - args[1]
-					if dir.Magnitude > 0.05 then
-						args[2] = dir.Unit * math.min(dir.Magnitude + 20, S.Aim.Range)
-						return orig(self, table.unpack(args))
+				if typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
+					if not isMovementOrCameraRay(args[1], args[2]) then
+						local dir = bestTargetPos - args[1]
+						if dir.Magnitude > 0.05 then
+							args[2] = dir.Unit * math.min(dir.Magnitude + 20, S.Aim.Range)
+							return orig(self, table.unpack(args))
+						end
 					end
 				end
 			elseif m == "FindPartOnRay" or m == "FindPartOnRayWithIgnoreList" then
 				local args = { ... }
 				if typeof(args[1]) == "Ray" then
-					local dir = bestTargetPos - args[1].Origin
-					if dir.Magnitude > 0.05 then
-						args[1] = Ray.new(args[1].Origin, dir.Unit * math.min(dir.Magnitude + 20, S.Aim.Range))
-						return orig(self, table.unpack(args))
+					local ray = args[1]
+					if not isMovementOrCameraRay(ray.Origin, ray.Direction) then
+						local dir = bestTargetPos - ray.Origin
+						if dir.Magnitude > 0.05 then
+							args[1] = Ray.new(ray.Origin, dir.Unit * math.min(dir.Magnitude + 20, S.Aim.Range))
+							return orig(self, table.unpack(args))
+						end
 					end
 				end
 			end
@@ -563,12 +590,12 @@ local function installSilentAimHook()
 end
 
 -- ============================================================
--- 4. CAMERA SHAKE SUPPRESSION (NON-INTRUSIVE)
+-- 4. CAMERA SHAKE SUPPRESSION
 -- ============================================================
 local function stopCameraShake()
 	if not S.Visual.NoShake then return end
 	local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-	if hum and hum.CameraOffset.Magnitude > 0.0005 then
+	if hum and hum.CameraOffset.Magnitude > 0 then
 		hum.CameraOffset = Vector3.zero
 	end
 end
@@ -752,7 +779,6 @@ local function makeDrag(obj, onTap)
 	end))
 end
 
--- HUD, FOV, Tracer & Floating Buttons
 local HudFrame = Instance.new("Frame", Gui)
 HudFrame.Name = "MMHub_HUD"
 HudFrame.Size = UDim2.new(0, 140, 0, 24)
@@ -890,7 +916,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Smooth Rewrite"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Combat & Cam Fix"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1171,7 +1197,6 @@ end
 -- ============================================================
 -- 6. TABS
 -- ============================================================
--- HOME
 do
 	local c = card(Pages.Home, "Status")
 	local pl = Instance.new("TextLabel", c)
@@ -1202,10 +1227,9 @@ do
 	end)
 end
 
--- AIMBOT
 do
 	local c0 = card(Pages.Aimbot, "Aimbot")
-	local _, aSync = toggle(c0, "Aimbot", "Silent target redirection (low overhead)", S.Aim.Enabled, function(v)
+	local _, aSync = toggle(c0, "Aimbot", "Keeps movement, jump & camera normal", S.Aim.Enabled, function(v)
 		S.Aim.Enabled = v
 		if v then installSilentAimHook() end
 		refreshFloats()
@@ -1242,21 +1266,26 @@ do
 	toggle(c2, "Blacklist F", nil, S.Aim.BL_F, function(v) S.Aim.BL_F = v end)
 end
 
--- PVP
 do
 	local c1 = card(Pages.PvP, "Combat & Race")
 	toggle(c1, "Camlock", "Softly aim camera at target", S.PvP.Camlock, function(v) S.PvP.Camlock = v end)
 	slider(c1, "Smoothness", 5, 100, math.floor((S.PvP.Smooth or 0.35) * 100 + 0.5), 5, function(v) S.PvP.Smooth = v / 100 end)
 	toggle(c1, "Fast Attack", "Auto-activate equipped tool", S.PvP.FastAttack, function(v) S.PvP.FastAttack = v end)
 	slider(c1, "Attack Delay (ms)", 90, 500, math.floor((S.PvP.AttackDelay or 0.16) * 1000 + 0.5), 10, function(v) S.PvP.AttackDelay = v / 1000 end)
-	toggle(c1, "Auto Buso", "Keep Haki active", S.PvP.AutoBuso, function(v) S.PvP.AutoBuso = v end)
+	toggle(c1, "Auto Buso", "Only enables Buso when toggled ON", S.PvP.AutoBuso, function(v)
+		S.PvP.AutoBuso = v
+		if v then
+			local cf = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
+			if cf then pcall(function() cf:InvokeServer("Buso") end) end
+		end
+	end)
 	toggle(c1, "Auto Ken", "Keep Observation active", S.PvP.AutoKen, function(v) S.PvP.AutoKen = v end)
 	toggle(c1, "Auto V3", "Auto-trigger Race V3", S.PvP.AutoV3, function(v) S.PvP.AutoV3 = v; if v then activateV3() end end)
 	toggle(c1, "Auto V4", "Auto-trigger Race V4", S.PvP.AutoV4, function(v) S.PvP.AutoV4 = v; if v then activateV4() end end)
 
 	local c2 = card(Pages.PvP, "Skills & Combo")
 	toggle(c2, "Anti-Stun", "Clear stun/sit/platform states", S.PvP.AntiStun, function(v) S.PvP.AntiStun = v end)
-	local _, uSync = toggle(c2, "Unbreakable Skills", "Hold skill keys until released", S.PvP.UnbreakableSkills, function(v)
+	local _, uSync = toggle(c2, "Unbreakable Skills", "Hold & protect active skills until released", S.PvP.UnbreakableSkills, function(v)
 		S.PvP.UnbreakableSkills = v
 		if not v then releaseAllHeld() end
 	end)
@@ -1278,20 +1307,20 @@ do
 			local now = os.clock()
 			local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
-				if S.PvP.AutoBuso and now - tBuso >= 4 then
+				if S.PvP.AutoBuso == true and now - tBuso >= 8 then
 					tBuso = now
 					local cf = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
 					if cf then pcall(function() cf:InvokeServer("Buso") end) end
 				end
-				if S.PvP.AutoKen and now - tKen >= 4.5 then
+				if S.PvP.AutoKen == true and now - tKen >= 6 then
 					tKen = now
 					local ce = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
 					if ce then pcall(function() ce:FireServer("Ken", true) end) end
 				end
-				if S.PvP.AutoV3 and now - tV3 >= 3 then tV3 = now; activateV3() end
-				if S.PvP.AutoV4 and now - tV4 >= 3.5 then tV4 = now; activateV4() end
+				if S.PvP.AutoV3 == true and now - tV3 >= 3.5 then tV3 = now; activateV3() end
+				if S.PvP.AutoV4 == true and now - tV4 >= 4 then tV4 = now; activateV4() end
 			end
-			task.wait(0.4)
+			task.wait(0.45)
 		end
 	end)
 
@@ -1326,7 +1355,6 @@ do
 	end)
 end
 
--- MACRO
 do
 	local c1 = card(Pages.Macro, "Macro Builder")
 	local _, mSync = toggle(c1, "Enable Macro", "Run custom steps", S.Macro.Enabled, function(v) S.Macro.Enabled = v; refreshFloats() end)
@@ -1413,7 +1441,6 @@ do
 	end)
 end
 
--- MOBILITY
 do
 	local c = card(Pages.Mobility, "Movement")
 	toggle(c, "Custom WalkSpeed", nil, S.Move.SpeedOn, function(v) S.Move.SpeedOn = v end)
@@ -1434,7 +1461,6 @@ do
 	toggle(c, "Anti-AFK", nil, S.Move.AntiAFK, function(v) S.Move.AntiAFK = v end)
 end
 
--- VISUALS (CLEAN ESP + ANTI-SHAKE)
 do
 	local espFolder = Instance.new("Folder", Gui)
 	espFolder.Name = "MMHub_ESP"
@@ -1556,7 +1582,6 @@ do
 	end)
 end
 
--- SAVE
 do
 	local c = card(Pages.Save, "Persistence Across Updates")
 	local _, sSync = toggle(c, "Auto-Save", "Save settings, macro & UI positions", S.AutoSave, function(v) S.AutoSave = v; if v then saveConfigNow() end end)
@@ -1577,7 +1602,6 @@ do
 	end)
 end
 
--- THEMES
 do
 	local c = card(Pages.Themes, "Accent")
 	local g = Instance.new("Frame", c)
@@ -1594,7 +1618,7 @@ do
 end
 
 -- ============================================================
--- 7. SINGLE CLEAN FRAME LOOP
+-- 7. FRAME LOOP
 -- ============================================================
 local waterPart, flyBV = nil, nil
 local ctrlMod = nil
@@ -1645,6 +1669,10 @@ on(RunService.RenderStepped:Connect(function()
 		if S.Visual.StatsHUD then
 			HudLabel.Text = string.format("FPS: %d | Ping: %dms", fpsVal, getPing())
 		end
+	end
+
+	if S.Visual.NoShake then
+		stopCameraShake()
 	end
 
 	if S.Visual.CleanCam and camera and baseFOV > 0 and math.abs(camera.FieldOfView - baseFOV) > 0.2 then
@@ -1711,6 +1739,12 @@ on(RunService.RenderStepped:Connect(function()
 		end
 		if S.PvP.UnbreakableSkills and heldTool and heldTool.Parent == lp:FindFirstChildOfClass("Backpack") then
 			pcall(function() hum:EquipTool(heldTool) end)
+		end
+		if S.PvP.UnbreakableSkills and next(heldKeys) ~= nil and now - lastSkillPulse >= 0.08 then
+			lastSkillPulse = now
+			for kc in pairs(heldKeys) do
+				keyDown(kc)
+			end
 		end
 		if S.Move.SpeedOn then hum.WalkSpeed = S.Move.Speed end
 		if S.Move.JumpOn then hum.UseJumpPower = true; hum.JumpPower = S.Move.Jump end
