@@ -1,4 +1,4 @@
--- M_M-HUB (SafeZone Check + Modern UI + Simple Loader + Live Wallpapers [Rain / Embers / Starfield] + PvP Lock UI + No Home Duplicates + Profile + Auto Save + Ping/FPS + Teams + Aimbot + ESP + PvP + Macro + Tweaks + Themes)
+-- M_M-HUB (Loader Fix + Anti-AFK + No Camera Shake + Mute BGM + SafeZone Check + Modern UI + Live Wallpapers + PvP Lock UI)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -9,13 +9,30 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
 
+local VirtualUser = select(2, pcall(function()
+	return game:GetService("VirtualUser")
+end))
 local VirtualInputManager = select(2, pcall(function()
 	return game:GetService("VirtualInputManager")
 end))
 
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	repeat
+		task.wait(0.1)
+		LocalPlayer = Players.LocalPlayer
+	until LocalPlayer
+end
+
 local Camera = Workspace.CurrentCamera
+task.spawn(function()
+	while not Camera do
+		task.wait(0.1)
+		Camera = Workspace.CurrentCamera
+	end
+end)
 
 local parentGui = nil
 pcall(function()
@@ -32,6 +49,9 @@ if not parentGui and LocalPlayer then
 	pcall(function()
 		parentGui = LocalPlayer:WaitForChild("PlayerGui", 5)
 	end)
+end
+if not parentGui then
+	parentGui = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
 end
 
 pcall(function()
@@ -816,7 +836,7 @@ function Core.installHooks()
 end
 
 -- ============================================================
--- PVP ESP & CLIENT TWEAKS
+-- PVP ESP, ANTI-AFK, NO CAMERA SHAKE, MUTE BGM & CLIENT TWEAKS
 -- ============================================================
 local ESP = {
 	Enabled = false,
@@ -1188,9 +1208,15 @@ end))
 local ClientTweaks = {
 	FFlags1Enabled = false,
 	NoAnimEnabled = false,
+	AntiAfkEnabled = false,
+	NoCameraShakeEnabled = false,
+	MuteBgmEnabled = false,
 	FFlagsAddedConn = nil,
 	FFlagsThread = nil,
 	NoAnimConn = nil,
+	AntiAfkIdledConn = nil,
+	MutedSounds = {},
+	BgmWatcherConn = nil,
 }
 
 local function isCharacterPart(obj)
@@ -1303,6 +1329,105 @@ function ClientTweaks.SetFFlags1(state)
 				pcall(setfpscap, 60)
 			end
 		end)
+	end
+end
+
+function ClientTweaks.SetAntiAFK(state)
+	local target = (state == true)
+	ClientTweaks.AntiAfkEnabled = target
+	if target then
+		if not ClientTweaks.AntiAfkIdledConn and LocalPlayer then
+			ClientTweaks.AntiAfkIdledConn = LocalPlayer.Idled:Connect(function()
+				if not ClientTweaks.AntiAfkEnabled or not IsScriptRunning then
+					return
+				end
+				pcall(function()
+					if VirtualUser then
+						VirtualUser:CaptureController()
+						VirtualUser:ClickButton2(Vector2.new())
+					end
+				end)
+			end)
+		end
+	elseif ClientTweaks.AntiAfkIdledConn then
+		pcall(function()
+			ClientTweaks.AntiAfkIdledConn:Disconnect()
+		end)
+		ClientTweaks.AntiAfkIdledConn = nil
+	end
+end
+
+function ClientTweaks.SetNoCameraShake(state)
+	ClientTweaks.NoCameraShakeEnabled = (state == true)
+end
+
+local function isBackgroundMusicSound(snd)
+	if not snd or not snd:IsA("Sound") then
+		return false
+	end
+	local char = LocalPlayer and LocalPlayer.Character
+	if char and snd:IsDescendantOf(char) then
+		return false
+	end
+	local name = string.lower(snd.Name)
+	local parentName = snd.Parent and string.lower(snd.Parent.Name) or ""
+	if name:find("music") or name:find("bgm") or name:find("theme") or name:find("ambience") or name:find("ambient") or name:find("ost") or name:find("track") then
+		return true
+	end
+	if parentName:find("music") or parentName:find("bgm") or parentName:find("ambient") or parentName:find("soundtrack") then
+		return true
+	end
+	if snd.Looped and (parentName == "soundservice" or parentName == "workspace" or parentName == "replicatedstorage") then
+		return true
+	end
+	return false
+end
+
+local function applyMuteToSound(snd)
+	if not isBackgroundMusicSound(snd) then
+		return
+	end
+	if ClientTweaks.MutedSounds[snd] == nil then
+		ClientTweaks.MutedSounds[snd] = snd.Volume
+	end
+	pcall(function()
+		snd.Volume = 0
+	end)
+end
+
+function ClientTweaks.SetMuteBGM(state)
+	local target = (state == true)
+	ClientTweaks.MuteBgmEnabled = target
+	if target then
+		for _, container in ipairs({ SoundService, Workspace, ReplicatedStorage }) do
+			for _, desc in ipairs(container:GetDescendants()) do
+				if desc:IsA("Sound") then
+					applyMuteToSound(desc)
+				end
+			end
+		end
+		if not ClientTweaks.BgmWatcherConn then
+			ClientTweaks.BgmWatcherConn = game.DescendantAdded:Connect(function(desc)
+				if ClientTweaks.MuteBgmEnabled and IsScriptRunning and desc:IsA("Sound") then
+					applyMuteToSound(desc)
+				end
+			end)
+		end
+	else
+		if ClientTweaks.BgmWatcherConn then
+			pcall(function()
+				ClientTweaks.BgmWatcherConn:Disconnect()
+			end)
+			ClientTweaks.BgmWatcherConn = nil
+		end
+		for snd, origVol in pairs(ClientTweaks.MutedSounds) do
+			if snd and snd.Parent then
+				pcall(function()
+					snd.Volume = origVol
+				end)
+			end
+		end
+		table.clear(ClientTweaks.MutedSounds)
 	end
 end
 
@@ -1658,6 +1783,9 @@ createHeaderBtn("X", -30, Color3.fromRGB(255, 75, 75), function()
 	disableESP()
 	ClientTweaks.SetFFlags1(false)
 	ClientTweaks.SetNoAnimations(false)
+	ClientTweaks.SetAntiAFK(false)
+	ClientTweaks.SetNoCameraShake(false)
+	ClientTweaks.SetMuteBGM(false)
 	tracerBeam.Enabled, TracerLineFrame.Visible = false, false
 	for _, th in ipairs(ActiveThreads) do
 		pcall(task.cancel, th)
@@ -2612,7 +2740,16 @@ AddButton(macroCard, "Run Skill Combo Once", function()
 end)
 
 -- Tweaks
-local tweakCard = CreateCard(tweakPage, "Performance & Animation Fixes")
+local tweakCard = CreateCard(tweakPage, "Performance, Audio, Camera & AFK")
+AddToggle(tweakCard, "Anti-AFK", "Prevents idle kick while standing or farming", false, function(v)
+	ClientTweaks.SetAntiAFK(v)
+end, "AntiAFK")
+AddToggle(tweakCard, "No Camera Shake", "Reduces camera shake and wobble", false, function(v)
+	ClientTweaks.SetNoCameraShake(v)
+end, "NoCameraShake")
+AddToggle(tweakCard, "Mute Background Music", "Silences BGM & ambient music tracks", false, function(v)
+	ClientTweaks.SetMuteBGM(v)
+end, "MuteBGM")
 AddToggle(tweakCard, "FPS / FFlags Boost", "Lowers lighting, fog & effects for FPS", false, function(v)
 	ClientTweaks.SetFFlags1(v)
 end, "FFlagsBoost")
@@ -2679,6 +2816,9 @@ local function buildConfigSnapshot()
 		ComboIncludeV = PvPConfig.ComboIncludeV,
 		ComboDelayMs = math.floor(PvPConfig.ComboDelay * 1000 + 0.5),
 		AutoCombo = PvPConfig.AutoCombo,
+		AntiAFK = ClientTweaks.AntiAfkEnabled,
+		NoCameraShake = ClientTweaks.NoCameraShakeEnabled,
+		MuteBGM = ClientTweaks.MuteBgmEnabled,
 		FFlagsBoost = ClientTweaks.FFlags1Enabled,
 		NoAnimations = ClientTweaks.NoAnimEnabled,
 	}
@@ -2820,6 +2960,9 @@ AddButton(saveCard, "Reset Defaults", function()
 		ComboIncludeV = false,
 		ComboDelayMs = 250,
 		AutoCombo = false,
+		AntiAFK = false,
+		NoCameraShake = false,
+		MuteBGM = false,
 		FFlagsBoost = false,
 		NoAnimations = false,
 	})
@@ -2845,7 +2988,7 @@ for _, name in ipairs(THEME_ORDER) do
 end
 
 -- ============================================================
--- SIMPLE LOADING ANIMATION
+-- SIMPLE LOADING ANIMATION (GUARANTEED FINISH)
 -- ============================================================
 local LoaderOverlay = Instance.new("Frame", Main)
 LoaderOverlay.Name = "SimpleLoader"
@@ -2995,6 +3138,21 @@ trackThread(task.spawn(function()
 	end
 end))
 
+trackThread(task.spawn(function()
+	while IsScriptRunning do
+		if ClientTweaks.AntiAfkEnabled then
+			pcall(function()
+				if VirtualUser then
+					VirtualUser:CaptureController()
+				end
+			end)
+			task.wait(60)
+		else
+			task.wait(2)
+		end
+	end
+end))
+
 local lastTargetScanTick, lastStatsTick, fpsFrames, fpsAccum = 0, 0, 0, 0
 trackConn(RunService.RenderStepped:Connect(function(dt)
 	if not IsScriptRunning then
@@ -3003,6 +3161,15 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 	stepESP()
 	if Main.Visible then
 		stepWallpaper(dt)
+	end
+
+	Camera = Workspace.CurrentCamera or Camera
+	local char = LocalPlayer and LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if ClientTweaks.NoCameraShakeEnabled and hum then
+		pcall(function()
+			hum.CameraOffset = Vector3.zero
+		end)
 	end
 
 	fpsFrames += 1
@@ -3032,8 +3199,6 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	Camera = Workspace.CurrentCamera or Camera
-	local char = LocalPlayer and LocalPlayer.Character
 	local lpHRP = getHRP(char)
 
 	if Core.FOV.Visible and Core.AimMode == "FOV" then
@@ -3115,17 +3280,14 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 		and string.format("Target: %s (%s)", Core.CurrentTargetCharacter.Name, Core.AimMode)
 		or "Target: None in range"
 
-	if PvPConfig.AntiStun and char then
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		if hum then
-			if hum.PlatformStand then
-				hum.PlatformStand = false
-			end
-			if hum.Sit then
-				hum.Sit = false
-			end
-			hum.AutoRotate = true
+	if PvPConfig.AntiStun and char and hum then
+		if hum.PlatformStand then
+			hum.PlatformStand = false
 		end
+		if hum.Sit then
+			hum.Sit = false
+		end
+		hum.AutoRotate = true
 	end
 end))
 
@@ -3135,21 +3297,34 @@ refreshProfile()
 refreshLockLabels()
 
 task.spawn(function()
-	local barTween = TweenService:Create(loaderFill, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.new(1, 0, 1, 0),
-	})
-	barTween:Play()
-	barTween.Completed:Wait()
-	task.wait(0.12)
-	if LoaderOverlay and LoaderOverlay.Parent then
-		local fade = TweenService:Create(LoaderOverlay, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-		TweenService:Create(loaderLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-		TweenService:Create(loaderTrack, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-		TweenService:Create(loaderFill, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-		fade:Play()
-		fade.Completed:Wait()
+	local finished = false
+	local function dismissLoader()
+		if finished then
+			return
+		end
+		finished = true
 		pcall(function()
-			LoaderOverlay:Destroy()
+			if LoaderOverlay and LoaderOverlay.Parent then
+				LoaderOverlay:Destroy()
+			end
 		end)
 	end
+	task.delay(1.5, dismissLoader)
+	pcall(function()
+		local barTween = TweenService:Create(loaderFill, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.new(1, 0, 1, 0),
+		})
+		barTween:Play()
+		barTween.Completed:Wait()
+		task.wait(0.08)
+		if LoaderOverlay and LoaderOverlay.Parent then
+			local fade = TweenService:Create(LoaderOverlay, TweenInfo.new(0.2), { BackgroundTransparency = 1 })
+			TweenService:Create(loaderLbl, TweenInfo.new(0.2), { TextTransparency = 1 }):Play()
+			TweenService:Create(loaderTrack, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(loaderFill, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+			fade:Play()
+			fade.Completed:Wait()
+		end
+	end)
+	dismissLoader()
 end)
