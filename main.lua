@@ -9,7 +9,7 @@ local Lighting = game:GetService("Lighting")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v1.1"
+local APP_VERSION = "v1.2"
 local APP_AUTHOR = "M_M"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -234,11 +234,10 @@ _G.MMHub = {
             AutoBusoHaki = false,
             AutoObservation = false,
             AutoObservationDodge = true,
-            AutoRaceV3 = false,
-            AutoRaceV4 = false,
             FastAttack = false,
-            FastAttackDelay = 0.08,
-            Camlock = false
+            FastAttackDelay = 0.12,
+            Camlock = false,
+            CamlockSmoothness = 0.35
         },
         Mobility = {
             WalkSpeedEnabled = false,
@@ -284,6 +283,44 @@ local function isValidNPCModel(model)
     return root ~= nil
 end
 
+local CachedNPCModels = {}
+local LastNPCCacheTime = 0
+
+local function getCachedNPCs()
+    local now = os.clock()
+    if now - LastNPCCacheTime < 1.5 and #CachedNPCModels > 0 then
+        local valid = {}
+        for _, m in ipairs(CachedNPCModels) do
+            if m and m.Parent and isValidNPCModel(m) then
+                table.insert(valid, m)
+            end
+        end
+        if #valid > 0 then
+            CachedNPCModels = valid
+            return CachedNPCModels
+        end
+    end
+
+    LastNPCCacheTime = now
+    local found = {}
+    local enemiesFolder = Workspace:FindFirstChild("Enemies")
+    local searchRoots = enemiesFolder and { enemiesFolder } or { Workspace }
+
+    for _, rootContainer in ipairs(searchRoots) do
+        for _, obj in ipairs(rootContainer:GetDescendants()) do
+            if obj:IsA("Humanoid") and obj.Health > 0 then
+                local model = obj.Parent
+                if model and isValidNPCModel(model) then
+                    table.insert(found, model)
+                end
+            end
+        end
+    end
+
+    CachedNPCModels = found
+    return CachedNPCModels
+end
+
 local LockedPlayerTarget = nil
 
 local function collectCandidateModels(includePlayers, includeNPCs)
@@ -296,13 +333,8 @@ local function collectCandidateModels(includePlayers, includeNPCs)
         end
     end
     if includeNPCs then
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("Humanoid") and obj.Health > 0 then
-                local model = obj.Parent
-                if model and isValidNPCModel(model) then
-                    table.insert(candidates, { model = model, player = nil })
-                end
-            end
+        for _, model in ipairs(getCachedNPCs()) do
+            table.insert(candidates, { model = model, player = nil })
         end
     end
     return candidates
@@ -316,10 +348,8 @@ local function getBestTarget(maxDist, priority, aimMode, fovRadius, includePlaye
     if includePlayers == nil then includePlayers = _G.MMHub.Settings.Aim.PlayerSilentAim end
     if includeNPCs == nil then includeNPCs = _G.MMHub.Settings.Aim.NPCSilentAim end
 
-    -- If neither is toggled on for aim/visuals, still allow scanning if Camlock or Tracers is active
     if not includePlayers and not includeNPCs then
-        includePlayers = true
-        includeNPCs = true
+        return nil
     end
 
     if _G.MMHub.Settings.Aim.LockPlayer and includePlayers then
@@ -408,7 +438,6 @@ local function getPredictedPosition(targetModel)
     return pos
 end
 
--- Expose helper for external combat/aim integrations
 _G.MMHub.GetTarget = function()
     local model = getBestTarget(
         _G.MMHub.Settings.Aim.MaxRange,
@@ -1214,11 +1243,24 @@ end
 -- COMBAT TAB
 do
     local hakiCard = CreateCard(Pages.Combat, "Combat & Haki")
-    AddToggle(hakiCard, "Camlock", "Smoothly turns camera toward target", false, function(s) _G.MMHub.Settings.Combat.Camlock = s end)
-    AddToggle(hakiCard, "Fast Attack", "Rapid tool attack loop", false, function(s) _G.MMHub.Settings.Combat.FastAttack = s end)
-    AddToggle(hakiCard, "Auto Buso Haki", "Activates Buso Haki automatically", false, function(s) _G.MMHub.Settings.Combat.AutoBusoHaki = s end)
-    AddToggle(hakiCard, "Auto Observation", "Activates Observation automatically", false, function(s) _G.MMHub.Settings.Combat.AutoObservation = s end)
-    AddToggle(hakiCard, "Auto Observation Dodge", "Refreshes Observation when dodges are low", true, function(s) _G.MMHub.Settings.Combat.AutoObservationDodge = s end)
+    AddToggle(hakiCard, "Camlock", "Turns camera toward target", false, function(s) _G.MMHub.Settings.Combat.Camlock = s end)
+    AddSlider(hakiCard, "Camlock Smoothness", 0.1, 1.0, 0.35, 0.05, function(v) _G.MMHub.Settings.Combat.CamlockSmoothness = v end)
+    AddToggle(hakiCard, "Fast Attack", "Triggers equipped tool/attack loop", false, function(s) _G.MMHub.Settings.Combat.FastAttack = s end)
+    AddSlider(hakiCard, "Attack Delay", 0.05, 0.5, 0.12, 0.01, function(v) _G.MMHub.Settings.Combat.FastAttackDelay = v end)
+    AddToggle(hakiCard, "Auto Buso Haki", "Activates Buso Haki when off", false, function(s) _G.MMHub.Settings.Combat.AutoBusoHaki = s end)
+    AddToggle(hakiCard, "Auto Observation", "Activates Observation when inactive", false, function(s) _G.MMHub.Settings.Combat.AutoObservation = s end)
+
+    local function isObservationActive(char)
+        if not char then return false end
+        if char:FindFirstChild("Observation") or char:FindFirstChild("Ken") then return true end
+        if lp:GetAttribute("ObservationActive") == true or lp:GetAttribute("KenActive") == true then return true end
+        return false
+    end
+
+    local function isBusoActive(char)
+        if not char then return false end
+        return (char:FindFirstChild("HasBuso") or char:FindFirstChild("Buso") or lp:GetAttribute("BusoActive") == true) ~= nil
+    end
 
     task.spawn(function()
         local lastBuso, lastObs = 0, 0
@@ -1229,33 +1271,29 @@ do
                 if not char or not hum or hum.Health <= 0 then return end
                 local now = os.clock()
 
-                if _G.MMHub.Settings.Combat.AutoBusoHaki and (now - lastBuso >= 2.5) then
-                    if not (char:FindFirstChild("HasBuso") or char:FindFirstChild("Buso")) then
-                        lastBuso = now
-                        local rem = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") and game.ReplicatedStorage.Remotes:FindFirstChild("CommF_")
-                        if rem then pcall(function() rem:InvokeServer("Buso") end) end
-                        if VirtualInputManager then
-                            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.J, false, game); task.wait(0.04)
-                            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.J, false, game)
-                        end
+                if _G.MMHub.Settings.Combat.AutoBusoHaki and (now - lastBuso >= 3.0) and not isBusoActive(char) then
+                    lastBuso = now
+                    local rem = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") and game.ReplicatedStorage.Remotes:FindFirstChild("CommF_")
+                    if rem then pcall(function() rem:InvokeServer("Buso") end) end
+                    if VirtualInputManager then
+                        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.J, false, game)
+                        task.wait(0.03)
+                        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.J, false, game)
                     end
                 end
 
-                if _G.MMHub.Settings.Combat.AutoObservation and (now - lastObs >= 3.0) then
-                    local obsActive = char:FindFirstChild("Observation") or char:FindFirstChild("Ken") or (lp:GetAttribute("ObservationActive") == true)
-                    local dodges = lp:GetAttribute("Dodge") or lp:GetAttribute("Dodges")
-                    if (not obsActive) or (_G.MMHub.Settings.Combat.AutoObservationDodge and type(dodges) == "number" and dodges <= 1) then
-                        lastObs = now
-                        local rem = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") and game.ReplicatedStorage.Remotes:FindFirstChild("CommE")
-                        if rem then pcall(function() rem:FireServer("Ken", true) end) end
-                        if VirtualInputManager then
-                            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game); task.wait(0.04)
-                            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-                        end
+                if _G.MMHub.Settings.Combat.AutoObservation and (now - lastObs >= 3.5) and not isObservationActive(char) then
+                    lastObs = now
+                    local rem = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") and game.ReplicatedStorage.Remotes:FindFirstChild("CommE")
+                    if rem then pcall(function() rem:FireServer("Ken", true) end) end
+                    if VirtualInputManager then
+                        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                        task.wait(0.03)
+                        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
                     end
                 end
             end)
-            task.wait(0.35)
+            task.wait(0.4)
         end
     end)
 
@@ -1263,11 +1301,20 @@ do
         while IsScriptRunning do
             if _G.MMHub.Settings.Combat.FastAttack then
                 pcall(function()
-                    local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
-                    if tool then tool:Activate() end
+                    local char = lp and lp.Character
+                    local tool = char and char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        tool:Activate()
+                        if VirtualInputManager and camera then
+                            local center = Vector2.new(camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.5)
+                            VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 1)
+                            task.wait(0.02)
+                            VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 1)
+                        end
+                    end
                 end)
             end
-            task.wait(_G.MMHub.Settings.Combat.FastAttackDelay or 0.08)
+            task.wait(_G.MMHub.Settings.Combat.FastAttackDelay or 0.12)
         end
     end)
 end
@@ -1424,7 +1471,9 @@ trackConn(RunService.RenderStepped:Connect(function()
     if _G.MMHub.Settings.Combat.Camlock and targetModel and camera then
         local predPos = getPredictedPosition(targetModel)
         if predPos then
-            camera.CFrame = CFrame.lookAt(camera.CFrame.Position, predPos)
+            local goalCF = CFrame.lookAt(camera.CFrame.Position, predPos)
+            local alpha = math.clamp(_G.MMHub.Settings.Combat.CamlockSmoothness or 0.35, 0.05, 1)
+            camera.CFrame = camera.CFrame:Lerp(goalCF, alpha)
         end
     end
 
