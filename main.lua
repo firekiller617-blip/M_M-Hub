@@ -5,17 +5,14 @@ local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
 local ContentProvider = game:GetService("ContentProvider")
-local HttpService = game:GetService("HttpService")
 local Lighting = game:GetService("Lighting")
-local Stats = game:GetService("Stats")
 local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v1.0"
+local APP_VERSION = "v1.1"
 local APP_AUTHOR = "M_M"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local GITHUB_REPO_RAW = "https://raw.githubusercontent.com/instagramusa/D/main"
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -44,6 +41,12 @@ local function trackConn(conn)
     return conn
 end
 
+trackConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    if Workspace.CurrentCamera then
+        camera = Workspace.CurrentCamera
+    end
+end))
+
 local function ConnectButton(button, callback)
     if not button then return end
     pcall(function()
@@ -54,7 +57,7 @@ local function ConnectButton(button, callback)
     local lastActivation = 0
     local function activate()
         local now = os.clock()
-        if now - lastActivation < 0.22 then return end
+        if now - lastActivation < 0.2 then return end
         lastActivation = now
         if callback then
             task.spawn(function()
@@ -93,26 +96,23 @@ local function ConnectButton(button, callback)
 end
 
 local THEMES = {
-    ["Purple"]   = Color3.fromRGB(138, 43, 226),
-    ["Blue"]     = Color3.fromRGB(59, 130, 246),
-    ["Pink"]     = Color3.fromRGB(236, 72, 153),
-    ["Green"]    = Color3.fromRGB(16, 185, 129),
-    ["Yellow"]   = Color3.fromRGB(234, 179, 8),
-    ["Orange"]   = Color3.fromRGB(249, 115, 22),
-    ["Red"]      = Color3.fromRGB(239, 68, 68),
-    ["Cyan"]     = Color3.fromRGB(6, 182, 212),
-    ["White"]    = Color3.fromRGB(255, 255, 255),
-    ["Rainbow"]  = Color3.fromRGB(138, 43, 226),
+    ["Purple"]  = Color3.fromRGB(138, 43, 226),
+    ["Blue"]    = Color3.fromRGB(59, 130, 246),
+    ["Pink"]    = Color3.fromRGB(236, 72, 153),
+    ["Green"]   = Color3.fromRGB(16, 185, 129),
+    ["Yellow"]  = Color3.fromRGB(234, 179, 8),
+    ["Orange"]  = Color3.fromRGB(249, 115, 22),
+    ["Red"]     = Color3.fromRGB(239, 68, 68),
+    ["Cyan"]    = Color3.fromRGB(6, 182, 212),
+    ["White"]   = Color3.fromRGB(255, 255, 255),
+    ["Rainbow"] = Color3.fromRGB(138, 43, 226),
 }
 local THEME_ORDER = { "Purple", "Blue", "Pink", "Green", "Yellow", "Orange", "Red", "Cyan", "White", "Rainbow" }
-local FONT_ORDER = { "Gotham", "GothamBold", "GothamBlack", "SourceSans", "Code" }
 
 local CurrentThemeName = "Purple"
 local CurrentAccent = THEMES.Purple
 local IsRainbowTheme = false
 local RainbowSpeed = 0.4
-local CurrentFontName = "Gotham"
-local CurrentFont = Enum.Font.Gotham
 
 local ThemeStrokes = {}
 local ThemeTexts = {}
@@ -120,7 +120,7 @@ local ThemeButtons = {}
 local ThemeFills = {}
 local ActiveToggles = {}
 local ToggleControls = {}
-local TriggerAutoSave = nil
+local refreshESP = nil
 
 local function SetActiveToggle(toggle, active)
     if not toggle then return end
@@ -146,6 +146,9 @@ local function UpdateThemeColors()
     for toggle, _ in pairs(ActiveToggles) do
         if toggle and toggle.Parent then toggle.BackgroundColor3 = CurrentAccent end
     end
+    if refreshESP then
+        pcall(refreshESP)
+    end
 end
 
 local function RegisterThemeStroke(stroke)
@@ -163,15 +166,6 @@ local function RegisterThemeFill(frame)
     frame.BackgroundColor3 = CurrentAccent
 end
 
-local function ApplyFont(name)
-    CurrentFontName = name
-    CurrentFont = Enum.Font[name] or Enum.Font.Gotham
-    for _, label in ipairs(ThemeTexts) do
-        if label and label.Parent then label.Font = CurrentFont end
-    end
-    if TriggerAutoSave then TriggerAutoSave() end
-end
-
 local function ApplyTheme(name)
     if not THEMES[name] then return end
     CurrentThemeName = name
@@ -180,7 +174,6 @@ local function ApplyTheme(name)
         CurrentAccent = THEMES[name]
         UpdateThemeColors()
     end
-    if TriggerAutoSave then TriggerAutoSave() end
 end
 
 local function ResetTheme()
@@ -198,30 +191,19 @@ end))
 
 local exGetCustomAsset = getcustomasset or getsynasset or (syn and syn.get_custom_asset)
 local exIsFile = isfile or is_file or (syn and syn.isfile)
-local exWriteFile = writefile or (syn and syn.writefile)
-local exRequest = request or http_request or (syn and syn.request) or (http and http.request)
-
-local function SafeHttpGet(url)
-    local okHttp, body = pcall(function() return game:HttpGet(url, true) end)
-    if okHttp and type(body) == "string" and #body > 50 then return body end
-    if exRequest then
-        local okReq, res = pcall(exRequest, { Url = url, Method = "GET" })
-        if okReq and type(res) == "table" then
-            local b = res.Body or res.body
-            if type(b) == "string" and #b > 50 then return b end
-        end
-    end
-    return nil
-end
 
 local function ResolveCustomAsset(relativePath, fallbackAssetId)
-    if not exGetCustomAsset or not exIsFile then return fallbackAssetId end
-    local candidates = { relativePath, "MMHub/" .. relativePath, "DarlingX/" .. relativePath, relativePath:gsub(".+/", "") }
+    if not exGetCustomAsset or not exIsFile or not relativePath or relativePath == "" then
+        return fallbackAssetId
+    end
+    local candidates = { relativePath, "MMHub/" .. relativePath, relativePath:gsub(".+/", "") }
     for _, path in ipairs(candidates) do
         local okCheck, exists = pcall(exIsFile, path)
         if okCheck and exists then
             local okAsset, asset = pcall(exGetCustomAsset, path)
-            if okAsset and type(asset) == "string" and #asset > 0 then return asset end
+            if okAsset and type(asset) == "string" and #asset > 0 then
+                return asset
+            end
         end
     end
     return fallbackAssetId
@@ -231,81 +213,130 @@ local function GetLogoAsset()
     return ResolveCustomAsset("assets/darling_logo.png", DEFAULT_LOGO_ID)
 end
 
-local LoadedModules = {}
-local function RequireModule(relPath)
-    if LoadedModules[relPath] then return LoadedModules[relPath] end
-    local url = GITHUB_REPO_RAW .. "/" .. relPath .. "?t=" .. tostring(os.time())
-    local body = SafeHttpGet(url)
-    if body and #body > 0 then
-        local okCompile, fn = pcall(loadstring, body)
-        if okCompile and fn then
-            local okRun, result = pcall(fn)
-            if okRun and result then
-                LoadedModules[relPath] = result
-                return result
-            end
-        end
-    end
-    return nil
-end
-
 _G.MMHub = {
     Settings = {
         Aim = {
-            PlayerSilentAim = false, NPCSilentAim = false, LockPlayer = false,
-            Priority = "Nearest", Mode = "360", TargetPart = "HumanoidRootPart",
-            MaxRange = 1000, Prediction = true, PredictionAmount = 0.12,
-            FOVEnabled = false, FOVRadius = 120, FOVMode = "Center",
-            TracersEnabled = false, TracerOrigin = "Player"
+            PlayerSilentAim = true,
+            NPCSilentAim = true,
+            LockPlayer = false,
+            Priority = "Nearest",
+            Mode = "360",
+            TargetPart = "HumanoidRootPart",
+            MaxRange = 1000,
+            Prediction = true,
+            PredictionAmount = 0.12,
+            FOVEnabled = false,
+            FOVRadius = 120,
+            FOVMode = "Center",
+            TracersEnabled = false
         },
         Combat = {
-            AutoBusoHaki = false, AutoObservation = false, AutoObservationDodge = true,
-            AutoRaceV3 = false, AutoRaceV4 = false, FastAttack = false,
-            FastAttackDelay = 0.08, Camlock = false
+            AutoBusoHaki = false,
+            AutoObservation = false,
+            AutoObservationDodge = true,
+            AutoRaceV3 = false,
+            AutoRaceV4 = false,
+            FastAttack = false,
+            FastAttackDelay = 0.08,
+            Camlock = false
         },
         Mobility = {
-            WalkSpeedEnabled = false, WalkSpeed = 16, JumpPower = 50,
-            InfJump = false, Noclip = false, WalkOnWater = false,
-            Fly = false, FlySpeed = 60, InfSoru = false,
-            FastSoru = false, SoruDistance = 1
+            WalkSpeedEnabled = false,
+            WalkSpeed = 16,
+            InfJump = false,
+            Noclip = false,
+            WalkOnWater = false,
+            SoruDistance = 1
         },
-        ESP = { Enabled = false, Boxes = false }
-    },
-    Require = function(_, path) return RequireModule(path) end
+        ESP = {
+            Enabled = false,
+            NPCs = false
+        }
+    }
 }
 _G.DarlingX = _G.MMHub
 _G.DarlingHub = _G.MMHub
 
 local function getRoot(char)
-    return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
+    if not char then return nil end
+    return char:FindFirstChild("HumanoidRootPart")
+        or char.PrimaryPart
+        or char:FindFirstChild("UpperTorso")
+        or char:FindFirstChild("Torso")
+        or char:FindFirstChild("Head")
 end
 
 local function isEnemyPlayer(plr)
     if not plr or plr == lp then return false end
-    if lp.Team and plr.Team and lp.Team == plr.Team then return false end
+    if lp and lp.Team and plr.Team and lp.Team == plr.Team then return false end
     local char = plr.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    return char and hum and hum.Health > 0 and getRoot(char) ~= nil
+    return char ~= nil and hum ~= nil and hum.Health > 0 and getRoot(char) ~= nil
+end
+
+local function isValidNPCModel(model)
+    if not model or not model:IsA("Model") then return false end
+    if Players:GetPlayerFromCharacter(model) then return false end
+    if lp and model == lp.Character then return false end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    local root = getRoot(model)
+    return root ~= nil
 end
 
 local LockedPlayerTarget = nil
 
-local function getBestTarget(maxDist, priority, aimMode, fovRadius)
+local function collectCandidateModels(includePlayers, includeNPCs)
+    local candidates = {}
+    if includePlayers then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if isEnemyPlayer(plr) then
+                table.insert(candidates, { model = plr.Character, player = plr })
+            end
+        end
+    end
+    if includeNPCs then
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Humanoid") and obj.Health > 0 then
+                local model = obj.Parent
+                if model and isValidNPCModel(model) then
+                    table.insert(candidates, { model = model, player = nil })
+                end
+            end
+        end
+    end
+    return candidates
+end
+
+local function getBestTarget(maxDist, priority, aimMode, fovRadius, includePlayers, includeNPCs)
     maxDist = maxDist or 1000
     priority = priority or "Nearest"
     aimMode = aimMode or "360"
     fovRadius = fovRadius or 120
+    if includePlayers == nil then includePlayers = _G.MMHub.Settings.Aim.PlayerSilentAim end
+    if includeNPCs == nil then includeNPCs = _G.MMHub.Settings.Aim.NPCSilentAim end
 
-    if _G.MMHub.Settings.Aim.LockPlayer then
+    -- If neither is toggled on for aim/visuals, still allow scanning if Camlock or Tracers is active
+    if not includePlayers and not includeNPCs then
+        includePlayers = true
+        includeNPCs = true
+    end
+
+    if _G.MMHub.Settings.Aim.LockPlayer and includePlayers then
         if LockedPlayerTarget and isEnemyPlayer(LockedPlayerTarget) then
-            return LockedPlayerTarget.Character
+            local root = getRoot(LockedPlayerTarget.Character)
+            local myRoot = getRoot(lp and lp.Character)
+            if root and myRoot and (root.Position - myRoot.Position).Magnitude <= maxDist then
+                return LockedPlayerTarget.Character
+            end
         end
         LockedPlayerTarget = nil
     end
 
     local myChar = lp and lp.Character
     local myRoot = getRoot(myChar)
-    if not myRoot then return nil end
+    local originPos = (myRoot and myRoot.Position) or (camera and camera.CFrame.Position)
+    if not originPos then return nil end
 
     local centerScreen = camera and Vector2.new(camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.5) or Vector2.new(500, 300)
     if _G.MMHub.Settings.Aim.FOVMode == "Mouse" then
@@ -314,52 +345,53 @@ local function getBestTarget(maxDist, priority, aimMode, fovRadius)
 
     local bestChar = nil
     local bestScore = math.huge
+    local candidates = collectCandidateModels(includePlayers, includeNPCs)
 
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if isEnemyPlayer(plr) then
-            local char = plr.Character
-            local root = getRoot(char)
-            local hum = char:FindFirstChildOfClass("Humanoid")
-            local dist = (root.Position - myRoot.Position).Magnitude
-
+    for _, entry in ipairs(candidates) do
+        local char = entry.model
+        local root = getRoot(char)
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if root and hum and hum.Health > 0 then
+            local dist = (root.Position - originPos).Magnitude
             if dist <= maxDist then
                 local passesMode = true
                 if camera then
                     local screenPos, onScreen = camera:WorldToViewportPoint(root.Position)
                     if aimMode == "FOV" then
-                        if not onScreen then
+                        if not onScreen or screenPos.Z <= 0 then
                             passesMode = false
                         else
                             local sDist = (Vector2.new(screenPos.X, screenPos.Y) - centerScreen).Magnitude
                             if sDist > fovRadius then passesMode = false end
                         end
                     elseif aimMode == "180" then
-                        local lookDir = camera.CFrame.LookVector
-                        local toTarget = (root.Position - camera.CFrame.Position).Unit
-                        if lookDir:Dot(toTarget) < 0 then passesMode = false end
+                        if screenPos.Z <= 0 then
+                            passesMode = false
+                        end
                     end
                 end
 
                 if passesMode then
                     local score = dist
-                    if priority == "Low HP" and hum then
+                    if priority == "Low HP" then
                         score = hum.Health
                     elseif priority == "Looking At Me" then
-                        local dirFromEnemy = (myRoot.Position - root.Position).Unit
+                        local dirFromEnemy = (originPos - root.Position).Unit
                         score = 1 - root.CFrame.LookVector:Dot(dirFromEnemy)
                     end
 
                     if score < bestScore then
                         bestScore = score
                         bestChar = char
-                        if _G.MMHub.Settings.Aim.LockPlayer then
-                            LockedPlayerTarget = plr
+                        if entry.player and _G.MMHub.Settings.Aim.LockPlayer then
+                            LockedPlayerTarget = entry.player
                         end
                     end
                 end
             end
         end
     end
+
     return bestChar
 end
 
@@ -374,6 +406,19 @@ local function getPredictedPosition(targetModel)
         pos = pos + (vel * amt)
     end
     return pos
+end
+
+-- Expose helper for external combat/aim integrations
+_G.MMHub.GetTarget = function()
+    local model = getBestTarget(
+        _G.MMHub.Settings.Aim.MaxRange,
+        _G.MMHub.Settings.Aim.Priority,
+        _G.MMHub.Settings.Aim.Mode,
+        _G.MMHub.Settings.Aim.FOVRadius,
+        _G.MMHub.Settings.Aim.PlayerSilentAim,
+        _G.MMHub.Settings.Aim.NPCSilentAim
+    )
+    return model, model and getPredictedPosition(model) or nil
 end
 
 local WALLPAPERS = {
@@ -407,12 +452,12 @@ Instance.new("UIListLayout", ToastContainer).VerticalAlignment = Enum.VerticalAl
 local activeToast = nil
 local activeToastTimer = nil
 local function Notify(titleText, msgText, duration)
-    duration = duration or 2.4
+    duration = duration or 2.2
     if activeToastTimer then pcall(task.cancel, activeToastTimer); activeToastTimer = nil end
     if activeToast and activeToast.Parent then pcall(function() activeToast:Destroy() end); activeToast = nil end
 
     local toast = Instance.new("Frame", ToastContainer)
-    toast.Size = UDim2.new(1, 0, 0, 48)
+    toast.Size = UDim2.new(1, 0, 0, 46)
     toast.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
     toast.BackgroundTransparency = 0.25
     Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 12)
@@ -424,7 +469,7 @@ local function Notify(titleText, msgText, duration)
 
     local tLbl = Instance.new("TextLabel", toast)
     tLbl.Size = UDim2.new(1, -24, 0, 16)
-    tLbl.Position = UDim2.new(0, 12, 0, 8)
+    tLbl.Position = UDim2.new(0, 12, 0, 7)
     tLbl.BackgroundTransparency = 1
     tLbl.Text = titleText
     tLbl.Font = Enum.Font.GothamBold
@@ -434,7 +479,7 @@ local function Notify(titleText, msgText, duration)
 
     local mLbl = Instance.new("TextLabel", toast)
     mLbl.Size = UDim2.new(1, -24, 0, 14)
-    mLbl.Position = UDim2.new(0, 12, 0, 24)
+    mLbl.Position = UDim2.new(0, 12, 0, 23)
     mLbl.BackgroundTransparency = 1
     mLbl.Text = msgText
     mLbl.Font = Enum.Font.Gotham
@@ -445,8 +490,8 @@ local function Notify(titleText, msgText, duration)
     activeToast = toast
     activeToastTimer = task.delay(duration, function()
         if toast and toast.Parent then
-            TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Quart), { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0) }):Play()
-            task.wait(0.25)
+            TweenService:Create(toast, TweenInfo.new(0.22, Enum.EasingStyle.Quart), { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0) }):Play()
+            task.wait(0.22)
             if toast and toast.Parent then toast:Destroy() end
             if activeToast == toast then activeToast = nil end
         end
@@ -511,7 +556,6 @@ Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 22)
 
 local MainScale = Instance.new("UIScale", Main)
 MainScale.Scale = 1
-local GlassFrames = {}
 
 local function UpdateMobileScale()
     local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
@@ -536,16 +580,6 @@ WallpaperImage.ScaleType = Enum.ScaleType.Crop
 WallpaperImage.Active = false
 WallpaperImage.ZIndex = 0
 Instance.new("UICorner", WallpaperImage).CornerRadius = UDim.new(0, 22)
-
-local WallpaperDimOverlay = Instance.new("Frame", Main)
-WallpaperDimOverlay.Name = "WallpaperDimOverlay"
-WallpaperDimOverlay.Size = UDim2.new(1, 0, 1, 0)
-WallpaperDimOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-WallpaperDimOverlay.BackgroundTransparency = 0.35
-WallpaperDimOverlay.BorderSizePixel = 0
-WallpaperDimOverlay.Active = false
-WallpaperDimOverlay.ZIndex = 1
-Instance.new("UICorner", WallpaperDimOverlay).CornerRadius = UDim.new(0, 22)
 
 local rainContainer = Instance.new("Frame", Main)
 rainContainer.Name = "RainAnimationLayer"
@@ -668,9 +702,13 @@ local function fullCloseUI()
     _G.MMHub.Settings.Aim.PlayerSilentAim = false
     _G.MMHub.Settings.Aim.NPCSilentAim = false
     _G.MMHub.Settings.Aim.LockPlayer = false
+    _G.MMHub.Settings.Aim.TracersEnabled = false
     _G.MMHub.Settings.Combat.AutoBusoHaki = false
     _G.MMHub.Settings.Combat.AutoObservation = false
     _G.MMHub.Settings.Combat.FastAttack = false
+    _G.MMHub.Settings.Combat.Camlock = false
+    _G.MMHub.Settings.ESP.Enabled = false
+    _G.MMHub.Settings.ESP.NPCs = false
     for _, c in ipairs(ActiveConnections) do pcall(function() c:Disconnect() end) end
     pcall(function() ScreenGui:Destroy() end)
 end
@@ -714,7 +752,6 @@ BottomDock.ScrollBarThickness = 0
 BottomDock.AutomaticCanvasSize = Enum.AutomaticSize.Y
 BottomDock.CanvasSize = UDim2.new(0, 0, 0, 240)
 Instance.new("UICorner", BottomDock).CornerRadius = UDim.new(0, 14)
-table.insert(GlassFrames, BottomDock)
 
 local dockStroke = Instance.new("UIStroke", BottomDock)
 dockStroke.Color = CurrentAccent
@@ -851,7 +888,6 @@ local function CreateCard(parentPage, cardTitle)
     card.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
     card.BackgroundTransparency = 0.65
     card.ZIndex = 10
-    table.insert(GlassFrames, card)
     Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
     local stroke = Instance.new("UIStroke", card)
     stroke.Color = CurrentAccent; stroke.Thickness = 0.9; stroke.Transparency = 0.65
@@ -955,7 +991,6 @@ local function AddToggle(parentCard, titleText, descText, defaultState, callback
         TweenService:Create(switch, TweenInfo.new(0.18, Enum.EasingStyle.Quart), { BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(32, 28, 44) }):Play()
         TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quart), { Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6) }):Play()
         if runCb and callback then pcall(callback, state) end
-        if TriggerAutoSave then TriggerAutoSave() end
     end
 
     UI_TOGGLES[titleText] = { default = defaultState or false, set = setState, get = function() return state end }
@@ -1030,7 +1065,6 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     end)
     UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if sliding and TriggerAutoSave then TriggerAutoSave() end
             sliding = false
         end
     end)
@@ -1043,7 +1077,7 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
 
     UI_SLIDERS[titleText] = {
         default = defaultVal or minVal,
-        set = function(v, runCb) applyVal(v, runCb); if TriggerAutoSave then TriggerAutoSave() end end,
+        set = function(v, runCb) applyVal(v, runCb) end,
         get = function() return currentVal end
     }
     return container
@@ -1087,14 +1121,12 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
         end
         refresh()
         if runCb and callback then pcall(callback, values[index], index) end
-        if TriggerAutoSave then TriggerAutoSave() end
     end
 
     ConnectButton(container, function()
         index = (index % #values) + 1
         refresh()
         if callback then pcall(callback, values[index], index) end
-        if TriggerAutoSave then TriggerAutoSave() end
     end)
 
     UI_CHOICES[label] = { default = defaultIndex or 1, set = setIndex, get = function() return values[index], index end }
@@ -1112,7 +1144,6 @@ local function SetWallpaper(index)
         pcall(function() ContentProvider:PreloadAsync({ WallpaperImage }) end)
     end
     Notify("Wallpaper", "Active: " .. wp.name)
-    if TriggerAutoSave then TriggerAutoSave() end
 end
 
 -- HOME TAB
@@ -1130,28 +1161,43 @@ do
     hpLbl.TextColor3 = CurrentAccent; hpLbl.TextXAlignment = Enum.TextXAlignment.Left
     RegisterThemeText(hpLbl)
 
+    local targetLbl = Instance.new("TextLabel", homeCard)
+    targetLbl.Size = UDim2.new(1, 0, 0, 14); targetLbl.BackgroundTransparency = 1
+    targetLbl.Text = "Target: None"; targetLbl.Font = Enum.Font.Gotham; targetLbl.TextSize = 8.5
+    targetLbl.TextColor3 = Color3.fromRGB(190, 185, 210); targetLbl.TextXAlignment = Enum.TextXAlignment.Left
+
     task.spawn(function()
         while IsScriptRunning do
             pcall(function()
                 local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
                 if hum then hpLbl.Text = string.format("Health: %d / %d", math.floor(hum.Health), math.floor(hum.MaxHealth)) end
+                local tModel = getBestTarget(
+                    _G.MMHub.Settings.Aim.MaxRange,
+                    _G.MMHub.Settings.Aim.Priority,
+                    _G.MMHub.Settings.Aim.Mode,
+                    _G.MMHub.Settings.Aim.FOVRadius,
+                    _G.MMHub.Settings.Aim.PlayerSilentAim,
+                    _G.MMHub.Settings.Aim.NPCSilentAim
+                )
+                targetLbl.Text = tModel and ("Target: " .. tModel.Name) or "Target: None"
             end)
-            task.wait(0.5)
+            task.wait(0.35)
         end
     end)
 end
 
 -- AIMBOT TAB
 do
-    local aimCard = CreateCard(Pages.Aimbot, "Silent Aim & FOV")
-    AddToggle(aimCard, "Player Silent Aim", "Redirects combat skills toward enemy players", false, function(s) _G.MMHub.Settings.Aim.PlayerSilentAim = s end)
-    AddToggle(aimCard, "NPC Silent Aim", "Redirects combat skills toward mobs", false, function(s) _G.MMHub.Settings.Aim.NPCSilentAim = s end)
+    local aimCard = CreateCard(Pages.Aimbot, "Target & Visual Aids")
+    AddToggle(aimCard, "Player Silent Aim", "Include enemy players in target lock", true, function(s) _G.MMHub.Settings.Aim.PlayerSilentAim = s end)
+    AddToggle(aimCard, "NPC Silent Aim", "Include NPCs/mobs in target lock", true, function(s) _G.MMHub.Settings.Aim.NPCSilentAim = s end)
     AddToggle(aimCard, "Lock Player", "Locks onto focused enemy player", false, function(s)
         _G.MMHub.Settings.Aim.LockPlayer = s
         if not s then LockedPlayerTarget = nil end
     end)
     AddChoice(aimCard, "Target Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(v) _G.MMHub.Settings.Aim.Priority = v end)
     AddChoice(aimCard, "Aim Mode", { "360", "FOV", "180" }, 1, function(v) _G.MMHub.Settings.Aim.Mode = v end)
+    AddChoice(aimCard, "FOV Origin", { "Center", "Mouse" }, 1, function(v) _G.MMHub.Settings.Aim.FOVMode = v end)
     AddSlider(aimCard, "Max Range", 100, 3000, 1000, 50, function(v) _G.MMHub.Settings.Aim.MaxRange = v end)
     AddToggle(aimCard, "Show FOV Circle", "Displays targeting circle", false, function(s)
         _G.MMHub.Settings.Aim.FOVEnabled = s; FOVCircleFrame.Visible = s
@@ -1159,19 +1205,20 @@ do
     AddSlider(aimCard, "FOV Radius", 30, 500, 120, 5, function(v)
         _G.MMHub.Settings.Aim.FOVRadius = v; FOVCircleFrame.Size = UDim2.new(0, v * 2, 0, v * 2)
     end)
-    AddToggle(aimCard, "Show Tracers", "Draws tracer line toward target", false, function(s) _G.MMHub.Settings.Aim.TracersEnabled = s end)
+    AddToggle(aimCard, "Show Tracers", "Draws 2D line toward target", false, function(s)
+        _G.MMHub.Settings.Aim.TracersEnabled = s
+        if not s then Tracer2DFrame.Visible = false end
+    end)
 end
 
 -- COMBAT TAB
 do
-    local hakiCard = CreateCard(Pages.Combat, "Auto Haki & Observation")
-    AddToggle(hakiCard, "Auto Buso Haki", "Activates Armament Haki automatically", false, function(s) _G.MMHub.Settings.Combat.AutoBusoHaki = s end)
-    AddToggle(hakiCard, "Auto Observation", "Activates Observation Haki automatically", false, function(s) _G.MMHub.Settings.Combat.AutoObservation = s end)
-    AddToggle(hakiCard, "Auto Observation Dodge", "Refreshes Observation when dodges are low", true, function(s) _G.MMHub.Settings.Combat.AutoObservationDodge = s end)
-    AddToggle(hakiCard, "Auto Race V3", "Triggers Race V3 near enemies", false, function(s) _G.MMHub.Settings.Combat.AutoRaceV3 = s end)
-    AddToggle(hakiCard, "Auto Race V4", "Triggers Race V4 awakening", false, function(s) _G.MMHub.Settings.Combat.AutoRaceV4 = s end)
+    local hakiCard = CreateCard(Pages.Combat, "Combat & Haki")
+    AddToggle(hakiCard, "Camlock", "Smoothly turns camera toward target", false, function(s) _G.MMHub.Settings.Combat.Camlock = s end)
     AddToggle(hakiCard, "Fast Attack", "Rapid tool attack loop", false, function(s) _G.MMHub.Settings.Combat.FastAttack = s end)
-    AddToggle(hakiCard, "Camlock", "Turns camera toward target", false, function(s) _G.MMHub.Settings.Combat.Camlock = s end)
+    AddToggle(hakiCard, "Auto Buso Haki", "Activates Buso Haki automatically", false, function(s) _G.MMHub.Settings.Combat.AutoBusoHaki = s end)
+    AddToggle(hakiCard, "Auto Observation", "Activates Observation automatically", false, function(s) _G.MMHub.Settings.Combat.AutoObservation = s end)
+    AddToggle(hakiCard, "Auto Observation Dodge", "Refreshes Observation when dodges are low", true, function(s) _G.MMHub.Settings.Combat.AutoObservationDodge = s end)
 
     task.spawn(function()
         local lastBuso, lastObs = 0, 0
@@ -1244,26 +1291,65 @@ do
     end)
 
     local espFolder = Instance.new("Folder", ScreenGui)
-    local function refreshESP()
+    espFolder.Name = "MMHub_ESPFolder"
+
+    refreshESP = function()
         for _, c in ipairs(espFolder:GetChildren()) do c:Destroy() end
-        if not (_G.MMHub.Settings.ESP.Enabled or _G.MMHub.Settings.ESP.Boxes) then return end
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if isEnemyPlayer(plr) and plr.Character then
+        if not (_G.MMHub.Settings.ESP.Enabled or _G.MMHub.Settings.ESP.NPCs) then return end
+
+        if _G.MMHub.Settings.ESP.Enabled then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if isEnemyPlayer(plr) and plr.Character then
+                    local hl = Instance.new("Highlight", espFolder)
+                    hl.Adornee = plr.Character
+                    hl.FillColor = CurrentAccent
+                    hl.FillTransparency = 0.65
+                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                end
+            end
+        end
+
+        if _G.MMHub.Settings.ESP.NPCs then
+            for _, entry in ipairs(collectCandidateModels(false, true)) do
                 local hl = Instance.new("Highlight", espFolder)
-                hl.Adornee = plr.Character; hl.FillColor = CurrentAccent; hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                hl.Adornee = entry.model
+                hl.FillColor = CurrentAccent
+                hl.FillTransparency = 0.75
+                hl.OutlineColor = Color3.fromRGB(255, 220, 120)
             end
         end
     end
+
     local eCard = CreateCard(Pages.Esp, "Visuals")
-    AddToggle(eCard, "Master ESP", "Highlight enemies", false, function(s) _G.MMHub.Settings.ESP.Enabled = s; refreshESP() end)
+    AddToggle(eCard, "Player ESP", "Highlight enemy players", false, function(s)
+        _G.MMHub.Settings.ESP.Enabled = s
+        refreshESP()
+    end)
+    AddToggle(eCard, "NPC ESP", "Highlight NPC humanoids", false, function(s)
+        _G.MMHub.Settings.ESP.NPCs = s
+        refreshESP()
+    end)
+
+    task.spawn(function()
+        while IsScriptRunning do
+            if _G.MMHub.Settings.ESP.Enabled or _G.MMHub.Settings.ESP.NPCs then
+                pcall(refreshESP)
+            end
+            task.wait(1.5)
+        end
+    end)
 
     local miscCard = CreateCard(Pages.Misc, "World & Config")
-    AddToggle(miscCard, "Fullbright", "Brighter lighting", false, function(s) Lighting.Brightness = s and 2 or 1; Lighting.GlobalShadows = not s end)
+    AddToggle(miscCard, "Fullbright", "Brighter lighting", false, function(s)
+        Lighting.Brightness = s and 2 or 1
+        Lighting.GlobalShadows = not s
+    end)
     AddButton(miscCard, "Reset All", function()
         for _, ctl in pairs(UI_TOGGLES) do ctl.set(ctl.default, true) end
         for _, ctl in pairs(UI_SLIDERS) do ctl.set(ctl.default, true) end
         for _, ctl in pairs(UI_CHOICES) do ctl.set(ctl.default, true) end
         ResetTheme(); SetWallpaper(1)
+        if refreshESP then refreshESP() end
     end)
 
     local tCard = CreateCard(Pages.Themes, "Themes & Rain")
@@ -1284,22 +1370,38 @@ end
 local waterPart = nil
 trackConn(RunService.RenderStepped:Connect(function()
     if not IsScriptRunning then return end
+    if not camera and Workspace.CurrentCamera then camera = Workspace.CurrentCamera end
+
     if _G.MMHub.Settings.Aim.FOVEnabled then
         FOVCircleFrame.Visible = true
         local r = _G.MMHub.Settings.Aim.FOVRadius or 120
         FOVCircleFrame.Size = UDim2.new(0, r * 2, 0, r * 2)
+        if _G.MMHub.Settings.Aim.FOVMode == "Mouse" then
+            local m = UserInputService:GetMouseLocation()
+            FOVCircleFrame.Position = UDim2.new(0, m.X, 0, m.Y)
+        elseif camera then
+            FOVCircleFrame.Position = UDim2.new(0, camera.ViewportSize.X * 0.5, 0, camera.ViewportSize.Y * 0.5)
+        end
     else
         FOVCircleFrame.Visible = false
     end
 
-    local targetModel = getBestTarget(_G.MMHub.Settings.Aim.MaxRange, _G.MMHub.Settings.Aim.Priority, _G.MMHub.Settings.Aim.Mode, _G.MMHub.Settings.Aim.FOVRadius)
+    local targetModel = getBestTarget(
+        _G.MMHub.Settings.Aim.MaxRange,
+        _G.MMHub.Settings.Aim.Priority,
+        _G.MMHub.Settings.Aim.Mode,
+        _G.MMHub.Settings.Aim.FOVRadius,
+        _G.MMHub.Settings.Aim.PlayerSilentAim,
+        _G.MMHub.Settings.Aim.NPCSilentAim
+    )
+
     if _G.MMHub.Settings.Aim.TracersEnabled and targetModel and camera then
         local predPos = getPredictedPosition(targetModel)
         local myRoot = getRoot(lp and lp.Character)
         if predPos and myRoot then
             local sp, onScreen = camera:WorldToViewportPoint(predPos)
             local mp = camera:WorldToViewportPoint(myRoot.Position)
-            if onScreen then
+            if onScreen and sp.Z > 0 and mp.Z > 0 then
                 local delta = Vector2.new(sp.X, sp.Y) - Vector2.new(mp.X, mp.Y)
                 if delta.Magnitude > 4 then
                     Tracer2DFrame.Visible = true
@@ -1312,6 +1414,8 @@ trackConn(RunService.RenderStepped:Connect(function()
             else
                 Tracer2DFrame.Visible = false
             end
+        else
+            Tracer2DFrame.Visible = false
         end
     else
         Tracer2DFrame.Visible = false
@@ -1319,7 +1423,9 @@ trackConn(RunService.RenderStepped:Connect(function()
 
     if _G.MMHub.Settings.Combat.Camlock and targetModel and camera then
         local predPos = getPredictedPosition(targetModel)
-        if predPos then camera.CFrame = CFrame.lookAt(camera.CFrame.Position, predPos) end
+        if predPos then
+            camera.CFrame = CFrame.lookAt(camera.CFrame.Position, predPos)
+        end
     end
 
     if _G.MMHub.Settings.Mobility.WalkSpeedEnabled then
@@ -1333,14 +1439,19 @@ trackConn(RunService.Stepped:Connect(function()
     local char = lp and lp.Character
     if not char then return end
     if _G.MMHub.Settings.Mobility.Noclip then
-        for _, p in ipairs(char:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = false end end
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
     end
     if _G.MMHub.Settings.Mobility.WalkOnWater then
         local root = getRoot(char)
         if root then
             if not waterPart or not waterPart.Parent then
                 waterPart = Instance.new("Part", Workspace)
-                waterPart.Size = Vector3.new(16, 1, 16); waterPart.Anchored = true; waterPart.Transparency = 0.85; waterPart.CanCollide = true
+                waterPart.Size = Vector3.new(16, 1, 16)
+                waterPart.Anchored = true
+                waterPart.Transparency = 0.85
+                waterPart.CanCollide = true
             end
             waterPart.Position = Vector3.new(root.Position.X, -0.5, root.Position.Z)
         end
