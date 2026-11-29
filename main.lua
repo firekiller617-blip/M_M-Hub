@@ -1,4 +1,4 @@
--- M_M Hub v4.7 | Clean Non-Blocking Build
+-- M_M Hub v4.7 | Full Modular Build
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -52,13 +52,13 @@ local function resolveLocalAsset(preset)
 end
 
 local function getGuiParent()
-	if type(gethui) == "function" then
-		local ok, h = pcall(gethui)
-		if ok and h then return h end
-	end
 	if lp then
 		local pg = lp:FindFirstChildOfClass("PlayerGui")
 		if pg then return pg end
+	end
+	if type(gethui) == "function" then
+		local ok, h = pcall(gethui)
+		if ok and h then return h end
 	end
 	local okCg, cg = pcall(function() return game:GetService("CoreGui") end)
 	if okCg and cg then return cg end
@@ -68,7 +68,6 @@ end
 local guiParent = getGuiParent()
 if not guiParent then return end
 
--- Clean previous MMHub GUIs safely
 for _, child in ipairs(guiParent:GetChildren()) do
 	if child.Name:match("^MMHub_") then
 		pcall(function() child:Destroy() end)
@@ -430,7 +429,6 @@ on(UserInputService.InputEnded:Connect(function(inp)
 	end
 end))
 
--- Soru Controller
 local FLASH_NAMES = { "FlashStepRegular", "FlashStepDraco", "FlashStep", "Flashstep", "Soru" }
 local FLASH_IDS = { "17555632156", "18461649274", "616006778", "616010882", "5403485593", "5403491911" }
 
