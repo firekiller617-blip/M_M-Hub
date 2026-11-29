@@ -1,4 +1,4 @@
--- M_M Hub v2.8 | Blox Fruits PvP, Aimbot, Macro, Hold-Skills & Save Suite
+-- M_M Hub v2.9 | Fixed Aimbot, Camera Shake, Auto V3/V4, Unbreakable Skills, Clean ESP & Cross-Version Save
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -13,10 +13,10 @@ local VirtualInputManager = pcall(function() return game:GetService("VirtualInpu
 local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.8"
+local APP_VERSION = "v2.9"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local SAVE_FILE_PATH = "MMHub_v28_Save.json"
+local SAVE_FILE_PATH = "MMHub_SaveData.json"
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -39,6 +39,7 @@ pcall(function()
 			end
 		end
 	end
+	pcall(function() RunService:UnbindFromRenderStep("MMHub_CameraShakeOff") end)
 end)
 
 local IsScriptRunning = true
@@ -59,7 +60,7 @@ trackConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end))
 
 -- ============================================================
--- STATE & AUTO-SAVE
+-- CROSS-VERSION SAVE SYSTEM
 -- ============================================================
 local function posToTable(udim)
 	return {
@@ -149,6 +150,7 @@ local DEFAULT_SETTINGS = {
 	Visuals = {
 		Players = false,
 		NPCs = false,
+		ESPStyle = "Clean Tag",
 		StatsHUD = true,
 		CleanCamera = true,
 		NoCameraShake = true,
@@ -190,19 +192,32 @@ end
 
 local function loadSavedSettings()
 	local loaded = nil
-	if _G.MMHubSaveData and type(_G.MMHubSaveData) == "table" then
-		loaded = deepCopy(_G.MMHubSaveData)
-	elseif type(isfile) == "function" and type(readfile) == "function" then
-		local ok, raw = pcall(function()
-			if isfile(SAVE_FILE_PATH) then
-				return readfile(SAVE_FILE_PATH)
-			end
-			return nil
-		end)
-		if ok and type(raw) == "string" and #raw > 2 then
-			local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-			if decOk and type(decoded) == "table" then
-				loaded = decoded
+	local candidates = {
+		_G.MMHub_SavedSettings_v1,
+		_G.MMHubSaveData,
+		_G.MMHub and _G.MMHub.Settings,
+		_G.DarlingX and _G.DarlingX.Settings,
+	}
+	for _, c in ipairs(candidates) do
+		if type(c) == "table" then
+			loaded = deepCopy(c)
+			break
+		end
+	end
+
+	if not loaded and type(isfile) == "function" and type(readfile) == "function" then
+		local files = { SAVE_FILE_PATH, "MMHub_v28_Save.json" }
+		for _, path in ipairs(files) do
+			local ok, raw = pcall(function()
+				if isfile(path) then return readfile(path) end
+				return nil
+			end)
+			if ok and type(raw) == "string" and #raw > 2 then
+				local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+				if decOk and type(decoded) == "table" then
+					loaded = decoded
+					break
+				end
 			end
 		end
 	end
@@ -228,9 +243,11 @@ local function writeSaveNow()
 	if savePositionsHook then pcall(savePositionsHook) end
 	S.Theme = CurrentTheme
 	pcall(function()
-		_G.MMHubSaveData = deepCopy(S)
+		local snapshot = deepCopy(S)
+		_G.MMHub_SavedSettings_v1 = snapshot
+		_G.MMHubSaveData = deepCopy(snapshot)
 		if type(writefile) == "function" then
-			writefile(SAVE_FILE_PATH, HttpService:JSONEncode(S))
+			writefile(SAVE_FILE_PATH, HttpService:JSONEncode(snapshot))
 		end
 	end)
 end
@@ -242,7 +259,7 @@ local function autoSaveIfEnabled()
 end
 
 -- ============================================================
--- SILENT ABILITIES & HOLD-TO-RELEASE UNBREAKABLE SKILLS
+-- ABILITIES, AUTO V3/V4 & UNBREAKABLE SKILLS
 -- ============================================================
 local KEY_MAP = {
 	Z = Enum.KeyCode.Z,
@@ -253,6 +270,7 @@ local KEY_MAP = {
 }
 
 local heldSkillKeys = {}
+local heldEquippedTool = nil
 
 local function sendKeyState(keyCode, down)
 	if not VirtualInputManager or not keyCode then return end
@@ -265,6 +283,9 @@ local function pressKey(keyCode)
 	if not keyCode then return end
 	if S.PvP.UnbreakableSkills then
 		heldSkillKeys[keyCode] = true
+		local char = lp and lp.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if tool then heldEquippedTool = tool end
 		sendKeyState(keyCode, true)
 		return
 	end
@@ -279,15 +300,18 @@ local function releaseAllHeldSkills()
 		heldSkillKeys[kc] = nil
 		sendKeyState(kc, false)
 	end
+	heldEquippedTool = nil
 end
 
--- Keep held skill keys pressed while Unbreakable Skills is enabled and user holds the key
 trackConn(UserInputService.InputBegan:Connect(function(input, gp)
 	if gp or not IsScriptRunning or not S.PvP.UnbreakableSkills then return end
 	if input.UserInputType == Enum.UserInputType.Keyboard then
 		for _, kc in pairs(KEY_MAP) do
 			if input.KeyCode == kc then
 				heldSkillKeys[kc] = true
+				local char = lp and lp.Character
+				local tool = char and char:FindFirstChildOfClass("Tool")
+				if tool then heldEquippedTool = tool end
 				sendKeyState(kc, true)
 			end
 		end
@@ -298,30 +322,35 @@ trackConn(UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.Keyboard and heldSkillKeys[input.KeyCode] then
 		heldSkillKeys[input.KeyCode] = nil
 		sendKeyState(input.KeyCode, false)
+		if next(heldSkillKeys) == nil then
+			heldEquippedTool = nil
+		end
 	end
 end))
 
 local function triggerGameGuiButtonByName(patterns)
-	if not parentGui or type(getconnections) ~= "function" then return false end
+	if not parentGui then return false end
 	for _, gui in ipairs(parentGui:GetDescendants()) do
 		if gui:IsA("GuiButton") and gui.Visible then
 			local n = (gui.Name .. " " .. tostring(gui.Text)):lower()
 			for _, pat in ipairs(patterns) do
 				if n:find(pat, 1, true) then
-					local fired = false
-					pcall(function()
-						for _, sig in ipairs({ "Activated", "MouseButton1Click" }) do
-							if gui[sig] then
-								for _, conn in ipairs(getconnections(gui[sig])) do
-									if conn.Function then
-										task.spawn(conn.Function)
-										fired = true
+					local triggered = false
+					if type(getconnections) == "function" then
+						pcall(function()
+							for _, sig in ipairs({ "Activated", "MouseButton1Click" }) do
+								if gui[sig] then
+									for _, conn in ipairs(getconnections(gui[sig])) do
+										if conn.Function then
+											task.spawn(conn.Function)
+											triggered = true
+										end
 									end
 								end
 							end
-						end
-					end)
-					if fired then return true end
+						end)
+					end
+					if triggered then return true end
 				end
 			end
 		end
@@ -343,7 +372,8 @@ local function silentActivateV3()
 	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
 	if commE then
 		pcall(function() commE:FireServer("ActivateAbility") end)
-	elseif not usedGui then
+	end
+	if not usedGui then
 		sendKeyState(Enum.KeyCode.T, true)
 		task.delay(0.015, function() sendKeyState(Enum.KeyCode.T, false) end)
 	end
@@ -354,7 +384,9 @@ local function silentActivateV4()
 	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
 	if commE then
 		pcall(function() commE:FireServer("Awaken", true) end)
-	elseif not usedGui then
+		pcall(function() commE:FireServer("Awaken") end)
+	end
+	if not usedGui then
 		sendKeyState(Enum.KeyCode.Y, true)
 		task.delay(0.015, function() sendKeyState(Enum.KeyCode.Y, false) end)
 	end
@@ -610,13 +642,17 @@ local function serverHop()
 end
 
 -- ============================================================
--- CLEAN CAMERA, MUSIC & FPS BOOST HELPERS
+-- CLEAN CAMERA, SHAKE STOPPER, MUSIC & FPS BOOST
 -- ============================================================
 local savedVolumes = {}
 local fpsBoostApplied = false
+local lastCleanCamApply = 0
 
 local function applyCleanCamera()
 	if not S.Visuals.CleanCamera then return end
+	local now = os.clock()
+	if now - lastCleanCamApply < 0.2 then return end
+	lastCleanCamApply = now
 	pcall(function()
 		if camera and baseFOV > 0 then
 			camera.FieldOfView = baseFOV
@@ -634,6 +670,23 @@ local function applyCleanCamera()
 			end
 		end
 	end)
+end
+
+local function suppressCameraShake()
+	if not S.Visuals.NoCameraShake then return end
+	local char = lp and lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.CameraOffset.Magnitude > 0.0005 then
+		hum.CameraOffset = Vector3.zero
+	end
+	if camera and not S.PvP.Camlock then
+		local cf = camera.CFrame
+		local _, _, roll = cf:ToEulerAnglesYXZ()
+		if math.abs(roll) > 0.015 then
+			local look = cf.LookVector
+			camera.CFrame = CFrame.lookAt(cf.Position, cf.Position + look)
+		end
+	end
 end
 
 local function applyMuteMusic(mute)
@@ -781,7 +834,7 @@ local npcSearchRoot = enemiesFolder or Workspace
 
 local function getNPCs()
 	local now = os.clock()
-	if (now - lastNPCScan) < 0.75 then
+	if (now - lastNPCScan) < 0.85 then
 		return NPCModels
 	end
 	lastNPCScan = now
@@ -802,7 +855,7 @@ local cachedPing = 0
 local lastPingRead = 0
 local function getPingMs()
 	local now = os.clock()
-	if now - lastPingRead > 2.0 then
+	if now - lastPingRead > 2.5 then
 		lastPingRead = now
 		pcall(function()
 			local v = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
@@ -913,7 +966,7 @@ local function getAimPosition(model)
 	local pos = part.Position
 	if S.Aim.Prediction then
 		local vel = part.AssemblyLinearVelocity or Vector3.zero
-		local pingSec = math.clamp(getPingMs() / 1000, 0, 0.25)
+		local pingSec = math.clamp(cachedPing / 1000, 0, 0.25)
 		local leadTime = math.clamp((S.Aim.PredictionAmount or 0.13) + (pingSec * 0.35), 0, 0.45)
 		pos = pos + (vel * leadTime)
 	end
@@ -1260,7 +1313,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Stable Suite"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Fixed & Polished"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1622,7 +1675,7 @@ end
 -- AIMBOT
 do
 	local c0 = createCard(Pages.Aimbot, "Aimbot & Floating Controls")
-	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", S.Aim.Enabled, function(s)
+	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Smooth target redirection without lag", S.Aim.Enabled, function(s)
 		S.Aim.Enabled = s
 		if s then ensureSilentHook() end
 		syncFloatingButtons()
@@ -1683,12 +1736,18 @@ do
 	addSlider(c1, "Attack Delay (ms)", 80, 450, math.floor((S.PvP.FastAttackDelay or 0.14) * 1000 + 0.5), 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
 	addToggle(c1, "Auto Buso Haki", "Keep Armament Haki active", S.PvP.AutoBuso, function(s) S.PvP.AutoBuso = s end)
 	addToggle(c1, "Auto Observation", "Keep Ken/Observation active", S.PvP.AutoKen, function(s) S.PvP.AutoKen = s end)
-	addToggle(c1, "Auto V3", "Silently activate Race V3 ability", S.PvP.AutoV3, function(s) S.PvP.AutoV3 = s end)
-	addToggle(c1, "Auto V4", "Silently activate Race V4 awakening", S.PvP.AutoV4, function(s) S.PvP.AutoV4 = s end)
+	addToggle(c1, "Auto V3", "Activate Race V3 ability via remote/UI/key", S.PvP.AutoV3, function(s)
+		S.PvP.AutoV3 = s
+		if s then silentActivateV3() end
+	end)
+	addToggle(c1, "Auto V4", "Activate Race V4 awakening via remote/UI/key", S.PvP.AutoV4, function(s)
+		S.PvP.AutoV4 = s
+		if s then silentActivateV4() end
+	end)
 
 	local cProt = createCard(Pages.PvP, "Protection")
 	addToggle(cProt, "Anti-Stun", "Prevents stun & keeps movement active", S.PvP.AntiStun, function(s) S.PvP.AntiStun = s end)
-	local _, applyUnbreakable = addToggle(cProt, "Unbreakable Skills", "Holds skills until you release them", S.PvP.UnbreakableSkills, function(s)
+	local _, applyUnbreakable = addToggle(cProt, "Unbreakable Skills", "Hold skills until released; blocks stun cancel", S.PvP.UnbreakableSkills, function(s)
 		S.PvP.UnbreakableSkills = s
 		if not s then releaseAllHeldSkills() end
 	end)
@@ -1726,17 +1785,17 @@ do
 					if commE then pcall(function() commE:FireServer("Ken", true) end) end
 				end
 
-				if S.PvP.AutoV3 and now - lastV3 >= 6.5 then
+				if S.PvP.AutoV3 and now - lastV3 >= 3.5 then
 					lastV3 = now
 					silentActivateV3()
 				end
 
-				if S.PvP.AutoV4 and now - lastV4 >= 7.0 then
+				if S.PvP.AutoV4 and now - lastV4 >= 4.0 then
 					lastV4 = now
 					silentActivateV4()
 				end
 			end)
-			task.wait(0.65)
+			task.wait(0.45)
 		end
 	end)
 
@@ -1911,27 +1970,106 @@ do
 	addToggle(c, "Anti-AFK", "Prevent idle kick", S.Mobility.AntiAFK, function(s) S.Mobility.AntiAFK = s end)
 end
 
--- VISUALS
+-- VISUALS (CLEAN ESP + PERSISTENT ANTI-SHAKE)
 do
 	local espFolder = Instance.new("Folder", ScreenGui)
 	espFolder.Name = "MMHub_ESP"
-	local activeHighlights = {}
+	local activeESP = {}
 
-	local function setHighlight(model, fillTrans, outlineCol)
+	local function clearESPModel(model)
+		local entry = activeESP[model]
+		if not entry then return end
+		if entry.billboard then pcall(function() entry.billboard:Destroy() end) end
+		if entry.outline then pcall(function() entry.outline:Destroy() end) end
+		activeESP[model] = nil
+	end
+
+	local function ensureESPForModel(model, isPlayer)
 		if not model or not model.Parent then return end
-		local hl = activeHighlights[model]
-		if not hl then
-			hl = Instance.new("Highlight")
-			hl.Name = "MMHub_HL"
+		local root = getRoot(model)
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 then return end
+
+		local entry = activeESP[model]
+		if not entry then
+			local bb = Instance.new("BillboardGui")
+			bb.Name = "MMHub_Tag"
+			bb.Adornee = root
+			bb.Size = UDim2.new(0, 120, 0, 26)
+			bb.StudsOffset = Vector3.new(0, 2.8, 0)
+			bb.AlwaysOnTop = true
+			bb.MaxDistance = 1600
+			bb.Parent = espFolder
+
+			local pill = Instance.new("Frame", bb)
+			pill.Size = UDim2.new(1, 0, 0, 18)
+			pill.Position = UDim2.new(0, 0, 0, 0)
+			pill.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+			pill.BackgroundTransparency = 0.25
+			pill.BorderSizePixel = 0
+			Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 6)
+
+			local stroke = Instance.new("UIStroke", pill)
+			stroke.Thickness = 1
+			stroke.Transparency = 0.35
+			stroke.Color = CurrentAccent
+
+			local title = Instance.new("TextLabel", pill)
+			title.Size = UDim2.new(1, -8, 1, 0)
+			title.Position = UDim2.new(0, 4, 0, 0)
+			title.BackgroundTransparency = 1
+			title.Font = Enum.Font.GothamBold
+			title.TextSize = 9
+			title.TextColor3 = Color3.fromRGB(255, 255, 255)
+			title.TextTruncate = Enum.TextTruncate.AtEnd
+
+			local hpBarBg = Instance.new("Frame", bb)
+			hpBarBg.Size = UDim2.new(0.84, 0, 0, 3)
+			hpBarBg.Position = UDim2.new(0.08, 0, 0, 21)
+			hpBarBg.BackgroundColor3 = Color3.fromRGB(25, 22, 35)
+			hpBarBg.BackgroundTransparency = 0.2
+			hpBarBg.BorderSizePixel = 0
+			Instance.new("UICorner", hpBarBg).CornerRadius = UDim.new(1, 0)
+
+			local hpBarFill = Instance.new("Frame", hpBarBg)
+			hpBarFill.Size = UDim2.new(1, 0, 1, 0)
+			hpBarFill.BackgroundColor3 = CurrentAccent
+			hpBarFill.BorderSizePixel = 0
+			Instance.new("UICorner", hpBarFill).CornerRadius = UDim.new(1, 0)
+
+			local hl = Instance.new("Highlight")
+			hl.Name = "MMHub_SubtleHL"
 			hl.Adornee = model
-			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.DepthMode = Enum.HighlightDepthMode.Occluded
+			hl.FillTransparency = 0.92
+			hl.OutlineTransparency = 0.25
+			hl.OutlineColor = CurrentAccent
+			hl.FillColor = CurrentAccent
 			hl.Parent = espFolder
-			activeHighlights[model] = hl
+
+			entry = {
+				billboard = bb,
+				stroke = stroke,
+				title = title,
+				hpFill = hpBarFill,
+				outline = hl,
+			}
+			activeESP[model] = entry
 		end
-		hl.FillColor = CurrentAccent
-		hl.FillTransparency = fillTrans
-		hl.OutlineColor = outlineCol
-		hl.OutlineTransparency = 0
+
+		local style = S.Visuals.ESPStyle or "Clean Tag"
+		entry.billboard.Enabled = true
+		entry.outline.Enabled = (style == "Tag + Outline")
+		entry.stroke.Color = isPlayer and CurrentAccent or Color3.fromRGB(220, 195, 120)
+		entry.hpFill.BackgroundColor3 = isPlayer and CurrentAccent or Color3.fromRGB(220, 195, 120)
+		entry.outline.OutlineColor = isPlayer and CurrentAccent or Color3.fromRGB(220, 195, 120)
+		entry.outline.FillColor = isPlayer and CurrentAccent or Color3.fromRGB(220, 195, 120)
+
+		local myRoot = getRoot(lp and lp.Character)
+		local dist = myRoot and math.floor((root.Position - myRoot.Position).Magnitude) or 0
+		local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+		entry.hpFill.Size = UDim2.new(hpPct, 0, 1, 0)
+		entry.title.Text = string.format("%s • %dm", model.Name, dist)
 	end
 
 	refreshESP = function()
@@ -1940,28 +2078,28 @@ do
 		if S.Visuals.Players then
 			for _, plr in ipairs(Players:GetPlayers()) do
 				if isEnemyPlayer(plr) and plr.Character then
-					wanted[plr.Character] = { 0.65, Color3.fromRGB(255, 255, 255) }
+					wanted[plr.Character] = true
 				end
 			end
 		end
 
 		if S.Visuals.NPCs then
 			for _, model in ipairs(getNPCs()) do
-				if isAliveHumanoid(model) and not wanted[model] then
-					wanted[model] = { 0.78, Color3.fromRGB(255, 215, 110) }
+				if isAliveHumanoid(model) then
+					wanted[model] = true
 				end
 			end
 		end
 
-		for model, hl in pairs(activeHighlights) do
+		for model, _ in pairs(activeESP) do
 			if not wanted[model] or not model.Parent then
-				pcall(function() hl:Destroy() end)
-				activeHighlights[model] = nil
+				clearESPModel(model)
 			end
 		end
 
-		for model, cfg in pairs(wanted) do
-			setHighlight(model, cfg[1], cfg[2])
+		for model, _ in pairs(wanted) do
+			local isPlr = Players:GetPlayerFromCharacter(model) ~= nil
+			ensureESPForModel(model, isPlr)
 		end
 	end
 
@@ -1977,8 +2115,9 @@ do
 		if s then applyCleanCamera() end
 	end)
 
-	addToggle(cHud, "Turn Off Camera Shake", "Stops camera shake & bobbing", S.Visuals.NoCameraShake, function(s)
+	addToggle(cHud, "Turn Off Camera Shake", "Re-blocks camera shake if game re-applies it", S.Visuals.NoCameraShake, function(s)
 		S.Visuals.NoCameraShake = s
+		if s then suppressCameraShake() end
 	end)
 
 	addToggle(cHud, "Turn Off Background Music", "Mute background music & ambience", S.Visuals.MuteMusic, function(s)
@@ -1991,37 +2130,49 @@ do
 		if s then applyFPSBoost(true) end
 	end)
 
-	local c = createCard(Pages.Visuals, "ESP Highlights")
-	addToggle(c, "Player ESP", "Highlight enemy players", S.Visuals.Players, function(s) S.Visuals.Players = s; refreshESP() end)
-	addToggle(c, "NPC ESP", "Highlight active NPCs", S.Visuals.NPCs, function(s) S.Visuals.NPCs = s; refreshESP() end)
+	local c = createCard(Pages.Visuals, "Clean ESP")
+	local espOpts = { "Clean Tag", "Tag + Outline" }
+	addChoice(c, "ESP Style", espOpts, findOptionIndex(espOpts, S.Visuals.ESPStyle), function(v)
+		S.Visuals.ESPStyle = v
+		refreshESP()
+	end)
+	addToggle(c, "Player ESP", "Clean name, HP & distance tags", S.Visuals.Players, function(s) S.Visuals.Players = s; refreshESP() end)
+	addToggle(c, "NPC ESP", "Clean tags on active mobs/bosses", S.Visuals.NPCs, function(s) S.Visuals.NPCs = s; refreshESP() end)
 
 	task.spawn(function()
 		while IsScriptRunning do
 			if S.Visuals.Players or S.Visuals.NPCs then
 				pcall(refreshESP)
+			else
+				for model, _ in pairs(activeESP) do
+					clearESPModel(model)
+				end
 			end
 			if S.Visuals.MuteMusic then
 				pcall(applyMuteMusic, true)
 			end
-			task.wait(1.5)
+			if S.Visuals.NoCameraShake then
+				pcall(suppressCameraShake)
+			end
+			task.wait(0.35)
 		end
 	end)
 end
 
 -- SAVE TAB
 do
-	local cSave = createCard(Pages.Save, "Auto-Save Status")
+	local cSave = createCard(Pages.Save, "Auto-Save & Update Persistence")
 	local statusLbl = Instance.new("TextLabel", cSave)
 	statusLbl.Size = UDim2.new(1, 0, 0, 15); statusLbl.BackgroundTransparency = 1
 	statusLbl.TextXAlignment = Enum.TextXAlignment.Left; statusLbl.Font = Enum.Font.GothamBold; statusLbl.TextSize = 9.5
 	statusLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 
 	local function refreshSaveStatus()
-		statusLbl.Text = "Auto-Save: " .. (S.AutoSave and "ON (Active)" or "OFF (Manual Only)")
+		statusLbl.Text = "Auto-Save: " .. (S.AutoSave and "ON (Carries Across Updates)" or "OFF (Manual Only)")
 	end
 	refreshSaveStatus()
 
-	local _, applyAutoSave = addToggle(cSave, "Auto-Save", "Save settings, macro & UI positions automatically", S.AutoSave, function(s)
+	local _, applyAutoSave = addToggle(cSave, "Auto-Save", "Keep settings, macro & UI across updates", S.AutoSave, function(s)
 		S.AutoSave = s
 		refreshSaveStatus()
 		if s then
@@ -2085,7 +2236,7 @@ do
 end
 
 -- ============================================================
--- CAMERA SHAKE OFF, FLY & PHYSICS LOOPS
+-- ANTI-SHAKE, FLY & PHYSICS LOOPS
 -- ============================================================
 local waterPart = nil
 local flyBodyVel = nil
@@ -2122,33 +2273,17 @@ local function getMoveVector()
 	return Vector3.new(x, 0, z)
 end
 
-local prevCamCF = nil
 pcall(function()
 	RunService:BindToRenderStep("MMHub_CameraShakeOff", Enum.RenderPriority.Camera.Value + 1, function()
 		if not IsScriptRunning then return end
 		if not camera and Workspace.CurrentCamera then camera = Workspace.CurrentCamera end
-
-		local char = lp and lp.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if S.Visuals.NoCameraShake and hum and hum.CameraOffset.Magnitude > 0.001 then
-			hum.CameraOffset = Vector3.zero
-		end
-
-		if S.Visuals.NoCameraShake and not S.PvP.Camlock and camera and camera.CameraType == Enum.CameraType.Custom then
-			local cur = camera.CFrame
-			if prevCamCF then
-				local posJump = (cur.Position - prevCamCF.Position).Magnitude
-				if posJump > 0.005 and posJump < 0.35 then
-					camera.CFrame = CFrame.new(prevCamCF.Position:Lerp(cur.Position, 0.2)) * cur.Rotation
-				end
-			end
-			prevCamCF = camera.CFrame
-		else
-			prevCamCF = camera and camera.CFrame or nil
+		if S.Visuals.NoCameraShake then
+			suppressCameraShake()
 		end
 	end)
 end)
 
+local lastAimScan = 0
 local lastPhysicsStep = 0
 local frameCount = 0
 local lastFpsClock = os.clock()
@@ -2188,7 +2323,10 @@ trackConn(RunService.RenderStepped:Connect(function()
 	end
 
 	if S.Aim.Enabled then
-		CurrentTargetModel = computeBestTarget()
+		if (now - lastAimScan) >= 0.06 then
+			lastAimScan = now
+			CurrentTargetModel = computeBestTarget()
+		end
 		CurrentTargetPos = CurrentTargetModel and getAimPosition(CurrentTargetModel) or nil
 	else
 		CurrentTargetModel = nil
@@ -2216,10 +2354,13 @@ trackConn(RunService.RenderStepped:Connect(function()
 	local char = lp and lp.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if hum then
-		if S.PvP.AntiStun then
+		if S.PvP.AntiStun or S.PvP.UnbreakableSkills then
 			if hum.PlatformStand then hum.PlatformStand = false end
 			if hum.Sit then hum.Sit = false end
 			hum.AutoRotate = true
+		end
+		if S.PvP.UnbreakableSkills and heldEquippedTool and heldEquippedTool.Parent == lp:FindFirstChildOfClass("Backpack") then
+			pcall(function() hum:EquipTool(heldEquippedTool) end)
 		end
 		if S.Mobility.WalkSpeedEnabled then
 			hum.WalkSpeed = S.Mobility.WalkSpeed
@@ -2257,6 +2398,10 @@ end))
 
 trackConn(RunService.Stepped:Connect(function()
 	if not IsScriptRunning then return end
+	if S.Visuals.NoCameraShake then
+		suppressCameraShake()
+	end
+
 	local now = os.clock()
 	if now - lastPhysicsStep < 0.06 then return end
 	lastPhysicsStep = now
@@ -2322,6 +2467,9 @@ if S.Visuals.FPSBoost then
 end
 if S.Visuals.CleanCamera then
 	applyCleanCamera()
+end
+if S.Visuals.NoCameraShake then
+	suppressCameraShake()
 end
 syncFloatingButtons()
 selectTab("Home")
