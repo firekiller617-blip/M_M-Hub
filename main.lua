@@ -1,4 +1,4 @@
--- M_M Hub v2.6 | Blox Fruits PvP, Aimbot, Macro, Hold-Skills & Full Auto-Save Suite
+-- M_M Hub v2.7 | Blox Fruits PvP, Aimbot, Macro, Silent Abilities & Save Tab Suite
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -13,10 +13,10 @@ local VirtualInputManager = pcall(function() return game:GetService("VirtualInpu
 local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
 local APP_TITLE = "M_M Hub"
-local APP_VERSION = "v2.6"
+local APP_VERSION = "v2.7"
 local APP_AUTHOR = "M_M"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local SAVE_FILE_PATH = "MMHub_v26_FullSave.json"
+local SAVE_FILE_PATH = "MMHub_v27_Save.json"
 
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -59,7 +59,7 @@ trackConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end))
 
 -- ============================================================
--- STATE & FULL AUTO-SAVE (SETTINGS + UI POSITIONS)
+-- STATE & AUTO-SAVE (WITH DEDICATED TAB TOGGLE)
 -- ============================================================
 local function posToTable(udim)
 	return {
@@ -80,6 +80,7 @@ local function tableToPos(t, fallback)
 end
 
 local DEFAULT_SETTINGS = {
+	AutoSave = true,
 	Aim = {
 		Enabled = true,
 		ShowAimButton = true,
@@ -87,15 +88,15 @@ local DEFAULT_SETTINGS = {
 		PlayerAim = true,
 		NPCAim = true,
 		LockPlayer = false,
-		Priority = "Nearest", -- "Nearest" | "Low HP" | "Looking At Me"
-		Mode = "360", -- "360" | "FOV" | "180"
-		TargetPart = "HumanoidRootPart", -- "HumanoidRootPart" | "Head" | "UpperTorso"
+		Priority = "Nearest",
+		Mode = "360",
+		TargetPart = "HumanoidRootPart",
 		MaxRange = 1400,
 		Prediction = true,
 		PredictionAmount = 0.13,
 		FOVEnabled = false,
 		FOVRadius = 150,
-		FOVMode = "Center", -- "Center" | "Mouse"
+		FOVMode = "Center",
 		TracersEnabled = false,
 	},
 	PvP = {
@@ -109,7 +110,6 @@ local DEFAULT_SETTINGS = {
 		AutoV4 = false,
 		AntiStun = false,
 		UnbreakableSkills = false,
-		-- Aimbot skill blacklist: skips targets currently using these skill keys/attributes
 		BlacklistZ = false,
 		BlacklistX = false,
 		BlacklistC = false,
@@ -121,8 +121,8 @@ local DEFAULT_SETTINGS = {
 	Macro = {
 		Enabled = false,
 		ShowMacroButton = true,
-		SelectedSlot = "Slot 1", -- "Equipped" | "Slot 1" | "Slot 2" | "Slot 3" | "Slot 4"
-		SelectedMove = "Z", -- "Z" | "X" | "C" | "V" | "F" | "M1"
+		SelectedSlot = "Slot 1",
+		SelectedMove = "Z",
 		Steps = {
 			{ slot = "Slot 1", move = "Z" },
 			{ slot = "Slot 1", move = "X" },
@@ -190,8 +190,8 @@ end
 
 local function loadSavedSettings()
 	local loaded = nil
-	if _G.MMHubFullSave and type(_G.MMHubFullSave) == "table" then
-		loaded = deepCopy(_G.MMHubFullSave)
+	if _G.MMHubSaveData and type(_G.MMHubSaveData) == "table" then
+		loaded = deepCopy(_G.MMHubSaveData)
 	elseif type(isfile) == "function" and type(readfile) == "function" then
 		local ok, raw = pcall(function()
 			if isfile(SAVE_FILE_PATH) then
@@ -224,19 +224,25 @@ local S = _G.MMHub.Settings
 local CurrentTheme = S.Theme or "Purple"
 
 local savePositionsHook = nil
-local function saveSettings()
+local function writeSaveNow()
 	if savePositionsHook then pcall(savePositionsHook) end
 	S.Theme = CurrentTheme
 	pcall(function()
-		_G.MMHubFullSave = deepCopy(S)
+		_G.MMHubSaveData = deepCopy(S)
 		if type(writefile) == "function" then
 			writefile(SAVE_FILE_PATH, HttpService:JSONEncode(S))
 		end
 	end)
 end
 
+local function autoSaveIfEnabled()
+	if S.AutoSave then
+		writeSaveNow()
+	end
+end
+
 -- ============================================================
--- FAST INPUT, SKILLS & UTILITY HELPERS
+-- SILENT ABILITY & ATTACK HELPERS (NO CLICKING OVERLAYS)
 -- ============================================================
 local KEY_MAP = {
 	Z = Enum.KeyCode.Z,
@@ -244,9 +250,78 @@ local KEY_MAP = {
 	C = Enum.KeyCode.C,
 	V = Enum.KeyCode.V,
 	F = Enum.KeyCode.F,
-	T = Enum.KeyCode.T,
-	Y = Enum.KeyCode.Y,
 }
+
+local function triggerGameGuiButtonByName(patterns)
+	if not parentGui then return false end
+	for _, gui in ipairs(parentGui:GetDescendants()) do
+		if gui:IsA("GuiButton") and gui.Visible then
+			local n = (gui.Name .. " " .. tostring(gui.Text)):lower()
+			for _, pat in ipairs(patterns) do
+				if n:find(pat, 1, true) then
+					local fired = false
+					pcall(function()
+						for _, sig in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+							if type(getconnections) == "function" and gui[sig] then
+								for _, conn in ipairs(getconnections(gui[sig])) do
+									if conn.Function then
+										task.spawn(conn.Function)
+										fired = true
+									end
+								end
+							end
+						end
+					end)
+					if fired then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function silentAttackOnce()
+	local char = lp and lp.Character
+	if not char then return end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then
+		pcall(function() tool:Activate() end)
+	end
+	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+	if commE then
+		pcall(function() commE:FireServer("Attack") end)
+	end
+end
+
+local function silentActivateV3()
+	local usedGui = triggerGameGuiButtonByName({ "v3", "race ability", "ability" })
+	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+	if commE then
+		pcall(function() commE:FireServer("ActivateAbility") end)
+	end
+	if not usedGui and not commE and VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.T, false, game)
+			task.wait(0.01)
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.T, false, game)
+		end)
+	end
+end
+
+local function silentActivateV4()
+	local usedGui = triggerGameGuiButtonByName({ "v4", "awaken", "awakening" })
+	local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+	if commE then
+		pcall(function() commE:FireServer("Awaken", true) end)
+	end
+	if not usedGui and not commE and VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
+			task.wait(0.01)
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
+		end)
+	end
+end
 
 local function isSkillBlacklistedForAimbot(skillKey)
 	if skillKey == "Z" then return S.PvP.BlacklistZ == true end
@@ -339,7 +414,7 @@ local function makeDraggable(guiObj, onTap)
 					local wasDragging = dragging and moved
 					dragging = false
 					if wasDragging then
-						saveSettings()
+						autoSaveIfEnabled()
 					elseif onTap then
 						onTap()
 					end
@@ -372,7 +447,6 @@ end
 
 -- Hold-to-release Unbreakable Skills state
 local heldKeys = {}
-local heldMouseDown = false
 
 local function setKeyHold(keyCode, hold)
 	if not VirtualInputManager or not keyCode then return end
@@ -395,25 +469,8 @@ local function pressKey(keyCode)
 	end
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.wait(0.015)
-		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
-	end)
-end
-
-local function clickCenter()
-	if not VirtualInputManager or not camera then return end
-	local c = camera.ViewportSize * 0.5
-	if S.PvP.UnbreakableSkills then
-		heldMouseDown = true
-		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 1)
-		end)
-		return
-	end
-	pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 1)
 		task.wait(0.01)
-		VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 1)
+		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 	end)
 end
 
@@ -424,30 +481,11 @@ local function releaseAllHeldSkills()
 			pcall(function() VirtualInputManager:SendKeyEvent(false, kc, false, game) end)
 		end
 	end
-	if heldMouseDown then
-		heldMouseDown = false
-		if VirtualInputManager and camera then
-			local c = camera.ViewportSize * 0.5
-			pcall(function() VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 1) end)
-		end
-	end
 end
 
--- Release held skills when user manually releases any tracked key/touch
 trackConn(UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Keyboard then
-		if heldKeys[input.KeyCode] then
-			setKeyHold(input.KeyCode, false)
-		end
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		if heldMouseDown then
-			heldMouseDown = false
-			if VirtualInputManager then
-				pcall(function()
-					VirtualInputManager:SendMouseButtonEvent(input.Position.X, input.Position.Y, 0, false, game, 1)
-				end)
-			end
-		end
+	if input.UserInputType == Enum.UserInputType.Keyboard and heldKeys[input.KeyCode] then
+		setKeyHold(input.KeyCode, false)
 	end
 end))
 
@@ -499,9 +537,7 @@ end
 local function executeMove(moveName)
 	if not moveName then return end
 	if moveName == "M1" then
-		local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
-		if tool then pcall(function() tool:Activate() end) end
-		clickCenter()
+		silentAttackOnce()
 	else
 		local kc = KEY_MAP[moveName]
 		if kc then pressKey(kc) end
@@ -534,7 +570,7 @@ local Notify -- forward declaration
 
 local function rejoinServer()
 	if not lp then return end
-	saveSettings()
+	autoSaveIfEnabled()
 	Notify("Server", "Rejoining current server...", 2)
 	local ok, err = pcall(function()
 		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
@@ -547,7 +583,7 @@ end
 
 local function serverHop()
 	if not lp then return end
-	saveSettings()
+	autoSaveIfEnabled()
 	Notify("Server", "Searching for another server...", 2)
 	local cursor = ""
 	for _ = 1, 4 do
@@ -583,7 +619,7 @@ local function serverHop()
 end
 
 -- ============================================================
--- CLEAN CAMERA, NO SHAKE, MUSIC & FPS BOOST HELPERS
+-- CLEAN CAMERA, MUSIC & FPS BOOST HELPERS
 -- ============================================================
 local savedVolumes = {}
 local fpsBoostApplied = false
@@ -724,7 +760,7 @@ trackConn(RunService.Heartbeat:Connect(function()
 end))
 
 -- ============================================================
--- ENTITY & AIMBOT ENGINE (WITH AIMBOT SKILL BLACKLIST)
+-- ENTITY & AIMBOT ENGINE
 -- ============================================================
 local function getRoot(char)
 	if not char then return nil end
@@ -968,7 +1004,7 @@ local function ensureSilentHook()
 end
 
 -- ============================================================
--- GUI CONSTRUCTION (PRESERVES MOBILE GAME UI & PREVENTS ZOOM)
+-- GUI CONSTRUCTION
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MMHub_UI"
@@ -1136,6 +1172,7 @@ local MacroToggleSync = nil
 local StatsHudToggleSync = nil
 local FlyToggleSync = nil
 local UnbreakableToggleSync = nil
+local AutoSaveToggleSync = nil
 
 local function syncFloatingButtons()
 	MobileAimBtn.Visible = S.Aim.ShowAimButton == true
@@ -1156,19 +1193,20 @@ local function syncFloatingButtons()
 
 	if FlyToggleSync then FlyToggleSync(S.Mobility.FlyEnabled == true, false) end
 	if UnbreakableToggleSync then UnbreakableToggleSync(S.PvP.UnbreakableSkills == true, false) end
+	if AutoSaveToggleSync then AutoSaveToggleSync(S.AutoSave == true, false) end
 end
 
 local function toggleAimbot()
 	S.Aim.Enabled = not S.Aim.Enabled
 	if S.Aim.Enabled then ensureSilentHook() end
-	saveSettings()
+	autoSaveIfEnabled()
 	syncFloatingButtons()
 	Notify("Aimbot", S.Aim.Enabled and "Aimbot enabled" or "Aimbot disabled", 1.2)
 end
 
 local function toggleMacro()
 	S.Macro.Enabled = not S.Macro.Enabled
-	saveSettings()
+	autoSaveIfEnabled()
 	syncFloatingButtons()
 	Notify("Macro", S.Macro.Enabled and "Custom macro running" or "Macro stopped", 1.2)
 end
@@ -1189,7 +1227,7 @@ ReopenBtn.ZIndex = 100
 Instance.new("UICorner", ReopenBtn).CornerRadius = UDim.new(0, 10)
 local rStroke = Instance.new("UIStroke", ReopenBtn); rStroke.Thickness = 1.6; registerStroke(rStroke)
 
--- Main Window (fixed initial scale so screen never pulses/zooms)
+-- Main Window
 local Main = Instance.new("Frame", ScreenGui)
 Main.Size = UDim2.new(0, 446, 0, 300)
 Main.Position = tableToPos(S.UI.MainPos, UDim2.new(0.5, -223, 0.5, -150))
@@ -1235,7 +1273,7 @@ TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local SubLbl = Instance.new("TextLabel", Header)
 SubLbl.Position = UDim2.new(0, 45, 0, 21); SubLbl.Size = UDim2.new(0, 240, 0, 12)
-SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Full Auto-Save"
+SubLbl.BackgroundTransparency = 1; SubLbl.Text = "by " .. APP_AUTHOR .. " • Silent Abilities"
 SubLbl.Font = Enum.Font.GothamMedium; SubLbl.TextSize = 8.5; SubLbl.TextColor3 = Color3.fromRGB(190, 185, 210)
 SubLbl.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -1254,15 +1292,15 @@ end
 makeHdrBtn("-", -58, Color3.fromRGB(255, 255, 255), function()
 	Main.Visible = false
 	ReopenBtn.Visible = true
-	saveSettings()
+	autoSaveIfEnabled()
 	Notify(APP_TITLE, "Minimized.")
 end)
 
 makeHdrBtn("X", -28, Color3.fromRGB(255, 80, 80), function()
 	IsScriptRunning = false
 	releaseAllHeldSkills()
-	saveSettings()
-	pcall(function() RunService:UnbindFromRenderStep("MMHub_CameraStabilizer") end)
+	autoSaveIfEnabled()
+	pcall(function() RunService:UnbindFromRenderStep("MMHub_CameraShakeOff") end)
 	setTracerVisible(false)
 	if drawTracer then pcall(function() drawTracer:Remove() end) end
 	for _, c in ipairs(ActiveConnections) do pcall(function() c:Disconnect() end) end
@@ -1274,7 +1312,7 @@ makeDraggable(ReopenBtn, function()
 	Main.Visible = true
 end)
 
--- Dragging main window + auto-saving position
+-- Dragging main window
 local dragging, dragStart, startPos, lastWinDrag = false, nil, nil, 0
 Header.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -1285,7 +1323,7 @@ Header.InputBegan:Connect(function(input)
 			if input.UserInputState == Enum.UserInputState.End then
 				if dragging then
 					dragging = false
-					saveSettings()
+					autoSaveIfEnabled()
 				end
 			end
 		end)
@@ -1329,6 +1367,7 @@ local TABS = {
 	{ id = "Macro",    name = "Macro" },
 	{ id = "Mobility", name = "Mobility" },
 	{ id = "Visuals",  name = "Visuals" },
+	{ id = "Save",     name = "Save" },
 	{ id = "Themes",   name = "Themes" },
 }
 
@@ -1448,10 +1487,10 @@ local function addToggle(card, title, desc, default, cb)
 		sw.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(34, 30, 48)
 		knob.Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 		if runCb and cb then pcall(cb, state) end
-		if runCb then saveSettings() end
+		if runCb then autoSaveIfEnabled() end
 	end
 
-	table.insert(ResetCallbacks, function() apply(default == true, true) end)
+	table.insert(ResetCallbacks, function() apply(default == true, false) end)
 	ConnectButton(row, function() apply(not state, true) end)
 	return row, apply
 end
@@ -1488,7 +1527,7 @@ local function addSlider(card, title, minV, maxV, defaultV, stepV, cb)
 		fill.Size = UDim2.new((val - minV) / (maxV - minV), 0, 1, 0)
 		vLbl.Text = tostring(val)
 		if runCb and cb then pcall(cb, val) end
-		if runCb then saveSettings() end
+		if runCb then autoSaveIfEnabled() end
 	end
 
 	local draggingSlider = false
@@ -1513,7 +1552,7 @@ local function addSlider(card, title, minV, maxV, defaultV, stepV, cb)
 		end
 	end)
 
-	table.insert(ResetCallbacks, function() setVal(defaultV or minV, true) end)
+	table.insert(ResetCallbacks, function() setVal(defaultV or minV, false) end)
 	return box, setVal
 end
 
@@ -1538,10 +1577,10 @@ local function addChoice(card, label, options, defaultIdx, cb)
 		idx = ((nextIdx - 1) % #options) + 1
 		v.Text = tostring(options[idx]) .. " ›"
 		if runCb and cb then pcall(cb, options[idx], idx) end
-		if runCb then saveSettings() end
+		if runCb then autoSaveIfEnabled() end
 	end
 
-	table.insert(ResetCallbacks, function() setIdx(defaultIdx or 1, true) end)
+	table.insert(ResetCallbacks, function() setIdx(defaultIdx or 1, false) end)
 	ConnectButton(row, function() setIdx(idx + 1, true) end)
 	return row, setIdx
 end
@@ -1593,7 +1632,7 @@ do
 	end)
 end
 
--- AIMBOT (INCLUDES AIMBOT SKILL BLACKLIST)
+-- AIMBOT
 do
 	local c0 = createCard(Pages.Aimbot, "Aimbot & Floating Controls")
 	local _, applyAimbotToggle = addToggle(c0, "Aimbot", "Predicts targets and redirects hits", S.Aim.Enabled, function(s)
@@ -1648,17 +1687,17 @@ do
 	end)
 end
 
--- PVP (AUTO V3, AUTO V4, ANTI-STUN, HOLD-TO-RELEASE UNBREAKABLE SKILLS)
+-- PVP (SILENT FAST ATTACK, AUTO V3, AUTO V4, ANTI-STUN, UNBREAKABLE SKILLS)
 do
 	local c1 = createCard(Pages.PvP, "Combat & Race")
 	addToggle(c1, "Camlock (Optional)", "Locks camera (off by default)", S.PvP.Camlock, function(s) S.PvP.Camlock = s end)
 	addSlider(c1, "Camlock Smoothness", 5, 100, math.floor((S.PvP.CamlockSmoothness or 0.35) * 100 + 0.5), 5, function(v) S.PvP.CamlockSmoothness = v / 100 end)
-	addToggle(c1, "Fast Attack", "Rapid tool activation & M1 loop", S.PvP.FastAttack, function(s) S.PvP.FastAttack = s end)
+	addToggle(c1, "Fast Attack", "Silent tool activation loop (no clicking)", S.PvP.FastAttack, function(s) S.PvP.FastAttack = s end)
 	addSlider(c1, "Attack Delay (ms)", 60, 400, math.floor((S.PvP.FastAttackDelay or 0.12) * 1000 + 0.5), 10, function(v) S.PvP.FastAttackDelay = v / 1000 end)
 	addToggle(c1, "Auto Buso Haki", "Keep Armament Haki active", S.PvP.AutoBuso, function(s) S.PvP.AutoBuso = s end)
 	addToggle(c1, "Auto Observation", "Keep Ken/Observation active", S.PvP.AutoKen, function(s) S.PvP.AutoKen = s end)
-	addToggle(c1, "Auto V3", "Automatically trigger Race V3 ability", S.PvP.AutoV3, function(s) S.PvP.AutoV3 = s end)
-	addToggle(c1, "Auto V4", "Automatically trigger Race V4 awakening", S.PvP.AutoV4, function(s) S.PvP.AutoV4 = s end)
+	addToggle(c1, "Auto V3", "Silently activate Race V3 ability", S.PvP.AutoV3, function(s) S.PvP.AutoV3 = s end)
+	addToggle(c1, "Auto V4", "Silently activate Race V4 awakening", S.PvP.AutoV4, function(s) S.PvP.AutoV4 = s end)
 
 	local cProt = createCard(Pages.PvP, "Protection")
 	addToggle(cProt, "Anti-Stun", "Prevents stun & keeps movement active", S.PvP.AntiStun, function(s) S.PvP.AntiStun = s end)
@@ -1679,7 +1718,7 @@ do
 		end
 	end)
 
-	-- Auto Haki, Auto V3 & Auto V4 loop
+	-- Silent Auto Haki, Auto V3 & Auto V4 loop
 	task.spawn(function()
 		local lastBuso, lastKen, lastV3, lastV4 = 0, 0, 0, 0
 		while IsScriptRunning do
@@ -1695,7 +1734,6 @@ do
 					if not hasBuso then
 						local commF = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
 						if commF then pcall(function() commF:InvokeServer("Buso") end) end
-						pressKey(Enum.KeyCode.J)
 					end
 				end
 
@@ -1705,40 +1743,28 @@ do
 					if not hasKen then
 						local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
 						if commE then pcall(function() commE:FireServer("Ken", true) end) end
-						pressKey(Enum.KeyCode.E)
 					end
 				end
 
 				if S.PvP.AutoV3 and now - lastV3 >= 6.0 then
 					lastV3 = now
-					local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
-					if commE then pcall(function() commE:FireServer("ActivateAbility") end) end
-					pressKey(Enum.KeyCode.T)
+					silentActivateV3()
 				end
 
 				if S.PvP.AutoV4 and now - lastV4 >= 6.5 then
 					lastV4 = now
-					local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
-					if commE then pcall(function() commE:FireServer("Awaken", true) end) end
-					pressKey(Enum.KeyCode.Y)
+					silentActivateV4()
 				end
 			end)
 			task.wait(0.45)
 		end
 	end)
 
-	-- Fast attack loop
+	-- Silent Fast Attack loop
 	task.spawn(function()
 		while IsScriptRunning do
 			if S.PvP.FastAttack then
-				pcall(function()
-					local char = lp and lp.Character
-					local tool = char and char:FindFirstChildOfClass("Tool")
-					if tool then
-						tool:Activate()
-						clickCenter()
-					end
-				end)
+				silentAttackOnce()
 				task.wait(S.PvP.FastAttackDelay)
 			else
 				task.wait(0.15)
@@ -1768,7 +1794,7 @@ do
 	end)
 end
 
--- MACRO TAB (CUSTOM WEAPON SLOT + MOVE STEP BUILDER, NON-ROOTING)
+-- MACRO TAB
 do
 	local c1 = createCard(Pages.Macro, "Custom Macro Builder")
 	local _, applyMacroToggle = addToggle(c1, "Enable Macro", "Run custom weapon & move steps", S.Macro.Enabled, function(s)
@@ -1817,7 +1843,7 @@ do
 			move = S.Macro.SelectedMove or "Z",
 		})
 		refreshMacroSummary()
-		saveSettings()
+		autoSaveIfEnabled()
 		Notify("Macro", "Added " .. tostring(S.Macro.SelectedSlot) .. " " .. tostring(S.Macro.SelectedMove), 1.1)
 	end)
 
@@ -1825,14 +1851,14 @@ do
 		if type(S.Macro.Steps) == "table" and #S.Macro.Steps > 0 then
 			table.remove(S.Macro.Steps)
 			refreshMacroSummary()
-			saveSettings()
+			autoSaveIfEnabled()
 		end
 	end)
 
 	addButton(c1, "Clear All Steps", function()
 		S.Macro.Steps = {}
 		refreshMacroSummary()
-		saveSettings()
+		autoSaveIfEnabled()
 	end)
 
 	local c2 = createCard(Pages.Macro, "Macro Playback")
@@ -1863,7 +1889,7 @@ do
 				runCustomSequenceOnce()
 				if not S.Macro.Loop then
 					S.Macro.Enabled = false
-					saveSettings()
+					autoSaveIfEnabled()
 					syncFloatingButtons()
 					task.wait(0.2)
 				end
@@ -1874,7 +1900,7 @@ do
 	end)
 end
 
--- MOBILITY (KEEPS NORMAL SPEED BY DEFAULT + FLY)
+-- MOBILITY
 do
 	local c = createCard(Pages.Mobility, "Movement, Fly & Soru")
 	addToggle(c, "Custom WalkSpeed", "Off = normal game speed", S.Mobility.WalkSpeedEnabled, function(s) S.Mobility.WalkSpeedEnabled = s end)
@@ -1899,7 +1925,7 @@ do
 	addToggle(c, "Anti-AFK", "Prevent idle kick", S.Mobility.AntiAFK, function(s) S.Mobility.AntiAFK = s end)
 end
 
--- VISUALS (ESP, FPS/PING HUD, CLEAN CAMERA, NO SHAKE, MUTE MUSIC, FPS BOOST)
+-- VISUALS
 do
 	local espFolder = Instance.new("Folder", ScreenGui)
 	espFolder.Name = "MMHub_ESP"
@@ -1965,7 +1991,7 @@ do
 		if s then applyCleanCamera() end
 	end)
 
-	addToggle(cHud, "Turn Off Camera Shake", "Stops camera shake & bobbing offset", S.Visuals.NoCameraShake, function(s)
+	addToggle(cHud, "Turn Off Camera Shake", "Stops camera shake & bobbing", S.Visuals.NoCameraShake, function(s)
 		S.Visuals.NoCameraShake = s
 	end)
 
@@ -1996,27 +2022,39 @@ do
 	end)
 end
 
--- THEMES & MISC
+-- DEDICATED SAVE TAB
 do
-	local c1 = createCard(Pages.Themes, "Accent Theme")
-	local grid = Instance.new("Frame", c1)
-	grid.Size = UDim2.new(1, 0, 0, 56); grid.BackgroundTransparency = 1
-	local gl = Instance.new("UIGridLayout", grid); gl.CellSize = UDim2.new(0, 60, 0, 25); gl.CellPadding = UDim2.new(0, 5, 0, 5)
-	for _, name in ipairs(THEME_ORDER) do
-		local b = Instance.new("TextButton", grid)
-		b.BackgroundColor3 = THEMES[name]; b.Text = name
-		b.TextColor3 = (name == "White") and Color3.fromRGB(0, 0, 0) or Color3.fromRGB(255, 255, 255)
-		b.Font = Enum.Font.GothamBold; b.TextSize = 8; b.ZIndex = 13
-		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-		ConnectButton(b, function() setTheme(name); saveSettings(); Notify("Theme", name) end)
-	end
+	local cSave = createCard(Pages.Save, "Auto-Save Status")
+	local statusLbl = Instance.new("TextLabel", cSave)
+	statusLbl.Size = UDim2.new(1, 0, 0, 15); statusLbl.BackgroundTransparency = 1
+	statusLbl.TextXAlignment = Enum.TextXAlignment.Left; statusLbl.Font = Enum.Font.GothamBold; statusLbl.TextSize = 9.5
+	statusLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 
-	local c2 = createCard(Pages.Themes, "Client & Reset")
-	addToggle(c2, "Fullbright", "Brighter lighting & no shadows", false, function(s)
-		Lighting.Brightness = s and 2 or 1
-		Lighting.GlobalShadows = not s
+	local function refreshSaveStatus()
+		statusLbl.Text = "Auto-Save: " .. (S.AutoSave and "ON (Active)" or "OFF (Manual Only)")
+	end
+	refreshSaveStatus()
+
+	local _, applyAutoSave = addToggle(cSave, "Auto-Save", "Save settings, macro & UI positions automatically", S.AutoSave, function(s)
+		S.AutoSave = s
+		refreshSaveStatus()
+		if s then
+			writeSaveNow()
+			Notify("Save", "Auto-Save ON", 1.2)
+		else
+			Notify("Save", "Auto-Save OFF", 1.2)
+		end
 	end)
-	addButton(c2, "Reset All Settings", function()
+	AutoSaveToggleSync = applyAutoSave
+
+	addButton(cSave, "Save Now", function()
+		writeSaveNow()
+		refreshSaveStatus()
+		Notify("Save", "Saved settings & UI positions.", 1.3)
+	end)
+
+	addButton(cSave, "Reset All Settings & UI", function()
+		S.AutoSave = DEFAULT_SETTINGS.AutoSave
 		S.UI = {
 			MainPos = nil,
 			AimBtnPos = nil,
@@ -2031,14 +2069,37 @@ do
 		StatsHud.Position = UDim2.new(0.5, -69, 0, 8)
 		for _, fn in ipairs(ResetCallbacks) do pcall(fn) end
 		setTheme("Purple")
-		saveSettings()
+		writeSaveNow()
+		refreshSaveStatus()
 		syncFloatingButtons()
 		Notify(APP_TITLE, "Reset to defaults.")
 	end)
 end
 
+-- THEMES
+do
+	local c1 = createCard(Pages.Themes, "Accent Theme")
+	local grid = Instance.new("Frame", c1)
+	grid.Size = UDim2.new(1, 0, 0, 56); grid.BackgroundTransparency = 1
+	local gl = Instance.new("UIGridLayout", grid); gl.CellSize = UDim2.new(0, 60, 0, 25); gl.CellPadding = UDim2.new(0, 5, 0, 5)
+	for _, name in ipairs(THEME_ORDER) do
+		local b = Instance.new("TextButton", grid)
+		b.BackgroundColor3 = THEMES[name]; b.Text = name
+		b.TextColor3 = (name == "White") and Color3.fromRGB(0, 0, 0) or Color3.fromRGB(255, 255, 255)
+		b.Font = Enum.Font.GothamBold; b.TextSize = 8; b.ZIndex = 13
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		ConnectButton(b, function() setTheme(name); autoSaveIfEnabled(); Notify("Theme", name) end)
+	end
+
+	local c2 = createCard(Pages.Themes, "Lighting")
+	addToggle(c2, "Fullbright", "Brighter lighting & no shadows", false, function(s)
+		Lighting.Brightness = s and 2 or 1
+		Lighting.GlobalShadows = not s
+	end)
+end
+
 -- ============================================================
--- CAMERA STABILIZER, FRAME, FLY, ANTI-STUN & PHYSICS LOOPS
+-- CAMERA SHAKE OFF, ANTI-SLOWDOWN, FLY & PHYSICS LOOPS
 -- ============================================================
 local waterPart = nil
 local flyBodyVel = nil
@@ -2075,14 +2136,30 @@ local function getMoveVector()
 	return Vector3.new(x, 0, z)
 end
 
--- Camera shake stabilizer bound after camera update
+-- Camera shake suppression: flattens CameraOffset and damps sudden hit-shake impulses
+local prevCamCF = nil
 pcall(function()
-	RunService:BindToRenderStep("MMHub_CameraStabilizer", Enum.RenderPriority.Camera.Value + 1, function()
-		if not IsScriptRunning or not S.Visuals.NoCameraShake then return end
+	RunService:BindToRenderStep("MMHub_CameraShakeOff", Enum.RenderPriority.Camera.Value + 2, function()
+		if not IsScriptRunning then return end
+		if not camera and Workspace.CurrentCamera then camera = Workspace.CurrentCamera end
+
 		local char = lp and lp.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum and hum.CameraOffset.Magnitude > 0.01 then
+		if S.Visuals.NoCameraShake and hum and hum.CameraOffset.Magnitude > 0.001 then
 			hum.CameraOffset = Vector3.zero
+		end
+
+		if S.Visuals.NoCameraShake and not S.PvP.Camlock and camera and camera.CameraType == Enum.CameraType.Custom then
+			local cur = camera.CFrame
+			if prevCamCF then
+				local posJump = (cur.Position - prevCamCF.Position).Magnitude
+				if posJump > 0.005 and posJump < 0.35 then
+					camera.CFrame = CFrame.new(prevCamCF.Position:Lerp(cur.Position, 0.2)) * cur.Rotation
+				end
+			end
+			prevCamCF = camera.CFrame
+		else
+			prevCamCF = camera and camera.CFrame or nil
 		end
 	end)
 end)
@@ -2156,6 +2233,8 @@ trackConn(RunService.RenderStepped:Connect(function()
 		end
 		if S.Mobility.WalkSpeedEnabled then
 			hum.WalkSpeed = S.Mobility.WalkSpeed
+		elseif hum.WalkSpeed > 0 and hum.WalkSpeed < 16 and not hum.Sit then
+			hum.WalkSpeed = 16
 		end
 		if S.Mobility.JumpPowerEnabled then
 			hum.UseJumpPower = true
@@ -2257,5 +2336,5 @@ if S.Visuals.CleanCamera then
 end
 syncFloatingButtons()
 selectTab("Home")
-saveSettings()
-Notify(APP_TITLE, APP_VERSION .. " loaded & auto-saved.")
+autoSaveIfEnabled()
+Notify(APP_TITLE, APP_VERSION .. " loaded.")
