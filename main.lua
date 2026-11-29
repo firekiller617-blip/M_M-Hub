@@ -1,4 +1,4 @@
--- M_M-HUB (Cleaned, Deduplicated, Fixed Fast Attack + Aimbot + ESP + PvP + Macro + Tweaks + Themes)
+-- M_M-HUB (Polished, Deduplicated + Stats HUD [Ping/FPS] + Switch Teams + Aimbot + ESP + PvP + Macro + Tweaks + Themes)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -75,7 +75,7 @@ local function ConnectButton(button, callback)
 	local lastActivation = 0
 	local function activate()
 		local now = os.clock()
-		if now - lastActivation < 0.2 then
+		if now - lastActivation < 0.18 then
 			return
 		end
 		lastActivation = now
@@ -100,7 +100,7 @@ local function ConnectButton(button, callback)
 end
 
 -- ============================================================
--- SHARED CHARACTER & COMBAT HELPERS (NO DUPLICATES)
+-- SHARED HELPERS
 -- ============================================================
 local function isAlive(char)
 	if not char or not char:IsA("Model") then
@@ -122,6 +122,26 @@ end
 
 local function getEquippedTool()
 	return LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+end
+
+local function getPingMs()
+	local ms = 0
+	pcall(function()
+		local netStats = Stats:FindFirstChild("Network")
+		local item = netStats and netStats:FindFirstChild("ServerStatsItem") and netStats.ServerStatsItem:FindFirstChild("Data Ping")
+		if item then
+			ms = math.floor(item:GetValue() + 0.5)
+		end
+	end)
+	return math.max(ms, 0)
+end
+
+local function getMemoryMb()
+	local mb = 0
+	pcall(function()
+		mb = math.floor(Stats:GetTotalMemoryUsageMb() + 0.5)
+	end)
+	return math.max(mb, 0)
 end
 
 local function isSilentAimAlly(player)
@@ -163,7 +183,7 @@ local function isEnemy(targetPlayer, teamCheck)
 end
 
 -- ============================================================
--- THEMES & TOGGLE SYNC
+-- THEMES & SYNCHRONIZED TOGGLES
 -- ============================================================
 local THEMES = {
 	Purple = Color3.fromRGB(138, 43, 226),
@@ -383,14 +403,8 @@ function Core.predictPosition(targetPart)
 	end
 	Core.LastDirection = dir
 
-	local ping = 0
-	pcall(function()
-		local item = Stats.Network:FindFirstChild("ServerStatsItem") and Stats.Network.ServerStatsItem:FindFirstChild("Data Ping")
-		if item then
-			ping = item:GetValue() / 1000
-		end
-	end)
-	local factor = (Core.PredictionAmount or 0.12) + math.clamp(ping, 0, 0.25)
+	local pingSec = getPingMs() / 1000
+	local factor = (Core.PredictionAmount or 0.12) + math.clamp(pingSec, 0, 0.25)
 	if vel.Magnitude > 100 then
 		factor = math.min(factor, 0.14)
 	end
@@ -793,122 +807,6 @@ local function cleanupESPEntry(entry)
 	end
 end
 
-local function createESPEntry(player)
-	local overlay = getESPOverlayGui()
-	if not overlay then
-		return nil
-	end
-
-	local container = Instance.new("Frame", overlay)
-	container.Name = "PlayerESPContainer"
-	container.BackgroundTransparency = 1
-	container.BorderSizePixel = 0
-	container.Visible = false
-
-	local boxOutline = Instance.new("Frame", container)
-	boxOutline.Name = "BoxOutline"
-	boxOutline.BackgroundTransparency = 1
-	boxOutline.BorderSizePixel = 0
-	boxOutline.Size = UDim2.fromScale(1, 1)
-	boxOutline.Visible = false
-	local strokeOut = Instance.new("UIStroke", boxOutline)
-	strokeOut.Color = Color3.fromRGB(0, 0, 0)
-	strokeOut.Thickness = 2.0
-	strokeOut.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-
-	local box = Instance.new("Frame", boxOutline)
-	box.Name = "Box"
-	box.BackgroundTransparency = 1
-	box.BorderSizePixel = 0
-	box.Size = UDim2.fromScale(1, 1)
-	local strokeIn = Instance.new("UIStroke", box)
-	strokeIn.Color = ESP.BoxColor
-	strokeIn.Thickness = 1.0
-	strokeIn.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-
-	local hpBg = Instance.new("Frame", container)
-	hpBg.Name = "HPBg"
-	hpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	hpBg.BorderSizePixel = 0
-	hpBg.Size = UDim2.new(0, 3, 1, 0)
-	hpBg.Position = UDim2.new(0, -6, 0, 0)
-
-	local hpFill = Instance.new("Frame", hpBg)
-	hpFill.Name = "HPFill"
-	hpFill.BackgroundColor3 = Color3.fromRGB(16, 215, 135)
-	hpFill.BorderSizePixel = 0
-	hpFill.Size = UDim2.new(1, 0, 1, 0)
-	hpFill.AnchorPoint = Vector2.new(0, 1)
-	hpFill.Position = UDim2.new(0, 0, 1, 0)
-
-	local nameLbl = Instance.new("TextLabel", container)
-	nameLbl.Name = "NameLabel"
-	nameLbl.BackgroundTransparency = 1
-	nameLbl.Size = UDim2.new(1, 0, 0, 14)
-	nameLbl.Position = UDim2.new(0, 0, 0, -16)
-	nameLbl.Font = Enum.Font.GothamBold
-	nameLbl.TextSize = ESP.TextSize
-	nameLbl.TextColor3 = ESP.NameColor
-	nameLbl.TextStrokeTransparency = 0
-	nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	nameLbl.Text = player.DisplayName
-
-	local infoLbl = Instance.new("TextLabel", container)
-	infoLbl.Name = "InfoLabel"
-	infoLbl.BackgroundTransparency = 1
-	infoLbl.Size = UDim2.new(1, 0, 0, 13)
-	infoLbl.Position = UDim2.new(0, 0, 1, 2)
-	infoLbl.Font = Enum.Font.Gotham
-	infoLbl.TextSize = math.max(ESP.TextSize - 2, 9)
-	infoLbl.TextColor3 = Color3.fromRGB(220, 220, 220)
-	infoLbl.TextStrokeTransparency = 0
-	infoLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-
-	local bbg = Instance.new("BillboardGui")
-	bbg.Name = "MMHubOverheadESP"
-	bbg.Size = UDim2.new(0, 240, 0, 70)
-	bbg.StudsOffset = Vector3.new(0, 3.2, 0)
-	bbg.AlwaysOnTop = true
-	bbg.MaxDistance = math.huge
-	bbg.LightInfluence = 0
-	bbg.Enabled = false
-	bbg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-	local bLbl = Instance.new("TextLabel", bbg)
-	bLbl.Size = UDim2.fromScale(1, 1)
-	bLbl.BackgroundTransparency = 1
-	bLbl.Font = Enum.Font.GothamBold
-	bLbl.TextSize = ESP.TextSize
-	bLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	bLbl.TextStrokeTransparency = 0
-	bLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	bLbl.RichText = true
-	bLbl.TextYAlignment = Enum.TextYAlignment.Bottom
-
-	local tracer = Instance.new("Frame", overlay)
-	tracer.Name = "Tracer"
-	tracer.BorderSizePixel = 0
-	tracer.BackgroundColor3 = ESP.TracerColor
-	tracer.BackgroundTransparency = 0.2
-	tracer.AnchorPoint = Vector2.new(0.5, 0.5)
-	tracer.Visible = false
-
-	return {
-		Player = player,
-		Container = container,
-		BoxOutline = boxOutline,
-		Box = box,
-		HealthBarBg = hpBg,
-		HealthBar = hpFill,
-		NameLabel = nameLbl,
-		InfoLabel = infoLbl,
-		Billboard = bbg,
-		BillLabel = bLbl,
-		TracerLine = tracer,
-		Highlight = nil,
-	}
-end
-
 local function hideEntryVisuals(entry)
 	if entry.Container then
 		entry.Container.Visible = false
@@ -922,6 +820,73 @@ local function hideEntryVisuals(entry)
 	if entry.TracerLine then
 		entry.TracerLine.Visible = false
 	end
+end
+
+local function createESPEntry(player)
+	local overlay = getESPOverlayGui()
+	if not overlay then
+		return nil
+	end
+
+	local container = Instance.new("Frame", overlay)
+	container.Name = "PlayerESPContainer"
+	container.BackgroundTransparency, container.BorderSizePixel, container.Visible = 1, 0, false
+
+	local boxOutline = Instance.new("Frame", container)
+	boxOutline.Name = "BoxOutline"
+	boxOutline.BackgroundTransparency, boxOutline.BorderSizePixel, boxOutline.Size, boxOutline.Visible = 1, 0, UDim2.fromScale(1, 1), false
+	local strokeOut = Instance.new("UIStroke", boxOutline)
+	strokeOut.Color, strokeOut.Thickness, strokeOut.ApplyStrokeMode = Color3.fromRGB(0, 0, 0), 2.0, Enum.ApplyStrokeMode.Border
+
+	local box = Instance.new("Frame", boxOutline)
+	box.Name = "Box"
+	box.BackgroundTransparency, box.BorderSizePixel, box.Size = 1, 0, UDim2.fromScale(1, 1)
+	local strokeIn = Instance.new("UIStroke", box)
+	strokeIn.Color, strokeIn.Thickness, strokeIn.ApplyStrokeMode = ESP.BoxColor, 1.0, Enum.ApplyStrokeMode.Border
+
+	local hpBg = Instance.new("Frame", container)
+	hpBg.Name = "HPBg"
+	hpBg.BackgroundColor3, hpBg.BorderSizePixel = Color3.fromRGB(20, 20, 20), 0
+	hpBg.Size, hpBg.Position = UDim2.new(0, 3, 1, 0), UDim2.new(0, -6, 0, 0)
+
+	local hpFill = Instance.new("Frame", hpBg)
+	hpFill.Name = "HPFill"
+	hpFill.BackgroundColor3, hpFill.BorderSizePixel = Color3.fromRGB(16, 215, 135), 0
+	hpFill.Size, hpFill.AnchorPoint, hpFill.Position = UDim2.new(1, 0, 1, 0), Vector2.new(0, 1), UDim2.new(0, 0, 1, 0)
+
+	local nameLbl = Instance.new("TextLabel", container)
+	nameLbl.Name = "NameLabel"
+	nameLbl.BackgroundTransparency, nameLbl.Size, nameLbl.Position = 1, UDim2.new(1, 0, 0, 14), UDim2.new(0, 0, 0, -16)
+	nameLbl.Font, nameLbl.TextSize, nameLbl.TextColor3 = Enum.Font.GothamBold, ESP.TextSize, ESP.NameColor
+	nameLbl.TextStrokeTransparency, nameLbl.TextStrokeColor3, nameLbl.Text = 0, Color3.fromRGB(0, 0, 0), player.DisplayName
+
+	local infoLbl = Instance.new("TextLabel", container)
+	infoLbl.Name = "InfoLabel"
+	infoLbl.BackgroundTransparency, infoLbl.Size, infoLbl.Position = 1, UDim2.new(1, 0, 0, 13), UDim2.new(0, 0, 1, 2)
+	infoLbl.Font, infoLbl.TextSize, infoLbl.TextColor3 = Enum.Font.Gotham, math.max(ESP.TextSize - 2, 9), Color3.fromRGB(220, 220, 220)
+	infoLbl.TextStrokeTransparency, infoLbl.TextStrokeColor3 = 0, Color3.fromRGB(0, 0, 0)
+
+	local bbg = Instance.new("BillboardGui")
+	bbg.Name = "MMHubOverheadESP"
+	bbg.Size, bbg.StudsOffset = UDim2.new(0, 240, 0, 70), Vector3.new(0, 3.2, 0)
+	bbg.AlwaysOnTop, bbg.MaxDistance, bbg.LightInfluence, bbg.Enabled = true, math.huge, 0, false
+	bbg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+	local bLbl = Instance.new("TextLabel", bbg)
+	bLbl.Size, bLbl.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	bLbl.Font, bLbl.TextSize, bLbl.TextColor3 = Enum.Font.GothamBold, ESP.TextSize, Color3.fromRGB(255, 255, 255)
+	bLbl.TextStrokeTransparency, bLbl.TextStrokeColor3, bLbl.RichText, bLbl.TextYAlignment = 0, Color3.fromRGB(0, 0, 0), true, Enum.TextYAlignment.Bottom
+
+	local tracer = Instance.new("Frame", overlay)
+	tracer.Name = "Tracer"
+	tracer.BorderSizePixel, tracer.BackgroundColor3, tracer.BackgroundTransparency = 0, ESP.TracerColor, 0.2
+	tracer.AnchorPoint, tracer.Visible = Vector2.new(0.5, 0.5), false
+
+	return {
+		Player = player, Container = container, BoxOutline = boxOutline, Box = box,
+		HealthBarBg = hpBg, HealthBar = hpFill, NameLabel = nameLbl, InfoLabel = infoLbl,
+		Billboard = bbg, BillLabel = bLbl, TracerLine = tracer, Highlight = nil,
+	}
 end
 
 local function updateESPEntry(entry)
@@ -956,20 +921,14 @@ local function updateESPEntry(entry)
 			end
 			pcall(function()
 				local hl = Instance.new("Highlight")
-				hl.Name = "MMHubChams"
-				hl.FillColor = ESP.ChamsColor
-				hl.FillTransparency = 0.4
-				hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-				hl.OutlineTransparency = 0.1
-				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-				hl.Adornee = char
-				hl.Parent = char
+				hl.Name, hl.FillColor, hl.FillTransparency = "MMHubChams", ESP.ChamsColor, 0.4
+				hl.OutlineColor, hl.OutlineTransparency = Color3.fromRGB(255, 255, 255), 0.1
+				hl.DepthMode, hl.Adornee, hl.Parent = Enum.HighlightDepthMode.AlwaysOnTop, char, char
 				entry.Highlight = hl
 			end)
 		else
 			pcall(function()
-				entry.Highlight.FillColor = ESP.ChamsColor
-				entry.Highlight.Enabled = true
+				entry.Highlight.FillColor, entry.Highlight.Enabled = ESP.ChamsColor, true
 			end)
 		end
 	elseif entry.Highlight then
@@ -981,27 +940,17 @@ local function updateESPEntry(entry)
 	local bountyStr = (bounty >= 1000000) and (math.floor(bounty / 1000000) .. "M") or (math.floor(bounty / 1000) .. "K")
 
 	if ESP.Style == "Overhead Billboard" then
-		if entry.Container then
-			entry.Container.Visible = false
-		end
-		if entry.BoxOutline then
-			entry.BoxOutline.Visible = false
-		end
+		entry.Container.Visible, entry.BoxOutline.Visible = false, false
 		local parentTarget = head or hrp
 		pcall(function()
 			if entry.Billboard.Adornee ~= parentTarget then
-				entry.Billboard.Adornee = parentTarget
-				entry.Billboard.Parent = parentTarget
+				entry.Billboard.Adornee, entry.Billboard.Parent = parentTarget, parentTarget
 			end
 		end)
 
 		local parts = {}
 		if ESP.Names then
-			local nStr = string.format("[%s] %s", team, player.DisplayName)
-			if ESP.Level then
-				nStr = nStr .. string.format(" [Lv.%s]", level)
-			end
-			table.insert(parts, nStr)
+			table.insert(parts, string.format("[%s] %s%s", team, player.DisplayName, ESP.Level and string.format(" [Lv.%s]", level) or ""))
 		end
 		if ESP.PvPStatus then
 			table.insert(parts, (player:GetAttribute("PvpDisabled") == true) and "[PVP OFF]" or "[PVP ON]")
@@ -1031,14 +980,10 @@ local function updateESPEntry(entry)
 			end
 			table.insert(parts, sub)
 		end
-		entry.BillLabel.Text = table.concat(parts, "\n")
-		entry.BillLabel.TextColor3 = teamCol
-		entry.BillLabel.TextSize = ESP.TextSize
+		entry.BillLabel.Text, entry.BillLabel.TextColor3, entry.BillLabel.TextSize = table.concat(parts, "\n"), teamCol, ESP.TextSize
 		entry.Billboard.Enabled = true
 	else
-		if entry.Billboard then
-			entry.Billboard.Enabled = false
-		end
+		entry.Billboard.Enabled = false
 		local cam = Workspace.CurrentCamera
 		if not cam then
 			return true
@@ -1073,10 +1018,8 @@ local function updateESPEntry(entry)
 
 		entry.NameLabel.Visible = ESP.Names
 		if ESP.Names then
-			local nStr = player.DisplayName .. (ESP.Level and string.format(" [Lv.%s]", level) or "")
-			entry.NameLabel.Text = nStr
-			entry.NameLabel.TextColor3 = ESP.NameColor
-			entry.NameLabel.TextSize = ESP.TextSize
+			entry.NameLabel.Text = player.DisplayName .. (ESP.Level and string.format(" [Lv.%s]", level) or "")
+			entry.NameLabel.TextColor3, entry.NameLabel.TextSize = ESP.NameColor, ESP.TextSize
 		end
 
 		entry.InfoLabel.Visible = (ESP.Distance or ESP.Fruit or ESP.Tool or ESP.Bounty)
@@ -1110,8 +1053,7 @@ local function updateESPEntry(entry)
 			entry.TracerLine.Position = UDim2.fromOffset(origin.X + delta.X / 2, origin.Y + delta.Y / 2)
 			entry.TracerLine.Size = UDim2.fromOffset(delta.Magnitude, 1.5)
 			entry.TracerLine.Rotation = math.deg(math.atan2(delta.Y, delta.X))
-			entry.TracerLine.BackgroundColor3 = ESP.TracerColor
-			entry.TracerLine.Visible = true
+			entry.TracerLine.BackgroundColor3, entry.TracerLine.Visible = ESP.TracerColor, true
 		else
 			entry.TracerLine.Visible = false
 		end
@@ -1193,14 +1135,11 @@ local function optimizePart(obj)
 			return
 		end
 		if obj:IsA("BasePart") then
-			obj.Material = Enum.Material.SmoothPlastic
-			obj.Reflectance = 0
-			obj.CastShadow = false
+			obj.Material, obj.Reflectance, obj.CastShadow = Enum.Material.SmoothPlastic, 0, false
 		elseif obj:IsA("Decal") or obj:IsA("Texture") then
 			obj.Transparency = 1
 		elseif obj:IsA("ParticleEmitter") then
-			obj.Rate = math.min(obj.Rate, 1)
-			obj.Speed = NumberRange.new(0)
+			obj.Rate, obj.Speed = math.min(obj.Rate, 1), NumberRange.new(0)
 		elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
 			obj.Enabled = false
 		elseif (obj:IsA("Trail") or obj:IsA("Beam")) and obj.Name ~= "MMHub_TracerBeam" then
@@ -1211,10 +1150,7 @@ end
 
 local function clearAtmosphere()
 	pcall(function()
-		Lighting.FogStart = 0
-		Lighting.FogEnd = 1e5
-		Lighting.Brightness = 1
-		Lighting.GlobalShadows = false
+		Lighting.FogStart, Lighting.FogEnd, Lighting.Brightness, Lighting.GlobalShadows = 0, 1e5, 1, false
 		for _, effect in ipairs(Lighting:GetDescendants()) do
 			if effect:IsA("Atmosphere") then
 				effect.Density, effect.Haze, effect.Glare, effect.Offset = 0, 0, 0, 0
@@ -1287,8 +1223,7 @@ function ClientTweaks.SetFFlags1(state)
 			ClientTweaks.FFlagsThread = nil
 		end
 		pcall(function()
-			Lighting.GlobalShadows = true
-			Lighting.Brightness = 2
+			Lighting.GlobalShadows, Lighting.Brightness = true, 2
 			settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
 			settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default
 			if type(setfpscap) == "function" then
@@ -1347,59 +1282,44 @@ end
 -- FOV OVERLAY & AIM TRACERS
 -- ============================================================
 local FovGui = Instance.new("ScreenGui")
-FovGui.Name = "MMHub_FOV"
-FovGui.ResetOnSpawn = false
-FovGui.IgnoreGuiInset = true
-FovGui.DisplayOrder = 999999
+FovGui.Name, FovGui.ResetOnSpawn, FovGui.IgnoreGuiInset, FovGui.DisplayOrder = "MMHub_FOV", false, true, 999999
 FovGui.Parent = parentGui
 
 local FovRing = Instance.new("Frame", FovGui)
-FovRing.AnchorPoint = Vector2.new(0.5, 0.5)
-FovRing.BackgroundTransparency = 1
-FovRing.Visible = false
+FovRing.AnchorPoint, FovRing.BackgroundTransparency, FovRing.Visible = Vector2.new(0.5, 0.5), 1, false
 Instance.new("UICorner", FovRing).CornerRadius = UDim.new(1, 0)
 local fovStroke = Instance.new("UIStroke", FovRing)
 fovStroke.Thickness = 1.6
 RegisterThemeStroke(fovStroke)
 
 local TracerGui = Instance.new("ScreenGui")
-TracerGui.Name = "MMHub_Tracers"
-TracerGui.ResetOnSpawn = false
-TracerGui.IgnoreGuiInset = true
-TracerGui.DisplayOrder = 1000001
+TracerGui.Name, TracerGui.ResetOnSpawn, TracerGui.IgnoreGuiInset, TracerGui.DisplayOrder = "MMHub_Tracers", false, true, 1000001
 TracerGui.Parent = parentGui
 
 local TracerLineFrame = Instance.new("Frame", TracerGui)
-TracerLineFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-TracerLineFrame.BorderSizePixel = 0
-TracerLineFrame.Visible = false
+TracerLineFrame.AnchorPoint, TracerLineFrame.BorderSizePixel, TracerLineFrame.Visible = Vector2.new(0.5, 0.5), 0, false
 RegisterThemeFill(TracerLineFrame)
 
 local tracerHolder = Instance.new("Part")
 tracerHolder.Name = "MMHub_TracerHolder"
 tracerHolder.Transparency, tracerHolder.Anchored, tracerHolder.CanCollide, tracerHolder.CanTouch, tracerHolder.CanQuery = 1, true, false, false, false
-tracerHolder.Size = Vector3.new(1, 1, 1)
-tracerHolder.Parent = Workspace
+tracerHolder.Size, tracerHolder.Parent = Vector3.new(1, 1, 1), Workspace
 
 local att0 = Instance.new("Attachment", tracerHolder)
 local att1 = Instance.new("Attachment", tracerHolder)
 local tracerBeam = Instance.new("Beam", tracerHolder)
-tracerBeam.Name = "MMHub_TracerBeam"
-tracerBeam.Attachment0, tracerBeam.Attachment1 = att0, att1
+tracerBeam.Name, tracerBeam.Attachment0, tracerBeam.Attachment1 = "MMHub_TracerBeam", att0, att1
 tracerBeam.Width0, tracerBeam.Width1 = 0.16, 0.16
 tracerBeam.FaceCamera, tracerBeam.LightEmission, tracerBeam.LightInfluence, tracerBeam.Enabled = true, 1, 0, false
 
 local function updateAimTracers(targetPart, lpHRP)
 	if not Core.Tracers.Visible or not targetPart or not targetPart.Parent or not lpHRP then
-		tracerBeam.Enabled = false
-		TracerLineFrame.Visible = false
+		tracerBeam.Enabled, TracerLineFrame.Visible = false, false
 		return
 	end
 	if Core.Tracers.Type == "3D Beam" or Core.Tracers.Type == "Both" then
-		att0.WorldPosition = lpHRP.Position
-		att1.WorldPosition = targetPart.Position
-		tracerBeam.Color = ColorSequence.new(CurrentAccent)
-		tracerBeam.Enabled = true
+		att0.WorldPosition, att1.WorldPosition = lpHRP.Position, targetPart.Position
+		tracerBeam.Color, tracerBeam.Enabled = ColorSequence.new(CurrentAccent), true
 	else
 		tracerBeam.Enabled = false
 	end
@@ -1432,64 +1352,67 @@ local function updateAimTracers(targetPart, lpHRP)
 end
 
 -- ============================================================
--- UI WINDOW & BUILDERS
+-- UI WINDOW, STATS HUD & BUILDERS
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "MMHub_UI"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.DisplayOrder = 10000
-ScreenGui.IgnoreGuiInset = true
+ScreenGui.Name, ScreenGui.ResetOnSpawn, ScreenGui.DisplayOrder, ScreenGui.IgnoreGuiInset = "MMHub_UI", false, 10000, true
 ScreenGui.Parent = parentGui
 
+local DEFAULT_STATS_POS = UDim2.new(0, 14, 0.72, 0)
+local StatsHud = Instance.new("Frame", ScreenGui)
+StatsHud.Name = "MMHub_StatsHud"
+StatsHud.Size, StatsHud.Position = UDim2.new(0, 178, 0, 52), DEFAULT_STATS_POS
+StatsHud.BackgroundColor3, StatsHud.BackgroundTransparency = Color3.fromRGB(14, 12, 22), 0.25
+StatsHud.BorderSizePixel, StatsHud.Active, StatsHud.Draggable, StatsHud.Visible, StatsHud.ZIndex = 0, true, true, false, 115
+Instance.new("UICorner", StatsHud).CornerRadius = UDim.new(0, 10)
+local statsHudStroke = Instance.new("UIStroke", StatsHud)
+statsHudStroke.Thickness = 1.1
+RegisterThemeStroke(statsHudStroke)
+
+local statsHudTop = Instance.new("TextLabel", StatsHud)
+statsHudTop.Size, statsHudTop.Position = UDim2.new(1, -12, 0, 18), UDim2.new(0, 6, 0, 4)
+statsHudTop.BackgroundTransparency, statsHudTop.Text = 1, "FPS: --  |  PING: -- ms"
+statsHudTop.Font, statsHudTop.TextSize, statsHudTop.TextColor3 = Enum.Font.GothamBold, 10.5, Color3.fromRGB(255, 255, 255)
+statsHudTop.TextXAlignment, statsHudTop.ZIndex = Enum.TextXAlignment.Left, 116
+
+local statsHudSub = Instance.new("TextLabel", StatsHud)
+statsHudSub.Size, statsHudSub.Position = UDim2.new(1, -12, 0, 18), UDim2.new(0, 6, 0, 24)
+statsHudSub.BackgroundTransparency, statsHudSub.Text = 1, "MEM: -- MB  |  TEAM: --"
+statsHudSub.Font, statsHudSub.TextSize, statsHudSub.TextColor3 = Enum.Font.GothamMedium, 9.5, Color3.fromRGB(190, 185, 215)
+statsHudSub.TextXAlignment, statsHudSub.ZIndex = Enum.TextXAlignment.Left, 116
+
 local FloatingOpen = Instance.new("TextButton")
-FloatingOpen.Name = "MMHub_FloatingOpen"
-FloatingOpen.Size = UDim2.new(0, 46, 0, 46)
-FloatingOpen.Position = UDim2.new(0, 14, 0.22, 0)
-FloatingOpen.BackgroundColor3 = Color3.fromRGB(16, 13, 24)
-FloatingOpen.Text = "MM"
-FloatingOpen.Font = Enum.Font.GothamBlack
-FloatingOpen.TextSize = 13
-FloatingOpen.TextColor3 = Color3.fromRGB(255, 255, 255)
-FloatingOpen.Visible = false
-FloatingOpen.ZIndex = 100
+FloatingOpen.Name, FloatingOpen.Size, FloatingOpen.Position = "MMHub_FloatingOpen", UDim2.new(0, 46, 0, 46), UDim2.new(0, 14, 0.22, 0)
+FloatingOpen.BackgroundColor3, FloatingOpen.Text = Color3.fromRGB(16, 13, 24), "MM"
+FloatingOpen.Font, FloatingOpen.TextSize, FloatingOpen.TextColor3 = Enum.Font.GothamBlack, 13, Color3.fromRGB(255, 255, 255)
+FloatingOpen.Visible, FloatingOpen.ZIndex = false, 100
 FloatingOpen.Parent = ScreenGui
 Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 10)
 RegisterThemeStroke(Instance.new("UIStroke", FloatingOpen))
 
 local Main = Instance.new("Frame")
-Main.Name = "MMHub_MainWindow"
-Main.Size = UDim2.new(0, 440, 0, 300)
-Main.Position = UDim2.new(0.5, -220, 0.5, -150)
-Main.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
-Main.BackgroundTransparency = 0.22
-Main.BorderSizePixel = 0
-Main.ClipsDescendants = true
-Main.Active = true
-Main.ZIndex = 10
+Main.Name, Main.Size, Main.Position = "MMHub_MainWindow", UDim2.new(0, 450, 0, 308), UDim2.new(0.5, -225, 0.5, -154)
+Main.BackgroundColor3, Main.BackgroundTransparency, Main.BorderSizePixel = Color3.fromRGB(12, 10, 18), 0.22, 0
+Main.ClipsDescendants, Main.Active, Main.ZIndex = true, true, 10
 Main.Parent = ScreenGui
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Thickness = 1.2
-MainStroke.Transparency = 0.35
+MainStroke.Thickness, MainStroke.Transparency = 1.2, 0.35
 RegisterThemeStroke(MainStroke)
 
 local Header = Instance.new("Frame", Main)
-Header.Name = "Header"
-Header.Size = UDim2.new(1, 0, 0, 40)
-Header.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
-Header.BackgroundTransparency = 0.35
-Header.BorderSizePixel = 0
-Header.ZIndex = 15
+Header.Name, Header.Size = "Header", UDim2.new(1, 0, 0, 40)
+Header.BackgroundColor3, Header.BackgroundTransparency, Header.BorderSizePixel, Header.ZIndex = Color3.fromRGB(18, 15, 28), 0.35, 0, 15
 
 local Title = Instance.new("TextLabel", Header)
 Title.Position, Title.Size = UDim2.new(0, 14, 0, 6), UDim2.new(1, -90, 0, 16)
-Title.BackgroundTransparency, Title.Text = 1, "M_M-HUB  •  PvP Edition"
+Title.BackgroundTransparency, Title.Text = 1, "M_M-HUB  •  Polished Edition"
 Title.Font, Title.TextSize, Title.TextColor3 = Enum.Font.GothamBold, 13, Color3.fromRGB(255, 255, 255)
 Title.TextXAlignment, Title.ZIndex = Enum.TextXAlignment.Left, 16
 
 local SubTitle = Instance.new("TextLabel", Header)
 SubTitle.Position, SubTitle.Size = UDim2.new(0, 14, 0, 22), UDim2.new(1, -90, 0, 12)
-SubTitle.BackgroundTransparency, SubTitle.Text = 1, "Liquid Glass UI"
+SubTitle.BackgroundTransparency, SubTitle.Text = 1, "RightShift / Insert to Toggle  •  Liquid Glass"
 SubTitle.Font, SubTitle.TextSize, SubTitle.TextColor3 = Enum.Font.GothamMedium, 8.5, Color3.fromRGB(190, 185, 215)
 SubTitle.TextXAlignment, SubTitle.ZIndex = Enum.TextXAlignment.Left, 16
 
@@ -1512,6 +1435,7 @@ local PvPConfig = {
 	ComboIncludeV = false,
 	AutoCombo = false,
 	ComboDelay = 0.25,
+	ShowStatsHud = false,
 }
 
 local function setFastAttack(state)
@@ -1521,15 +1445,9 @@ end
 
 local function createHeaderBtn(symbol, offsetRight, color, callback)
 	local btn = Instance.new("TextButton", Header)
-	btn.Size = UDim2.new(0, 24, 0, 24)
-	btn.Position = UDim2.new(1, offsetRight, 0.5, -12)
-	btn.BackgroundColor3 = Color3.fromRGB(22, 18, 34)
-	btn.BackgroundTransparency = 0.35
-	btn.Text = symbol
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.TextColor3 = color
-	btn.ZIndex = 16
+	btn.Size, btn.Position = UDim2.new(0, 24, 0, 24), UDim2.new(1, offsetRight, 0.5, -12)
+	btn.BackgroundColor3, btn.BackgroundTransparency = Color3.fromRGB(22, 18, 34), 0.35
+	btn.Text, btn.Font, btn.TextSize, btn.TextColor3, btn.ZIndex = symbol, Enum.Font.GothamBold, 12, color, 16
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
 	local str = Instance.new("UIStroke", btn)
 	str.Color, str.Thickness = color, 1
@@ -1538,23 +1456,18 @@ local function createHeaderBtn(symbol, offsetRight, color, callback)
 end
 
 createHeaderBtn("-", -60, Color3.fromRGB(255, 255, 255), function()
-	Main.Visible = false
-	FloatingOpen.Visible = true
+	Main.Visible, FloatingOpen.Visible = false, true
 end)
 
 createHeaderBtn("X", -30, Color3.fromRGB(255, 75, 75), function()
 	IsScriptRunning = false
 	setFastAttack(false)
-	PvPConfig.GunAutoFire = false
-	PvPConfig.AutoCombo = false
-	Core.PlayerAimEnabled = false
-	Core.NPCAimEnabled = false
-	Core.LockPlayer = false
+	PvPConfig.GunAutoFire, PvPConfig.AutoCombo, PvPConfig.ShowStatsHud = false, false, false
+	Core.PlayerAimEnabled, Core.NPCAimEnabled, Core.LockPlayer = false, false, false
 	disableESP()
 	ClientTweaks.SetFFlags1(false)
 	ClientTweaks.SetNoAnimations(false)
-	tracerBeam.Enabled = false
-	TracerLineFrame.Visible = false
+	tracerBeam.Enabled, TracerLineFrame.Visible = false, false
 	for _, th in ipairs(ActiveThreads) do
 		pcall(task.cancel, th)
 	end
@@ -1571,8 +1484,7 @@ createHeaderBtn("X", -30, Color3.fromRGB(255, 75, 75), function()
 end)
 
 ConnectButton(FloatingOpen, function()
-	FloatingOpen.Visible = false
-	Main.Visible = true
+	FloatingOpen.Visible, Main.Visible = false, true
 end)
 
 local dragging, dragStart, startPos
@@ -1587,7 +1499,7 @@ trackConn(Header.InputBegan:Connect(function(input)
 	end
 end))
 trackConn(UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		local delta = input.Position - dragStart
 		Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 	end
@@ -1595,7 +1507,7 @@ end))
 
 local BottomDock = Instance.new("ScrollingFrame", Main)
 BottomDock.Name = "BottomDock"
-BottomDock.Size, BottomDock.Position = UDim2.new(0, 100, 1, -50), UDim2.new(0, 8, 0, 44)
+BottomDock.Size, BottomDock.Position = UDim2.new(0, 102, 1, -50), UDim2.new(0, 8, 0, 44)
 BottomDock.BackgroundColor3, BottomDock.BackgroundTransparency, BottomDock.BorderSizePixel = Color3.fromRGB(14, 12, 22), 0.55, 0
 BottomDock.ScrollBarThickness, BottomDock.AutomaticCanvasSize, BottomDock.CanvasSize, BottomDock.ZIndex = 0, Enum.AutomaticSize.Y, UDim2.new(0, 0, 0, 0), 15
 Instance.new("UICorner", BottomDock).CornerRadius = UDim.new(0, 12)
@@ -1606,7 +1518,7 @@ dockPad.PaddingTop, dockPad.PaddingLeft, dockPad.PaddingRight = UDim.new(0, 6), 
 
 local PageContainer = Instance.new("Frame", Main)
 PageContainer.Name = "PageContainer"
-PageContainer.Size, PageContainer.Position = UDim2.new(1, -120, 1, -50), UDim2.new(0, 114, 0, 44)
+PageContainer.Size, PageContainer.Position = UDim2.new(1, -122, 1, -50), UDim2.new(0, 116, 0, 44)
 PageContainer.BackgroundTransparency, PageContainer.ZIndex = 1, 10
 
 local Pages, DockButtons = {}, {}
@@ -1661,6 +1573,14 @@ local function CreateCard(parentPage, cardTitle)
 		RegisterThemeText(hdr)
 	end
 	return card
+end
+
+local function AddLabel(parentCard, text, height)
+	local lbl = Instance.new("TextLabel", parentCard)
+	lbl.Size, lbl.BackgroundTransparency = UDim2.new(1, 0, 0, height or 20), 1
+	lbl.Text, lbl.Font, lbl.TextSize, lbl.TextColor3 = text, Enum.Font.GothamBold, 9.5, Color3.fromRGB(235, 230, 255)
+	lbl.TextXAlignment, lbl.TextWrapped, lbl.ZIndex = Enum.TextXAlignment.Left, true, 13
+	return lbl
 end
 
 local function AddToggle(parentCard, titleText, descText, defaultState, callback, syncKey)
@@ -1807,7 +1727,7 @@ local function AddButton(parentCard, btnText, callback)
 end
 
 -- ============================================================
--- PVP ACTIONS & WIDGETS
+-- PVP ACTIONS, TEAM SWITCHER & WIDGETS
 -- ============================================================
 local LockFloat = Instance.new("TextButton", ScreenGui)
 LockFloat.Name, LockFloat.Size, LockFloat.Position = "MMHub_LockFloat", UDim2.new(0, 96, 0, 30), UDim2.new(1, -112, 0.45, 0)
@@ -1822,6 +1742,16 @@ GunFloat.BackgroundColor3, GunFloat.Text, GunFloat.Font, GunFloat.TextSize, GunF
 GunFloat.Active, GunFloat.Draggable, GunFloat.Visible, GunFloat.ZIndex = true, true, false, 120
 Instance.new("UICorner", GunFloat).CornerRadius = UDim.new(0, 8)
 RegisterThemeStroke(Instance.new("UIStroke", GunFloat))
+
+local function switchTeam(teamName)
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local commF = remotes and (remotes:FindFirstChild("CommF_") or remotes:FindFirstChild("CommF"))
+	if commF then
+		pcall(function()
+			commF:InvokeServer("SetTeam", teamName)
+		end)
+	end
+end
 
 local function setCamlock(state)
 	if state then
@@ -2047,15 +1977,15 @@ local homePage = CreateTab("Home", "Home")
 local aimPage = CreateTab("Aimbot", "Aimbot")
 local espPage = CreateTab("ESP", "ESP")
 local pvpPage = CreateTab("PvP", "PvP")
+local teamsPage = CreateTab("Teams", "Teams")
+local statsPage = CreateTab("Stats", "Ping & FPS")
 local macroPage = CreateTab("Macro", "Macro")
 local tweakPage = CreateTab("Tweaks", "Tweaks")
 local themePage = CreateTab("Themes", "Themes")
 
+-- Home
 local homeCard = CreateCard(homePage, "Status & Quick Toggles")
-local statusLbl = Instance.new("TextLabel", homeCard)
-statusLbl.Size, statusLbl.BackgroundTransparency = UDim2.new(1, 0, 0, 22), 1
-statusLbl.Text, statusLbl.Font, statusLbl.TextSize, statusLbl.TextColor3 = "Aimbot: OFF", Enum.Font.GothamBold, 10, Color3.fromRGB(255, 255, 255)
-statusLbl.TextXAlignment, statusLbl.ZIndex = Enum.TextXAlignment.Left, 13
+local statusLbl = AddLabel(homeCard, "Aimbot: OFF", 20)
 
 AddToggle(homeCard, "Fast Attack", "Rapid melee & weapon hits", false, function(v)
 	PvPConfig.FastAttack = v
@@ -2071,7 +2001,11 @@ AddToggle(homeCard, "Player ESP", "Show player boxes & info", false, function(v)
 		disableESP()
 	end
 end, "PlayerESP")
+AddToggle(homeCard, "Ping & FPS HUD", "Show live performance overlay", false, function(v)
+	PvPConfig.ShowStatsHud, StatsHud.Visible = v, v
+end, "StatsHud")
 
+-- Aimbot
 local aimCard = CreateCard(aimPage, "Player & NPC Silent Aim")
 AddToggle(aimCard, "Player Aimbot", "Silent aim onto enemy players", false, function(v)
 	Core.PlayerAimEnabled = v
@@ -2129,6 +2063,7 @@ AddToggle(blCard, "Blacklist Melee C", "Keeps Melee C unredirected", false, func
 	Core.BlacklistedKeys.Melee.C = v
 end)
 
+-- ESP
 local espMainCard = CreateCard(espPage, "PvP ESP Style & Master")
 AddToggle(espMainCard, "Enable Player ESP", "Strict player-only ESP", false, function(v)
 	if v then
@@ -2171,6 +2106,7 @@ AddToggle(espDataCard, "PvP Status (Billboard)", nil, true, function(v)
 	ESP.PvPStatus = v
 end)
 
+-- PvP
 local pvpLockCard = CreateCard(pvpPage, "Camlock & Gun")
 AddToggle(pvpLockCard, "Camlock", "Toggle with Key C", false, function(v)
 	setCamlock(v)
@@ -2223,6 +2159,33 @@ AddToggle(pvpCombatCard, "Anti-Stun", nil, false, function(v)
 	PvPConfig.AntiStun = v
 end)
 
+-- Switch Teams Tab
+local teamsCard = CreateCard(teamsPage, "Team Switcher")
+local currentTeamLbl = AddLabel(teamsCard, "Current Team: " .. (LocalPlayer and LocalPlayer.Team and LocalPlayer.Team.Name or "Neutral"), 20)
+local pirateBtn = AddButton(teamsCard, "Join Pirates", function()
+	switchTeam("Pirates")
+end)
+pirateBtn.BackgroundColor3 = Color3.fromRGB(145, 32, 38)
+
+local marineBtn = AddButton(teamsCard, "Join Marines", function()
+	switchTeam("Marines")
+end)
+marineBtn.BackgroundColor3 = Color3.fromRGB(32, 78, 165)
+
+-- Show Ping & FPS Tab
+local statsCard = CreateCard(statsPage, "Live Performance Monitor")
+local pingFpsLbl = AddLabel(statsCard, "FPS: --  |  Ping: -- ms", 22)
+local memLbl = AddLabel(statsCard, "Memory: -- MB  |  Players: --", 20)
+
+AddToggle(statsCard, "Show Draggable HUD", "Floats Ping & FPS on screen", false, function(v)
+	PvPConfig.ShowStatsHud, StatsHud.Visible = v, v
+end, "StatsHud")
+
+AddButton(statsCard, "Reset HUD Position", function()
+	StatsHud.Position = DEFAULT_STATS_POS
+end)
+
+-- Macro
 local macroCard = CreateCard(macroPage, "Skill Combo Sequence")
 AddToggle(macroCard, "Include V Skill in Combo", "Cycles Z-X-C-V instead of Z-X-C", false, function(v)
 	PvPConfig.ComboIncludeV = v
@@ -2245,6 +2208,7 @@ AddButton(macroCard, "Run Skill Combo Once", function()
 	end
 end)
 
+-- Tweaks
 local tweakCard = CreateCard(tweakPage, "Performance & Animation Fixes")
 AddToggle(tweakCard, "FPS / FFlags Boost", "Lowers lighting, fog & effects for FPS", false, function(v)
 	ClientTweaks.SetFFlags1(v)
@@ -2253,6 +2217,7 @@ AddToggle(tweakCard, "No Animations", "Stops movement freeze & sideways anim bug
 	ClientTweaks.SetNoAnimations(v)
 end)
 
+-- Themes
 local themeCard = CreateCard(themePage, "Accent Color")
 for _, name in ipairs(THEME_ORDER) do
 	local col = THEMES[name]
@@ -2305,10 +2270,24 @@ if LocalPlayer then
 	if LocalPlayer.Character then
 		setupCharacter(LocalPlayer.Character)
 	end
+	trackConn(LocalPlayer:GetPropertyChangedSignal("Team"):Connect(function()
+		currentTeamLbl.Text = "Current Team: " .. (LocalPlayer.Team and LocalPlayer.Team.Name or "Neutral")
+	end))
 end
 
 trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
-	if gp or not IsScriptRunning then
+	if not IsScriptRunning then
+		return
+	end
+	if inp.KeyCode == Enum.KeyCode.RightShift or inp.KeyCode == Enum.KeyCode.Insert then
+		if FloatingOpen.Visible then
+			FloatingOpen.Visible, Main.Visible = false, true
+		else
+			Main.Visible = not Main.Visible
+		end
+		return
+	end
+	if gp then
 		return
 	end
 	local skillMap = { [Enum.KeyCode.Z] = "Z", [Enum.KeyCode.X] = "X", [Enum.KeyCode.C] = "C", [Enum.KeyCode.V] = "V", [Enum.KeyCode.F] = "F" }
@@ -2376,12 +2355,33 @@ trackThread(task.spawn(function()
 	end
 end))
 
-local lastTargetScanTick = 0
-trackConn(RunService.RenderStepped:Connect(function()
+local lastTargetScanTick, lastStatsTick, fpsFrames, fpsAccum = 0, 0, 0, 0
+trackConn(RunService.RenderStepped:Connect(function(dt)
 	if not IsScriptRunning then
 		return
 	end
 	stepESP()
+
+	fpsFrames += 1
+	fpsAccum += dt
+	local now = os.clock()
+	if (now - lastStatsTick) >= 0.35 and fpsAccum > 0 then
+		lastStatsTick = now
+		local fps = math.floor((fpsFrames / fpsAccum) + 0.5)
+		fpsFrames, fpsAccum = 0, 0
+		local ping = getPingMs()
+		local mem = getMemoryMb()
+		local teamName = (LocalPlayer and LocalPlayer.Team and LocalPlayer.Team.Name) or "Neutral"
+
+		pingFpsLbl.Text = string.format("FPS: %d  |  Ping: %d ms", fps, ping)
+		memLbl.Text = string.format("Memory: %d MB  |  Players: %d", mem, #Players:GetPlayers())
+		if PvPConfig.ShowStatsHud then
+			statsHudTop.Text = string.format("FPS: %d  |  PING: %d ms", fps, ping)
+			statsHudSub.Text = string.format("MEM: %d MB  |  TEAM: %s", mem, teamName)
+			statsHudTop.TextColor3 = (fps >= 55) and Color3.fromRGB(110, 240, 165)
+				or ((fps >= 30) and Color3.fromRGB(250, 200, 80) or Color3.fromRGB(255, 95, 95))
+		end
+	end
 
 	Camera = Workspace.CurrentCamera or Camera
 	local char = LocalPlayer and LocalPlayer.Character
@@ -2406,7 +2406,6 @@ trackConn(RunService.RenderStepped:Connect(function()
 		return
 	end
 
-	local now = os.clock()
 	if Core.LockPlayer then
 		if not Core.LockedTargetPlayer or not isAlive(Core.LockedTargetPlayer.Character) then
 			setCamlock(true)
