@@ -1,5 +1,5 @@
 --[[
-    ETHEREAL HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Movement + Widgets + Auto Save + Smart Macro + Auto Buso + Auto Ken + Auto V3 + Auto V4
+    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Movement + Widgets + Auto Save + Smart Macro + Auto Buso + Auto Ken + Auto V3 + Auto V4
 ]]
 
 local Players = game:GetService("Players")
@@ -17,9 +17,9 @@ local Stats = game:GetService("Stats")
 local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
-local APP_TITLE = "ETHEREAL HUB"
+local APP_TITLE = "M_M HUB"
 local APP_VERSION = "v4.5"
-local APP_AUTHOR = "ETHEREAL HUB"
+local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local GITHUB_REPO_RAW = "https://raw.githubusercontent.com/instagramusa/D/main"
@@ -46,7 +46,7 @@ local function ConnectButton(button, callback)
             task.spawn(function()
                 local ok, err = pcall(callback)
                 if not ok then
-                    warn("[ETHEREAL HUB] Callback error: " .. tostring(err))
+                    warn("[M_M HUB] Callback error: " .. tostring(err))
                 end
             end)
         end
@@ -90,8 +90,7 @@ pcall(function()
     local target = parentGui or (lp and lp:FindFirstChild("PlayerGui"))
     if target then
         for _, old in ipairs(target:GetChildren()) do
-            if old.Name:find("EtherealHub") or old.Name:find("ETHEREAL_HUB")
-                or old.Name:find("MMHub") or old.Name:find("M_M_HUB") or old.Name:find("DarlingX")
+            if old.Name:find("MMHub") or old.Name:find("M_M_HUB") or old.Name:find("DarlingX")
                 or old.Name == "DarlingHub_FOV" or old.Name == "DarlingHub_Tracers_Overlay"
                 or old.Name == "DarlingPvPESPOverlay" or old.Name == "DarlingFloatingWidgets"
                 or old.Name == "DarlingMacroWidget"
@@ -1004,7 +1003,6 @@ function ClientTweaks.SetNoCameraShake(state)
     local target = (state == true)
     if ClientTweaks.NoCameraShakeEnabled == target then return end
     ClientTweaks.NoCameraShakeEnabled = target
-    _G.EtherealHub_NoCameraShake = target
     _G.MMHub_NoCameraShake = target
 
     if target and not ClientTweaks.NoCameraShakeConn then
@@ -1070,7 +1068,6 @@ function ClientTweaks.SetMuteBackgroundMusic(state)
     local target = (state == true)
     if ClientTweaks.MuteBackgroundMusicEnabled == target then return end
     ClientTweaks.MuteBackgroundMusicEnabled = target
-    _G.EtherealHub_MuteBackgroundMusic = target
     _G.MMHub_MuteBackgroundMusic = target
 
     if target then
@@ -1390,7 +1387,6 @@ local HakiController = (function()
 
     function Controller.SetAutoBuso(state)
         Controller.AutoBusoEnabled = (state == true)
-        _G.EtherealHub_AutoBuso = Controller.AutoBusoEnabled
         _G.MMHub_AutoBuso = Controller.AutoBusoEnabled
         _G.DarlingX_AutoBuso = Controller.AutoBusoEnabled
         checkLoopGating()
@@ -1398,14 +1394,12 @@ local HakiController = (function()
 
     function Controller.SetAutoKen(state)
         Controller.AutoKenEnabled = (state == true)
-        _G.EtherealHub_AutoKen = Controller.AutoKenEnabled
         _G.MMHub_AutoKen = Controller.AutoKenEnabled
         checkLoopGating()
     end
 
     function Controller.SetAutoV3(state)
         Controller.AutoV3Enabled = (state == true)
-        _G.EtherealHub_AutoV3 = Controller.AutoV3Enabled
         _G.MMHub_AutoV3 = Controller.AutoV3Enabled
         _G.DarlingX_AutoV3 = Controller.AutoV3Enabled
         checkLoopGating()
@@ -1413,7 +1407,6 @@ local HakiController = (function()
 
     function Controller.SetAutoV4(state)
         Controller.AutoV4Enabled = (state == true)
-        _G.EtherealHub_AutoV4 = Controller.AutoV4Enabled
         _G.MMHub_AutoV4 = Controller.AutoV4Enabled
         _G.DarlingX_AutoV4 = Controller.AutoV4Enabled
         checkLoopGating()
@@ -1424,10 +1417,6 @@ local HakiController = (function()
         Controller.AutoKenEnabled = false
         Controller.AutoV3Enabled = false
         Controller.AutoV4Enabled = false
-        _G.EtherealHub_AutoBuso = false
-        _G.EtherealHub_AutoKen = false
-        _G.EtherealHub_AutoV3 = false
-        _G.EtherealHub_AutoV4 = false
         _G.MMHub_AutoBuso = false
         _G.MMHub_AutoKen = false
         _G.MMHub_AutoV3 = false
@@ -1522,6 +1511,10 @@ local SoruController = (function()
 
     local function setupMetamethodHook()
         if Controller.Hooked then return end
+        if _G.MMHub_MouseIndexHooked then
+            Controller.Hooked = true
+            return
+        end
         if not hookmetamethod or not newcclosure then return end
 
         local ok = pcall(function()
@@ -1541,6 +1534,7 @@ local SoruController = (function()
                 end
                 return oldIndex(self, key)
             end))
+            _G.MMHub_MouseIndexHooked = true
             Controller.Hooked = true
         end)
         if not ok then
@@ -2349,7 +2343,6 @@ end
 
 function FastAttackEngine.enable()
     FastAttackEngine.Enabled = true
-    _G.EtherealHub_FastAttack = true
     _G.MMHub_FastAttack = true
     _G.DarlingX_FastAttack = true
 
@@ -2365,7 +2358,6 @@ end
 
 function FastAttackEngine.disable()
     FastAttackEngine.Enabled = false
-    _G.EtherealHub_FastAttack = false
     _G.MMHub_FastAttack = false
     _G.DarlingX_FastAttack = false
     if FastAttackEngine._loopThread then
@@ -3035,8 +3027,7 @@ local ExtraWidgetsModule = (function()
             elseif _G.DarlingX_ToggleCamlock then
                 _G.DarlingX_ToggleCamlock()
             else
-                local cl = rawget(_G, "EtherealHub_GetModule") and _G.EtherealHub_GetModule("modules/pvp/camlock.lua")
-                    or (rawget(_G, "DarlingX_GetModule") and _G.DarlingX_GetModule("modules/pvp/camlock.lua"))
+                local cl = rawget(_G, "DarlingX_GetModule") and _G.DarlingX_GetModule("modules/pvp/camlock.lua")
                 if cl and cl.Toggle then
                     cl.Toggle()
                 else
@@ -3203,7 +3194,6 @@ local ExtraWidgetsModule = (function()
         end,
     }
 
-    _G.EtherealHub_ExtraWidgets = Widgets
     _G.DarlingX_ExtraWidgets = Widgets
     return Widgets
 end)()
@@ -3415,9 +3405,6 @@ local DragonGunModule = (function()
     trackConn(renderConn)
 
     local function getWidgets()
-        if rawget(_G, "EtherealHub_ExtraWidgets") then
-            return _G.EtherealHub_ExtraWidgets
-        end
         if rawget(_G, "DarlingX_ExtraWidgets") then
             return _G.DarlingX_ExtraWidgets
         end
@@ -3473,20 +3460,16 @@ local DragonGunModule = (function()
 end)()
 
 -- ============================================================
--- UPGRADED AIMBOT CORE, BLACKLIST, FOV, PLAYER AIMBOT, NPC AIMBOT & TRACERS
+-- AIMBOT CORE, BLACKLIST, FOV, PLAYER AIMBOT, NPC AIMBOT & TRACERS
 -- ============================================================
 local AimbotCore = (function()
     local LocalPlayer = Players.LocalPlayer
     local Camera = Workspace.CurrentCamera
 
-    local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
-    local TARGET_SCAN_INTERVAL = 0.04
-
     local Core = {
         PlayerAimEnabled = false,
         NPCAimEnabled = false,
         TeamCheck = false,
-        FaceTargetOnSkill = true,
 
         AimMode = "360",
         TargetPriority = "Nearest",
@@ -3494,8 +3477,7 @@ local AimbotCore = (function()
         TargetHitbox = "Head",
         MaxRange = 1000,
         PredictionEnabled = true,
-        PredictionAmount = 0.13,
-        MaxPredictionLead = 0.22,
+        PredictionAmount = 0.12,
 
         FOV = {
             Visible = false,
@@ -3526,54 +3508,58 @@ local AimbotCore = (function()
         LastSkillTime = 0,
 
         BlacklistedKeys = {
-            Melee = { Z = false, X = false, C = false, TAP = false },
-            Sword = { Z = false, X = false, TAP = false },
+            Melee = { Z = false, X = false, C = false },
+            Sword = { Z = false, X = false },
             Fruit = { Z = false, X = false, C = false, V = false, F = false, TAP = false },
-            Gun   = { Z = false, X = false, TAP = false },
+            Gun   = { Z = false, X = false },
         },
 
         IsHooked = false,
         RenderConnection = nil,
         CharConnections = {},
-        SmoothedVelocity = Vector3.zero,
-        LastFaceTargetTick = 0,
-        LastTargetScanTick = 0,
+        LastVelocity = nil,
+        LastDirection = nil,
     }
 
+    local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
+
     local function getSettingsAim()
-        return (_G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Aim)
-            or (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim)
+        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim)
             or (_G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.Aim)
             or Core
     end
 
+    local function syncAimSetting(key, value)
+        Core[key] = value
+        local cfg = getSettingsAim()
+        if cfg and cfg ~= Core then
+            cfg[key] = value
+        end
+    end
+
     local function getSettingsFOV()
-        return (_G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.FOV)
-            or (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV)
+        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV)
             or (_G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.FOV)
             or Core.FOV
     end
 
     local function getSettingsBlacklist()
-        return (_G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Blacklist)
-            or (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Blacklist)
+        return (_G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Blacklist)
             or (_G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.Blacklist)
     end
 
-    local function isFiniteVector(v)
-        return typeof(v) == "Vector3" and (v.X == v.X) and (v.Y == v.Y) and (v.Z == v.Z)
-    end
+    Core.syncAimSetting = syncAimSetting
 
     function Core.getToolCategory(tool)
         if not tool or not tool:IsA("Tool") then return "Melee" end
-        local tip = string.lower(tostring(tool.ToolTip or ""))
+        local tip = string.lower(tool.ToolTip or "")
         if string.find(tip, "melee", 1, true) then return "Melee" end
         if string.find(tip, "sword", 1, true) then return "Sword" end
         if string.find(tip, "fruit", 1, true) then return "Fruit" end
         if string.find(tip, "gun", 1, true) then return "Gun" end
 
         local name = string.lower(tool.Name)
-        local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow", "pistol" }
+        local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow" }
         for _, g in ipairs(gunNames) do
             if string.find(name, g, 1, true) then return "Gun" end
         end
@@ -3583,7 +3569,7 @@ local AimbotCore = (function()
             if string.find(name, m, 1, true) then return "Melee" end
         end
 
-        if string.find(name, "fruit", 1, true) or string.find(name, "-", 1, true) then
+        if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit", 1, true) or string.find(name, "-", 1, true) then
             return "Fruit"
         end
 
@@ -3596,6 +3582,9 @@ local AimbotCore = (function()
         if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] == true then
             return true
         end
+        if (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then
+            return true
+        end
         local b = getSettingsBlacklist()
         if b and b[category] and b[category][key] == true then
             return true
@@ -3605,9 +3594,10 @@ local AimbotCore = (function()
 
     function Core.isPlayerBlacklisted(player)
         if not player then return false end
-        local list = _G.EtherealBlacklistedPlayers or _G.DarlingBlacklistedPlayers
-        if type(list) == "table" then
-            return list[player.UserId] == true or list[player.Name] == true
+        if _G.DarlingBlacklistedPlayers then
+            if _G.DarlingBlacklistedPlayers[player.UserId] == true or _G.DarlingBlacklistedPlayers[player.Name] == true then
+                return true
+            end
         end
         return false
     end
@@ -3615,7 +3605,19 @@ local AimbotCore = (function()
     local function isAlive(char)
         if not char then return false end
         local hum = char:FindFirstChildOfClass("Humanoid")
-        return hum ~= nil and hum.Health > 0
+        return hum and hum.Health > 0
+    end
+
+    local function getEntityPart(char)
+        if not char then return nil end
+        local aimCfg = getSettingsAim()
+        local prefPart = aimCfg.Hitbox or aimCfg.TargetPart or Core.TargetHitbox or Core.TargetPart or "HumanoidRootPart"
+        return char:FindFirstChild(prefPart)
+            or char:FindFirstChild("HumanoidRootPart")
+            or char:FindFirstChild("UpperTorso")
+            or char:FindFirstChild("Torso")
+            or char:FindFirstChild("Head")
+            or char:FindFirstChildWhichIsA("BasePart")
     end
 
     local function getHRP(char)
@@ -3626,32 +3628,22 @@ local AimbotCore = (function()
             or char:FindFirstChild("Head")
     end
 
-    local function getEntityPart(char)
-        if not char then return nil end
-        local aimCfg = getSettingsAim()
-        local prefPart = aimCfg.Hitbox or aimCfg.TargetPart or Core.TargetHitbox or Core.TargetPart or "Head"
-        return char:FindFirstChild(prefPart)
-            or char:FindFirstChild("HumanoidRootPart")
-            or char:FindFirstChild("UpperTorso")
-            or char:FindFirstChild("Torso")
-            or char:FindFirstChild("Head")
-            or char:FindFirstChildWhichIsA("BasePart")
-    end
-
     local function isSilentAimAlly(player)
-        if not player or not LocalPlayer then return false end
-        local main = LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("Main")
+        if not player then return false end
+        local main = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("Main")
         local frame = main and main:FindFirstChild("Allies")
             and main.Allies:FindFirstChild("Container")
             and main.Allies.Container:FindFirstChild("Allies")
             and main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
             and main.Allies.Container.Allies.ScrollingFrame:FindFirstChild("Frame")
-        return frame ~= nil and frame:FindFirstChild(player.Name) ~= nil
+        if frame and frame:FindFirstChild(player.Name) then return true end
+        return false
     end
 
     local function isEnemy(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
-        if Core.isPlayerBlacklisted(targetPlayer) or isSilentAimAlly(targetPlayer) then return false end
+        if Core.isPlayerBlacklisted(targetPlayer) then return false end
+        if isSilentAimAlly(targetPlayer) then return false end
 
         local myTeam = LocalPlayer and LocalPlayer.Team
         local targetTeam = targetPlayer.Team
@@ -3672,7 +3664,7 @@ local AimbotCore = (function()
             if p.X > 0 and p.Y > 0 then return p end
         end
         local vp = (Camera and Camera.ViewportSize) or Vector2.new(1280, 720)
-        return Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+        return Vector2.new(vp.X / 2, vp.Y / 2)
     end
 
     function Core.getFOVRadius()
@@ -3688,116 +3680,124 @@ local AimbotCore = (function()
     end
 
     function Core.predictPosition(targetPart)
-        if not targetPart or not targetPart.Parent then return nil end
+        if not targetPart then return nil end
         local char = targetPart.Parent
         if not isAlive(char) then return targetPart.Position end
 
-        local basePos = targetPart.Position
-        if not isFiniteVector(basePos) then return nil end
-
         local aimCfg = getSettingsAim()
         if aimCfg.Prediction == false or Core.PredictionEnabled == false then
-            return basePos
+            return targetPart.Position
         end
 
-        if Core.CurrentToolCategory == "Sword" then
-            return basePos
+        local hrp = char:FindFirstChild("HumanoidRootPart") or targetPart
+        local vel = hrp.AssemblyLinearVelocity
+        local speed = vel.Magnitude
+
+        if speed < 4 then
+            Core.LastVelocity = nil
+            Core.LastDirection = nil
+            return targetPart.Position
         end
 
-        local hrp = getHRP(char) or targetPart
-        local rawVel = hrp.AssemblyLinearVelocity
-        if not isFiniteVector(rawVel) then return basePos end
-
-        Core.SmoothedVelocity = Core.SmoothedVelocity:Lerp(rawVel, 0.35)
-        if Core.SmoothedVelocity.Magnitude < 2 then
-            return basePos
+        local currentDir = vel.Unit
+        if Core.LastDirection and Core.LastDirection:Dot(currentDir) < 0.65 then
+            Core.LastVelocity = nil
+            Core.LastDirection = nil
+            return targetPart.Position
         end
+
+        Core.LastDirection = currentDir
+        Core.LastVelocity = vel
 
         local ping = 0
         pcall(function()
-            local serverStats = Stats:FindFirstChild("Network")
-            local pingItem = serverStats
-                and serverStats:FindFirstChild("ServerStatsItem")
-                and serverStats.ServerStatsItem:FindFirstChild("Data Ping")
-            if pingItem then
-                ping = pingItem:GetValue() / 1000
+            local serverStats = Stats.Network:FindFirstChild("ServerStatsItem")
+            if serverStats and serverStats:FindFirstChild("Data Ping") then
+                ping = serverStats["Data Ping"]:GetValue() / 1000
             end
         end)
         ping = math.clamp(ping, 0, 0.25)
 
-        local configuredLead = tonumber(aimCfg.PredictionAmount or Core.PredictionAmount) or 0.13
-        local maxLead = tonumber(Core.MaxPredictionLead) or 0.22
-        local totalLead = math.clamp(configuredLead + ping, 0, maxLead)
+        local isBuddyX = (Core.CurrentToolCategory == "Sword" and Core.CurrentSkillKey == "X")
+        local baseFactor = aimCfg.PredictionAmount or Core.PredictionAmount or 0.12
+        local factor = (isBuddyX and (baseFactor * 0.65 + ping) or (baseFactor + ping))
+        if speed > 100 then factor = math.min(factor, 0.14) end
 
-        local predicted = basePos + (Core.SmoothedVelocity * totalLead)
-        return isFiniteVector(predicted) and predicted or basePos
-    end
-
-    local function isWithinAimMode(partPos, lpHRP, aimMode, fovCenter, fovRadius)
-        Camera = Workspace.CurrentCamera or Camera
-        if aimMode == "FOV" then
-            if not Camera then return false, math.huge end
-            local screenPos, onScreen = Camera:WorldToViewportPoint(partPos)
-            if not onScreen or screenPos.Z <= 0 then return false, math.huge end
-            local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
-            return screenDist <= fovRadius, screenDist
-        elseif aimMode == "180" then
-            local toTarget = partPos - lpHRP.Position
-            if toTarget.Magnitude < 1e-4 then return true, 0 end
-            local lookRef = (Camera and Camera.CFrame.LookVector) or lpHRP.CFrame.LookVector
-            return lookRef:Dot(toTarget.Unit) >= -0.05, toTarget.Magnitude
-        end
-        return true, (partPos - lpHRP.Position).Magnitude
+        return targetPart.Position + (vel * factor)
     end
 
     local function resolvePlayerTarget(lpHRP)
         if not lpHRP then return nil, nil, nil end
+        Camera = Workspace.CurrentCamera or Camera
+
         local aimCfg = getSettingsAim()
-        local maxRange = tonumber(aimCfg.MaxRange or Core.MaxRange) or 1000
+        local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
         local aimMode = aimCfg.Mode or Core.AimMode or "360"
         local fovCenter = Core.getFOVCenter()
         local fovRadius = Core.getFOVRadius()
         local priority = aimCfg.Priority or Core.TargetPriority or "Nearest"
         local myPos = lpHRP.Position
 
-        if Core.SelectedPlayer and Core.SelectedPlayer ~= LocalPlayer and isAlive(Core.SelectedPlayer.Character) then
+        if Core.SelectedPlayer and Core.SelectedPlayer ~= LocalPlayer and Core.SelectedPlayer.Character and isAlive(Core.SelectedPlayer.Character) then
             local part = getEntityPart(Core.SelectedPlayer.Character)
             if part and (part.Position - myPos).Magnitude <= maxRange then
                 return part, Core.predictPosition(part), Core.SelectedPlayer.Character
             end
         end
 
-        if Core.LockPlayer and Core.LockedTargetPlayer and Core.LockedTargetPlayer ~= LocalPlayer
-            and isAlive(Core.LockedTargetPlayer.Character) and not Core.isPlayerBlacklisted(Core.LockedTargetPlayer) then
+        if Core.LockPlayer and Core.LockedTargetPlayer and Core.LockedTargetPlayer ~= LocalPlayer and Core.LockedTargetPlayer.Character and isAlive(Core.LockedTargetPlayer.Character) and not Core.isPlayerBlacklisted(Core.LockedTargetPlayer) then
             local part = getEntityPart(Core.LockedTargetPlayer.Character)
             if part and (part.Position - myPos).Magnitude <= maxRange then
                 return part, Core.predictPosition(part), Core.LockedTargetPlayer.Character
+            else
+                Core.LockedTargetPlayer = nil
             end
-            Core.LockedTargetPlayer = nil
         end
 
-        local bestPart, bestChar, bestPlayer = nil, nil, nil
+        local bestPart = nil
         local bestScore = math.huge
+        local bestChar = nil
+        local bestPlayer = nil
 
         for _, pl in ipairs(Players:GetPlayers()) do
-            if isEnemy(pl) and isAlive(pl.Character) then
+            if pl ~= LocalPlayer and isEnemy(pl) and not Core.isPlayerBlacklisted(pl) and pl.Character and isAlive(pl.Character) then
                 local part = getEntityPart(pl.Character)
                 if part then
                     local worldDist = (part.Position - myPos).Magnitude
                     if worldDist <= maxRange then
-                        local allowed, modeMetric = isWithinAimMode(part.Position, lpHRP, aimMode, fovCenter, fovRadius)
+                        local allowed = false
+                        local distScore = worldDist
+
+                        if aimMode == "FOV" then
+                            local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                            if onScreen then
+                                local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+                                if screenDist <= fovRadius then
+                                    allowed = true
+                                    distScore = screenDist
+                                end
+                            end
+                        elseif aimMode == "180" then
+                            local dir = (part.Position - myPos).Unit
+                            if lpHRP.CFrame.LookVector:Dot(dir) >= 0 then
+                                allowed = true
+                                distScore = worldDist
+                            end
+                        else
+                            allowed = true
+                            distScore = worldDist
+                        end
+
                         if allowed then
-                            local score = (aimMode == "FOV") and modeMetric or worldDist
+                            local score = distScore
                             if priority == "Low HP" then
                                 local hum = pl.Character:FindFirstChildOfClass("Humanoid")
-                                score = (hum and hum.Health or score) + (worldDist * 0.05)
+                                score = hum and hum.Health or distScore
                             elseif priority == "Looking At Me" then
                                 local plHRP = getHRP(pl.Character)
                                 if plHRP then
-                                    local toMe = myPos - plHRP.Position
-                                    if toMe.Magnitude > 1e-4 then
-                                        score = (1 - plHRP.CFrame.LookVector:Dot(toMe.Unit)) * 100 + worldDist * 0.1
-                                    end
+                                    local toMe = (myPos - plHRP.Position).Unit
+                                    score = 1 - plHRP.CFrame.LookVector:Dot(toMe)
                                 end
                             end
 
@@ -3824,19 +3824,21 @@ local AimbotCore = (function()
 
     local function resolveNPCTarget(lpHRP)
         if not lpHRP then return nil, nil, nil end
+        Camera = Workspace.CurrentCamera or Camera
+
         local aimCfg = getSettingsAim()
-        local maxRange = tonumber(aimCfg.MaxRange or Core.MaxRange) or 1000
+        local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
         local aimMode = aimCfg.Mode or Core.AimMode or "360"
         local fovCenter = Core.getFOVCenter()
         local fovRadius = Core.getFOVRadius()
-        local myPos = lpHRP.Position
-        local playerChar = LocalPlayer and LocalPlayer.Character
 
-        local closestPart, targetChar = nil, nil
-        local bestMetric = math.huge
+        local closestPart = nil
+        local shortestDist = math.huge
+        local targetChar = nil
+        local myPos = lpHRP.Position
 
         local function isAttackableEnemy(entity)
-            if not entity or not entity:IsA("Model") or entity == playerChar then return false end
+            if not entity or not entity:IsA("Model") then return false end
             if Players:GetPlayerFromCharacter(entity) then return false end
             if not isAlive(entity) then return false end
             if entity:FindFirstChildWhichIsA("Dialog") or entity:FindFirstChildWhichIsA("ClickDetector") then return false end
@@ -3849,6 +3851,41 @@ local AimbotCore = (function()
             return true
         end
 
+        local function checkEntity(entity)
+            if isAttackableEnemy(entity) then
+                local part = getEntityPart(entity)
+                if part then
+                    local worldDist = (part.Position - myPos).Magnitude
+                    if worldDist <= maxRange then
+                        if aimMode == "FOV" then
+                            local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                            if onScreen then
+                                local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+                                if screenDist <= fovRadius and screenDist < shortestDist then
+                                    shortestDist = screenDist
+                                    closestPart = part
+                                    targetChar = entity
+                                end
+                            end
+                        elseif aimMode == "180" then
+                            local dir = (part.Position - myPos).Unit
+                            if lpHRP.CFrame.LookVector:Dot(dir) >= 0 and worldDist < shortestDist then
+                                shortestDist = worldDist
+                                closestPart = part
+                                targetChar = entity
+                            end
+                        else
+                            if worldDist < shortestDist then
+                                shortestDist = worldDist
+                                closestPart = part
+                                targetChar = entity
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
         local folders = {
             Workspace:FindFirstChild("Enemies"),
             Workspace:FindFirstChild("Characters"),
@@ -3856,20 +3893,7 @@ local AimbotCore = (function()
         for _, f in ipairs(folders) do
             if f then
                 for _, child in ipairs(f:GetChildren()) do
-                    if isAttackableEnemy(child) then
-                        local part = getEntityPart(child)
-                        if part then
-                            local worldDist = (part.Position - myPos).Magnitude
-                            if worldDist <= maxRange then
-                                local allowed, metric = isWithinAimMode(part.Position, lpHRP, aimMode, fovCenter, fovRadius)
-                                if allowed and metric < bestMetric then
-                                    bestMetric = metric
-                                    closestPart = part
-                                    targetChar = child
-                                end
-                            end
-                        end
-                    end
+                    checkEntity(child)
                 end
             end
         end
@@ -3880,12 +3904,12 @@ local AimbotCore = (function()
         return nil, nil, nil
     end
 
+    local lastFaceTargetTick = 0
     function Core.faceTarget(targetPos)
-        if not Core.FaceTargetOnSkill or not isFiniteVector(targetPos) then return end
+        if not targetPos then return end
         local now = os.clock()
-        if (now - Core.LastFaceTargetTick) < 0.08 then return end
-        Core.LastFaceTargetTick = now
-
+        if (now - lastFaceTargetTick) < 0.1 then return end
+        lastFaceTargetTick = now
         pcall(function()
             local char = LocalPlayer and LocalPlayer.Character
             local hrp = char and getHRP(char)
@@ -3897,7 +3921,7 @@ local AimbotCore = (function()
 
             local look = diff.Unit
             if look.X == look.X and look.Z == look.Z then
-                hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.yAxis)
+                hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0))
             end
         end)
     end
@@ -3906,15 +3930,17 @@ local AimbotCore = (function()
         Core.CurrentSkillKey = key
         Core.LastSkillTime = os.clock()
 
-        local activePos = Core.CurrentTargetPosition or (Core.CurrentTargetPart and Core.CurrentTargetPart.Position)
-        if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and activePos then
-            if not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
-                task.spawn(function() Core.faceTarget(activePos) end)
+        if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+            local targetPart = Core.CurrentTargetPart
+            if targetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+                task.spawn(function() Core.faceTarget(targetPart.Position) end)
             end
         end
 
-        task.delay(1.2, function()
-            if Core.CurrentSkillKey == key and (os.clock() - Core.LastSkillTime) >= 1.15 then
+        task.spawn(function()
+            local capturedTime = Core.LastSkillTime
+            task.wait(1.5)
+            if Core.LastSkillTime == capturedTime and Core.CurrentSkillKey == key then
                 Core.CurrentSkillKey = nil
             end
         end)
@@ -3929,19 +3955,10 @@ local AimbotCore = (function()
         return nil
     end
 
-    local function getActiveAimPoint(target)
-        local activeKey = Core.CurrentSkillKey
-        if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-            return nil
-        end
-
-        local isSword = (Core.CurrentToolCategory == "Sword")
-        local candidate = isSword
-            and (Core.CurrentTargetRawPosition or (target and target.Position))
-            or (Core.CurrentTargetPosition or Core.CurrentTargetRawPosition or (target and target.Position))
-
-        if isFiniteVector(candidate) then
-            return candidate
+    local function getAimPoint(target)
+        local tp = Core.CurrentTargetPosition or Core.CurrentTargetRawPosition or (target and target.Position)
+        if tp and (tp.X == tp.X) then
+            return tp
         end
         return nil
     end
@@ -3954,11 +3971,11 @@ local AimbotCore = (function()
         if sName ~= "RemoteEvent" and sName ~= "CommE" and sName ~= "RemoteFunction" and sName ~= "CommF_" then
             return false
         end
-        local targetPos = getActiveAimPoint(Core.CurrentTargetPart)
+        local targetPos = getAimPoint(Core.CurrentTargetPart)
         if not targetPos then
             return false
         end
-        if method == "InvokeServer" and type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
+        if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
             args[2] = targetPos
             return true
         end
@@ -3976,7 +3993,7 @@ local AimbotCore = (function()
         Core.IsHooked = true
 
         local mouse = LocalPlayer and LocalPlayer:GetMouse()
-        if mouse then
+        if mouse and not _G.MMHub_MouseIndexHooked then
             local okHook, _ = pcall(function()
                 local oldIndex
                 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
@@ -3986,10 +4003,13 @@ local AimbotCore = (function()
                     if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
                         return oldIndex(self, key)
                     end
-                    local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.EtherealSilentAimTarget or _G.DarlingSilentAimTarget
-                    local active = Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill
-                    if active and target then
-                        local tp = getActiveAimPoint(target)
+                    local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+                        local activeKey = Core.CurrentSkillKey
+                        if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+                            return oldIndex(self, key)
+                        end
+                        local tp = getAimPoint(target)
                         if tp then
                             local cam = Camera or Workspace.CurrentCamera
                             local cp = cam and cam.CFrame.Position or Vector3.zero
@@ -4014,6 +4034,7 @@ local AimbotCore = (function()
                     end
                     return oldIndex(self, key)
                 end))
+                _G.MMHub_MouseIndexHooked = true
             end)
 
             if not okHook then
@@ -4028,10 +4049,13 @@ local AimbotCore = (function()
                         if k ~= "Hit" and k ~= "Target" and k ~= "UnitRay" and k ~= "Origin" and k ~= "Direction" then
                             return oldIndex(t, k)
                         end
-                        local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.EtherealSilentAimTarget or _G.DarlingSilentAimTarget
-                        local active = Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer or _G.G_SilentAimM1R or _G.G_SilentAimSkill
-                        if active and target then
-                            local tp = getActiveAimPoint(target)
+                        local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+                        if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+                            local activeKey = Core.CurrentSkillKey
+                            if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+                                return oldIndex(t, k)
+                            end
+                            local tp = getAimPoint(target)
                             if tp then
                                 local cam = Camera or Workspace.CurrentCamera
                                 local cp = cam and cam.CFrame.Position or Vector3.zero
@@ -4057,6 +4081,7 @@ local AimbotCore = (function()
                         return oldIndex(t, k)
                     end)
                     pcall(setreadonly, rawMt, true)
+                    _G.MMHub_MouseIndexHooked = true
                 end
             end
         end
@@ -4075,9 +4100,13 @@ local AimbotCore = (function()
                     rawset(mouseMod, "Hit", nil)
                     rawset(mouseMod, "Target", nil)
                     mmt.__index = function(self, key)
-                        local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.EtherealSilentAimTarget or _G.DarlingSilentAimTarget
+                        local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
                         if IsScriptRunning and (Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimSkill) and target then
-                            local tp = getActiveAimPoint(target)
+                            local activeKey = Core.CurrentSkillKey
+                            if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+                                return realStore[key] or rawget(self, key)
+                            end
+                            local tp = getAimPoint(target)
                             if tp then
                                 if key == "Hit" then return CFrame.new(tp) end
                                 if key == "Target" then return target end
@@ -4103,31 +4132,37 @@ local AimbotCore = (function()
             hookMouseModule()
         end)
 
+        if _G.MMHub_NamecallHooked then return end
+
         local okNamecall = false
         if hookmetamethod then
             local ok, _ = pcall(function()
                 local oldNamecall
                 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                    if not IsScriptRunning or (checkcaller and checkcaller()) then return oldNamecall(self, ...) end
+                    if not IsScriptRunning then return oldNamecall(self, ...) end
                     local method = getnamecallmethod()
                     local args = { ... }
 
                     if args[1] == "TAP" then
-                        Core.setCurrentSkillKey("TAP")
-                    else
-                        local skillKey = getSkillKeyFromArgs(args)
-                        if skillKey then
-                            Core.setCurrentSkillKey(skillKey)
-                        end
+                        return oldNamecall(self, ...)
                     end
 
-                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+                    local skillKey = getSkillKeyFromArgs(args)
+                    if skillKey then
+                        Core.setCurrentSkillKey(skillKey)
+                    end
+
+                    local activeKey = skillKey or Core.CurrentSkillKey
+                    local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
+
+                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
                         applyNamecallTarget(method, self, args)
                     end
 
                     return oldNamecall(self, unpack(args))
                 end))
                 okNamecall = true
+                _G.MMHub_NamecallHooked = true
             end)
         end
 
@@ -4138,20 +4173,23 @@ local AimbotCore = (function()
                 pcall(setreadonly, rawMt, false)
 
                 rawMt.__namecall = newcclosure(function(self, ...)
-                    if not IsScriptRunning or (checkcaller and checkcaller()) then return oldNamecall(self, ...) end
+                    if not IsScriptRunning then return oldNamecall(self, ...) end
                     local method = getnamecallmethod()
                     local args = { ... }
 
                     if args[1] == "TAP" then
-                        Core.setCurrentSkillKey("TAP")
-                    else
-                        local skillKey = getSkillKeyFromArgs(args)
-                        if skillKey then
-                            Core.setCurrentSkillKey(skillKey)
-                        end
+                        return oldNamecall(self, ...)
                     end
 
-                    if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+                    local skillKey = getSkillKeyFromArgs(args)
+                    if skillKey then
+                        Core.setCurrentSkillKey(skillKey)
+                    end
+
+                    local activeKey = skillKey or Core.CurrentSkillKey
+                    local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
+
+                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
                         applyNamecallTarget(method, self, args)
                     end
 
@@ -4159,19 +4197,23 @@ local AimbotCore = (function()
                 end)
 
                 pcall(setreadonly, rawMt, true)
+                _G.MMHub_NamecallHooked = true
             end
         end
     end
 
+    local lastTargetScanTick = 0
+    local TARGET_SCAN_INTERVAL = 0.08
+
     local function isCurrentTargetValid(targetPart, targetChar, lpHRP, maxRange)
-        if not targetPart or not targetPart.Parent or not targetChar or not targetChar.Parent or not lpHRP or not lpHRP.Parent then
+        if not targetPart or not targetPart.Parent or not targetChar or not targetChar.Parent then
             return false
         end
         local hum = targetChar:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health <= 0 then
             return false
         end
-        if (targetPart.Position - lpHRP.Position).Magnitude > (maxRange + 40) then
+        if (targetPart.Position - lpHRP.Position).Magnitude > (maxRange + 50) then
             return false
         end
         return true
@@ -4193,23 +4235,20 @@ local AimbotCore = (function()
             end
 
             local aimCfg = getSettingsAim()
-            local maxRange = tonumber(aimCfg.MaxRange or Core.MaxRange) or 1000
+            local maxRange = aimCfg.MaxRange or Core.MaxRange or 1000
             local now = os.clock()
 
             if Core.CurrentTargetPart and isCurrentTargetValid(Core.CurrentTargetPart, Core.CurrentTargetCharacter, lpHRP, maxRange) then
                 if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) then
-                    if (now - Core.LastTargetScanTick) < TARGET_SCAN_INTERVAL then
+                    if (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
                         Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
                         Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
-                        _G.EtherealSilentAimTarget = Core.CurrentTargetPart
-                        _G.DarlingSilentAimTarget = Core.CurrentTargetPart
-                        _G.currentSilentAimTarget = Core.CurrentTargetPart
                         return
                     end
                 end
             end
 
-            Core.LastTargetScanTick = now
+            lastTargetScanTick = now
             local targetPart, predictedPos, targetChar = nil, nil, nil
 
             if Core.PlayerAimEnabled then
@@ -4226,7 +4265,6 @@ local AimbotCore = (function()
             Core.CurrentTargetRawPosition = targetPart and targetPart.Position or nil
             Core.CurrentTargetPosition = predictedPos
             Core.CurrentTargetCharacter = targetChar
-            _G.EtherealSilentAimTarget = targetPart
             _G.DarlingSilentAimTarget = targetPart
             _G.currentSilentAimTarget = targetPart
         end)
@@ -4235,7 +4273,7 @@ local AimbotCore = (function()
     function Core.startLoop()
         if Core.RenderConnection then return end
         Core.installHooks()
-        Core.LastTargetScanTick = 0
+        lastTargetScanTick = 0
         Core.RenderConnection = RunService.RenderStepped:Connect(updateTargetCycle)
     end
 
@@ -4245,7 +4283,7 @@ local AimbotCore = (function()
             Core.RenderConnection:Disconnect()
             Core.RenderConnection = nil
         end
-        Core.LastTargetScanTick = 0
+        lastTargetScanTick = 0
         Core.CurrentTargetPart = nil
         Core.CurrentTargetRawPosition = nil
         Core.CurrentTargetPosition = nil
@@ -4255,7 +4293,6 @@ local AimbotCore = (function()
     local function setupCharacter(char)
         for _, c in ipairs(Core.CharConnections) do pcall(function() c:Disconnect() end) end
         Core.CharConnections = {}
-        Core.SmoothedVelocity = Vector3.zero
 
         local function checkTool(child)
             if child:IsA("Tool") then
@@ -4294,10 +4331,6 @@ local AimbotCore = (function()
                 [Enum.KeyCode.V] = "V",
                 [Enum.KeyCode.F] = "F",
             }
-            if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                Core.setCurrentSkillKey("TAP")
-                return
-            end
             if input and input.KeyCode then
                 local mapped = keyMap[input.KeyCode]
                 if mapped then Core.setCurrentSkillKey(mapped) end
@@ -4316,10 +4349,8 @@ local BlacklistModule = (function()
         if AimbotCore.BlacklistedKeys[category] then
             AimbotCore.BlacklistedKeys[category][key] = boolState
         end
-        if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Blacklist and _G.EtherealHub.Settings.Blacklist[category] then
-            _G.EtherealHub.Settings.Blacklist[category][key] = boolState
-        end
-        if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Blacklist and _G.MMHub.Settings.Blacklist[category] then
+        if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Blacklist then
+            _G.MMHub.Settings.Blacklist[category] = _G.MMHub.Settings.Blacklist[category] or {}
             _G.MMHub.Settings.Blacklist[category][key] = boolState
         end
     end
@@ -4329,6 +4360,9 @@ local BlacklistModule = (function()
     function Blacklist.reset()
         for _, keys in pairs(AimbotCore.BlacklistedKeys) do
             for k in pairs(keys) do keys[k] = false end
+        end
+        if _G.MMHub and _G.MMHub.Settings then
+            _G.MMHub.Settings.Blacklist = { Melee = {}, Sword = {}, Fruit = {}, Gun = {} }
         end
     end
     return Blacklist
@@ -4345,60 +4379,42 @@ local PlayerAimbotModule = (function()
         AimbotCore.PlayerAimEnabled = false
         if not AimbotCore.NPCAimEnabled and not AimbotCore.LockPlayer then
             _G.currentSilentAimTarget = nil
-            _G.EtherealSilentAimTarget = nil
             _G.DarlingSilentAimTarget = nil
         end
         AimbotCore.stopLoop()
     end
     function PlayerAimbot.setHitbox(part)
         if type(part) == "string" then
-            AimbotCore.TargetHitbox = part
-            AimbotCore.TargetPart = part
-            if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Aim then
-                _G.EtherealHub.Settings.Aim.TargetPart = part
-            end
-            if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim then
-                _G.MMHub.Settings.Aim.TargetPart = part
-            end
+            AimbotCore.syncAimSetting("TargetHitbox", part)
+            AimbotCore.syncAimSetting("TargetPart", part)
         end
     end
     function PlayerAimbot.setTeamCheck(state) AimbotCore.TeamCheck = (state == true) end
     function PlayerAimbot.setPriority(prio)
         if type(prio) == "string" then
-            AimbotCore.TargetPriority = prio
-            if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Aim then
-                _G.EtherealHub.Settings.Aim.Priority = prio
-            end
-            if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim then
-                _G.MMHub.Settings.Aim.Priority = prio
-            end
+            AimbotCore.syncAimSetting("TargetPriority", prio)
+            AimbotCore.syncAimSetting("Priority", prio)
         end
     end
     function PlayerAimbot.setAimMode(mode)
         if type(mode) == "string" then
-            AimbotCore.AimMode = mode
-            if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Aim then
-                _G.EtherealHub.Settings.Aim.Mode = mode
-            end
-            if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim then
-                _G.MMHub.Settings.Aim.Mode = mode
-            end
+            AimbotCore.syncAimSetting("AimMode", mode)
+            AimbotCore.syncAimSetting("Mode", mode)
         end
     end
     function PlayerAimbot.setMaxRange(range)
         if type(range) == "number" then
-            AimbotCore.MaxRange = range
-            if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Aim then
-                _G.EtherealHub.Settings.Aim.MaxRange = range
-            end
-            if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim then
-                _G.MMHub.Settings.Aim.MaxRange = range
-            end
+            AimbotCore.syncAimSetting("MaxRange", range)
         end
     end
     function PlayerAimbot.setPrediction(enabled, amount)
-        if enabled ~= nil then AimbotCore.PredictionEnabled = enabled end
-        if type(amount) == "number" then AimbotCore.PredictionAmount = amount end
+        if enabled ~= nil then
+            AimbotCore.syncAimSetting("PredictionEnabled", enabled == true)
+            AimbotCore.syncAimSetting("Prediction", enabled == true)
+        end
+        if type(amount) == "number" then
+            AimbotCore.syncAimSetting("PredictionAmount", amount)
+        end
     end
     return PlayerAimbot
 end)()
@@ -4414,20 +4430,13 @@ local NPCAimbotModule = (function()
         AimbotCore.NPCAimEnabled = false
         if not AimbotCore.PlayerAimEnabled and not AimbotCore.LockPlayer then
             _G.currentSilentAimTarget = nil
-            _G.EtherealSilentAimTarget = nil
             _G.DarlingSilentAimTarget = nil
         end
         AimbotCore.stopLoop()
     end
     function NPCAimbot.setMaxRange(range)
         if type(range) == "number" then
-            AimbotCore.MaxRange = range
-            if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Aim then
-                _G.EtherealHub.Settings.Aim.MaxRange = range
-            end
-            if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.Aim then
-                _G.MMHub.Settings.Aim.MaxRange = range
-            end
+            AimbotCore.syncAimSetting("MaxRange", range)
         end
     end
     return NPCAimbot
@@ -4486,7 +4495,7 @@ local FOVModule = (function()
         if not targetParent then return false end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "EtherealHub_FOV"
+        gui.Name = "MMHub_FOV"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = true
         gui.DisplayOrder = 1000000
@@ -4559,9 +4568,6 @@ local FOVModule = (function()
     function FOV.enable()
         isEnabled = true
         AimbotCore.FOV.Visible = true
-        if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.FOV then
-            _G.EtherealHub.Settings.FOV.Visible = true
-        end
         if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV then
             _G.MMHub.Settings.FOV.Visible = true
         end
@@ -4576,9 +4582,6 @@ local FOVModule = (function()
     function FOV.disable()
         isEnabled = false
         AimbotCore.FOV.Visible = false
-        if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.FOV then
-            _G.EtherealHub.Settings.FOV.Visible = false
-        end
         if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV then
             _G.MMHub.Settings.FOV.Visible = false
         end
@@ -4595,9 +4598,6 @@ local FOVModule = (function()
 
     function FOV.setMode(mode)
         currentMode = tostring(mode or "Center")
-        if _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.FOV then
-            _G.EtherealHub.Settings.FOV.Mode = currentMode
-        end
         if _G.MMHub and _G.MMHub.Settings and _G.MMHub.Settings.FOV then
             _G.MMHub.Settings.FOV.Mode = currentMode
         end
@@ -4633,7 +4633,7 @@ local TracersModule = (function()
     local function getOverlayGui()
         if overlayGui and overlayGui.Parent then return overlayGui end
         local gui = Instance.new("ScreenGui")
-        gui.Name = "EtherealHub_Tracers_Overlay"
+        gui.Name = "MMHub_Tracers_Overlay"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = true
         gui.DisplayOrder = 2147483647
@@ -4682,10 +4682,10 @@ local TracersModule = (function()
     local function createBeamTracer()
         if tracerBeam and tracerBeam.Parent then return end
         pcall(function()
-            local parentFolder = Workspace:FindFirstChild("EtherealHubVisuals")
+            local parentFolder = Workspace:FindFirstChild("MMHubVisuals")
             if not parentFolder then
                 parentFolder = Instance.new("Folder")
-                parentFolder.Name = "EtherealHubVisuals"
+                parentFolder.Name = "MMHubVisuals"
                 parentFolder.Parent = Workspace
             end
 
@@ -4889,14 +4889,14 @@ local ESPModule = (function()
 
     local function getOverlayGui()
         if OverlayGui and OverlayGui.Parent then return OverlayGui end
-        local existing = parentGui and parentGui:FindFirstChild("EtherealHub_PvPESPOverlay")
+        local existing = parentGui and parentGui:FindFirstChild("MMHub_PvPESPOverlay")
         if existing then
             OverlayGui = existing
             return OverlayGui
         end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "EtherealHub_PvPESPOverlay"
+        gui.Name = "MMHub_PvPESPOverlay"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = true
         gui.DisplayOrder = 2147480000
@@ -5026,7 +5026,7 @@ local ESPModule = (function()
         infoLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 
         local bbg = Instance.new("BillboardGui")
-        bbg.Name = "EtherealHubOverheadESP"
+        bbg.Name = "MMHubOverheadESP"
         bbg.Size = UDim2.new(0, 240, 0, 70)
         bbg.StudsOffset = Vector3.new(0, 3.2, 0)
         bbg.AlwaysOnTop = true
@@ -5118,7 +5118,7 @@ local ESPModule = (function()
                 if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
                 pcall(function()
                     local hl = Instance.new("Highlight")
-                    hl.Name = "EtherealHubChams"
+                    hl.Name = "MMHubChams"
                     hl.FillColor = ESP.ChamsColor
                     hl.FillTransparency = 0.4
                     hl.OutlineColor = Color3.fromRGB(255, 255, 255)
@@ -5353,10 +5353,8 @@ local function ResolveCustomAsset(relativePath, fallbackAssetId)
     if not exGetCustomAsset or not exIsFile then return fallbackAssetId end
     local candidatePaths = {
         relativePath,
-        "EtherealHub/" .. relativePath,
         "MMHub/" .. relativePath,
         "DarlingX/" .. relativePath,
-        "EtherealHub/assets/" .. relativePath:gsub("^assets/", ""),
         "MMHub/assets/" .. relativePath:gsub("^assets/", ""),
         "DarlingX/assets/" .. relativePath:gsub("^assets/", ""),
         "assets/" .. relativePath:gsub("^assets/", ""),
@@ -5412,15 +5410,16 @@ local function RequireModule(relPath)
     return nil
 end
 
-local HubTable = {
+_G.MMHub = {
     Settings = {
         Aim = {
             Priority = "Nearest",
             Mode = "360",
             MaxRange = 1000,
             TargetPart = "Head",
+            Hitbox = "Head",
             Prediction = true,
-            PredictionAmount = 0.13,
+            PredictionAmount = 0.12,
         },
         FOV = { Radius = 100, Mode = "Center", Color = Color3.fromRGB(255, 255, 255), Visible = false },
         Tracers = { Type = "Both", Origin = "Player", Color = Color3.fromRGB(255, 255, 255) },
@@ -5446,32 +5445,24 @@ local HubTable = {
     Require = function(_, path) return RequireModule(path) end,
     GetModule = function(path) return RequireModule(path) end,
 }
-
-_G.EtherealHub = HubTable
-_G.MMHub = HubTable
-_G.EtherealCombatCore = AimbotCore
 _G.MMHubCombatCore = AimbotCore
 _G.DarlingCombatCore = AimbotCore
 _G.DarlingMovementEngine = MovementEngine
 _G.DarlingMacroEngine = MacroEngine
-_G.EtherealHub_GetModule = RequireModule
 _G.DarlingX_GetModule = RequireModule
-_G.DarlingX = HubTable
-_G.DarlingHub = HubTable
+_G.DarlingX = _G.MMHub
+_G.DarlingHub = _G.MMHub
 
 if getgenv then
     pcall(function()
-        getgenv().EtherealHub = HubTable
-        getgenv().MMHub = HubTable
-        getgenv().EtherealCombatCore = AimbotCore
+        getgenv().MMHub = _G.MMHub
         getgenv().MMHubCombatCore = AimbotCore
         getgenv().DarlingCombatCore = AimbotCore
         getgenv().DarlingMovementEngine = MovementEngine
         getgenv().DarlingMacroEngine = MacroEngine
-        getgenv().EtherealHub_GetModule = RequireModule
         getgenv().DarlingX_GetModule = RequireModule
-        getgenv().DarlingX = HubTable
-        getgenv().DarlingHub = HubTable
+        getgenv().DarlingX = _G.MMHub
+        getgenv().DarlingHub = _G.MMHub
     end)
 end
 
@@ -5567,7 +5558,7 @@ end
 -- ============================================================
 local function playCinematicIntro(onFinish)
     local introGui = Instance.new("ScreenGui")
-    introGui.Name = "EtherealHub_IntroGui"
+    introGui.Name = "MMHub_IntroGui"
     introGui.DisplayOrder = 999999
     introGui.IgnoreGuiInset = true
     introGui.ResetOnSpawn = false
@@ -5658,7 +5649,7 @@ end)
 -- MODERN GLASS UI FRAMEWORK
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "EtherealHub_UI"
+ScreenGui.Name = "MMHub_UI"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.DisplayOrder = 10000
 ScreenGui.IgnoreGuiInset = true
@@ -5738,7 +5729,7 @@ end
 
 -- FPS & Ping Overlay
 local FPSPingOverlay = Instance.new("Frame", ScreenGui)
-FPSPingOverlay.Name = "EtherealHub_FPSPingOverlay"
+FPSPingOverlay.Name = "MMHub_FPSPingOverlay"
 FPSPingOverlay.Size = UDim2.fromOffset(156, 26)
 FPSPingOverlay.Position = UDim2.fromOffset(16, 56)
 FPSPingOverlay.BackgroundColor3 = Color3.fromRGB(14, 14, 24)
@@ -5765,11 +5756,10 @@ fpsLabel.Text = "FPS: -- | PING: --ms"
 
 local fpsPingConn = nil
 local function SetFPSPingVisible(state)
-    _G.EtherealHub_ShowFPS = (state == true)
     _G.MMHub_ShowFPS = (state == true)
-    FPSPingOverlay.Visible = _G.EtherealHub_ShowFPS
+    FPSPingOverlay.Visible = _G.MMHub_ShowFPS
 
-    if _G.EtherealHub_ShowFPS and not fpsPingConn then
+    if _G.MMHub_ShowFPS and not fpsPingConn then
         local lastUpdate = 0
         fpsPingConn = RunService.RenderStepped:Connect(function(dt)
             local now = os.clock()
@@ -5788,7 +5778,7 @@ local function SetFPSPingVisible(state)
             end
             fpsLabel.Text = string.format("FPS: %d | PING: %dms", fps, ping)
         end)
-    elseif not _G.EtherealHub_ShowFPS and fpsPingConn then
+    elseif not _G.MMHub_ShowFPS and fpsPingConn then
         pcall(function() fpsPingConn:Disconnect() end)
         fpsPingConn = nil
     end
@@ -5827,7 +5817,7 @@ floatStroke.Thickness = 1.2
 RegisterThemeStroke(floatStroke)
 
 Main = Instance.new("Frame", ScreenGui)
-Main.Name = "EtherealHub_MainWindow"
+Main.Name = "MMHub_MainWindow"
 Main.Visible = false
 Main.Size = UDim2.fromOffset(0, 0)
 Main.Position = UDim2.fromScale(0.5, 0.5)
@@ -6358,985 +6348,981 @@ local function SelectTabById(targetId)
                 TweenService:Create(dbtn.btn, TweenInfo.new(0.16), { BackgroundColor3 = CurrentAccent, BackgroundTransparency = 0.72 }):Play()
                 TweenService:Create(dbtn.stroke, TweenInfo.new(0.16), { Color = CurrentAccent, Thickness = 1.2 }):Play()
                 TweenService:Create(dbtn.pill, TweenInfo.new(0.16), { BackgroundTransparency = 0 }):Play()
-                dbtn.label.TextColor3 = Color3.fromRGB(255, 255, 255)
+                TweenService:Create(dbtn.icon, TweenInfo.new(0.16), { ImageColor3 = CurrentAccent }):Play()
+                TweenService:Create(dbtn.label, TweenInfo.new(0.16), { TextColor3 = Color3.fromRGB(255, 255, 255) }):Play()
             else
-                TweenService:Create(dbtn.btn, TweenInfo.new(0.16), { BackgroundColor3 = Color3.fromRGB(22, 22, 36), BackgroundTransparency = 0.5 }):Play()
-                TweenService:Create(dbtn.stroke, TweenInfo.new(0.16), { Color = Color3.fromRGB(60, 60, 88), Thickness = 1 }):Play()
+                TweenService:Create(dbtn.btn, TweenInfo.new(0.16), { BackgroundColor3 = Color3.fromRGB(22, 22, 36), BackgroundTransparency = 0.55 }):Play()
+                TweenService:Create(dbtn.stroke, TweenInfo.new(0.16), { Color = Color3.fromRGB(52, 50, 76), Thickness = 0.8 }):Play()
                 TweenService:Create(dbtn.pill, TweenInfo.new(0.16), { BackgroundTransparency = 1 }):Play()
-                dbtn.label.TextColor3 = Color3.fromRGB(165, 165, 195)
+                TweenService:Create(dbtn.icon, TweenInfo.new(0.16), { ImageColor3 = Color3.fromRGB(200, 198, 226) }):Play()
+                TweenService:Create(dbtn.label, TweenInfo.new(0.16), { TextColor3 = Color3.fromRGB(235, 234, 250) }):Play()
             end
         end
     end
 end
 
-local function CreateTab(name, tabId)
-    local id = tabId or name
-    TabOrderCounter = TabOrderCounter + 1
-
-    local btn = Instance.new("TextButton", BottomDock)
-    btn.Name = id .. "DockBtn"
-    btn.Size = UDim2.new(1, 0, 0, 27)
-    btn.BackgroundColor3 = Color3.fromRGB(22, 22, 36)
-    btn.BackgroundTransparency = 0.5
-    btn.Text = ""
-    btn.AutoButtonColor = false
-    btn.Active = true
-    btn.ZIndex = 16
-    btn.LayoutOrder = TabOrderCounter
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
-
-    local pill = Instance.new("Frame", btn)
-    pill.Name = "ActivePill"
-    pill.Size = UDim2.new(0, 3, 0, 14)
-    pill.Position = UDim2.new(0, 2, 0.5, -7)
-    pill.BackgroundColor3 = CurrentAccent
-    pill.BackgroundTransparency = 1
-    pill.BorderSizePixel = 0
-    pill.ZIndex = 18
-    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
-    RegisterThemeFill(pill)
-
-    local iconImg = Instance.new("ImageLabel", btn)
-    iconImg.Name = "TabIcon"
-    iconImg.Size = UDim2.fromOffset(13, 13)
-    iconImg.Position = UDim2.new(0, 9, 0.5, -6.5)
-    iconImg.BackgroundTransparency = 1
-    iconImg.ImageColor3 = Color3.fromRGB(235, 235, 255)
-    iconImg.ScaleType = Enum.ScaleType.Fit
-    iconImg.ZIndex = 17
-    ApplyTabIcon(iconImg, id)
-
-    local lbl = Instance.new("TextLabel", btn)
-    lbl.Name = "TabLabel"
-    lbl.Size = UDim2.new(1, -26, 1, 0)
-    lbl.Position = UDim2.new(0, 25, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = name
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 9.5
-    lbl.TextColor3 = Color3.fromRGB(165, 165, 195)
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 17
-
-    local str = Instance.new("UIStroke", btn)
-    str.Color = Color3.fromRGB(60, 60, 88)
-    str.Thickness = 1
-
+local function BuildTabEntity(tabId, tabName, orderIndex)
     local page = Instance.new("ScrollingFrame", PageContainer)
-    page.Name = id .. "Page"
+    page.Name = tabId .. "Page"
     page.Size = UDim2.fromScale(1, 1)
     page.BackgroundTransparency = 1
-    page.ScrollBarThickness = 2
+    page.ScrollBarThickness = 4
     page.ScrollBarImageColor3 = CurrentAccent
-    page.CanvasSize = UDim2.new(0, 0, 0, TAB_MIN_CANVAS[id] or 600)
-    page.Visible = false
-    page.ZIndex = 12
+    page.ScrollBarImageTransparency = 0.25
+    page.AutomaticCanvasSize = Enum.AutomaticSize.None
+    page.CanvasSize = UDim2.new(0, 0, 0, TAB_MIN_CANVAS[tabId] or 600)
+    page.ClipsDescendants = true
     page.Active = true
-    RegisterThemeFill(page)
+    page.Visible = false
+    page.ZIndex = 10
 
-    local pagePad = Instance.new("UIPadding", page)
-    pagePad.PaddingTop = UDim.new(0, 4)
-    pagePad.PaddingBottom = UDim.new(0, 14)
-    pagePad.PaddingLeft = UDim.new(0, 2)
-    pagePad.PaddingRight = UDim.new(0, 5)
-
-    local pageList = Instance.new("UIListLayout", page)
-    pageList.Padding = UDim.new(0, 6)
-    pageList.SortOrder = Enum.SortOrder.LayoutOrder
-
-    pageList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    local pList = Instance.new("UIListLayout", page)
+    pList.SortOrder = Enum.SortOrder.LayoutOrder
+    pList.Padding = UDim.new(0, 6)
+    Instance.new("UIPadding", page).PaddingRight = UDim.new(0, 4)
+    pList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
         UpdatePageCanvas(page)
     end)
 
-    Pages[id] = page
-    DockButtons[id] = { btn = btn, stroke = str, pill = pill, label = lbl }
-    ConnectButton(btn, function() SelectTabById(id) end)
+    local dbtn = Instance.new("TextButton", BottomDock)
+    dbtn.Name = "Dock_" .. tabId
+    dbtn.LayoutOrder = orderIndex
+    dbtn.Size = UDim2.new(1, 0, 0, 24)
+    dbtn.BackgroundColor3 = Color3.fromRGB(22, 22, 36)
+    dbtn.BackgroundTransparency = 0.55
+    dbtn.BorderSizePixel = 0
+    dbtn.Text = ""
+    dbtn.AutoButtonColor = false
+    dbtn.Active = true
+    dbtn.Selectable = true
+    dbtn.ZIndex = 16
+    Instance.new("UICorner", dbtn).CornerRadius = UDim.new(0, 7)
 
+    local dStroke = Instance.new("UIStroke", dbtn)
+    dStroke.Color = Color3.fromRGB(52, 50, 76)
+    dStroke.Thickness = 0.8
+    dStroke.Transparency = 0.35
+
+    local pill = Instance.new("Frame", dbtn)
+    pill.Name = "ActivePill"
+    pill.Size = UDim2.new(0, 2.5, 0, 14)
+    pill.Position = UDim2.new(0, 3, 0.5, -7)
+    pill.BackgroundColor3 = CurrentAccent
+    pill.BackgroundTransparency = 1
+    pill.BorderSizePixel = 0
+    pill.ZIndex = 17
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+    RegisterThemeFill(pill)
+
+    local icon = Instance.new("ImageLabel", dbtn)
+    icon.Name = "Icon"
+    icon.Size = UDim2.fromOffset(12, 12)
+    icon.Position = UDim2.new(0, 9, 0.5, -6)
+    icon.BackgroundTransparency = 1
+    icon.ImageColor3 = Color3.fromRGB(200, 198, 226)
+    icon.ScaleType = Enum.ScaleType.Fit
+    icon.ZIndex = 17
+    ApplyTabIcon(icon, tabId)
+
+    local lbl = Instance.new("TextLabel", dbtn)
+    lbl.Name = "Label"
+    lbl.Size = UDim2.new(1, -26, 1, 0)
+    lbl.Position = UDim2.new(0, 24, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = tabName
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 9.5
+    lbl.TextColor3 = Color3.fromRGB(235, 234, 250)
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
+    lbl.ZIndex = 17
+
+    DockButtons[tabId] = { btn = dbtn, stroke = dStroke, pill = pill, icon = icon, label = lbl, id = tabId }
+    ConnectButton(dbtn, function() SelectTabById(tabId) end)
+    Pages[tabId] = page
     return page
 end
 
-local function CreateCard(parent, title)
+local function createTab(name)
+    TabOrderCounter = TabOrderCounter + 1
+    for _, t in ipairs(TABS_MANIFEST) do
+        if t.name:lower() == name:lower() or t.id:lower() == name:lower() then
+            return Pages[t.id]
+        end
+    end
+    return BuildTabEntity(name, name, TabOrderCounter)
+end
+
+for idx, tabMeta in ipairs(TABS_MANIFEST) do
+    TabOrderCounter = idx
+    BuildTabEntity(tabMeta.id, tabMeta.name, idx)
+end
+
+-- ============================================================
+-- CONFIG REGISTRY & AUTO SAVE / AUTO LOAD SYSTEM
+-- ============================================================
+local CONFIG_FOLDER = "MMHub"
+local CONFIG_FILE = CONFIG_FOLDER .. "/autosave_config.json"
+local ConfigRegistry = {}
+local AutoSaveEnabled = true
+local AutoLoadEnabled = true
+local lastAutoSaveTick = 0
+
+local function EnsureConfigFolder()
+    if exIsFolder and exMakeFolder then
+        pcall(function()
+            if not exIsFolder(CONFIG_FOLDER) then exMakeFolder(CONFIG_FOLDER) end
+        end)
+    end
+end
+
+local function GatherCurrentConfig()
+    local data = {
+        Theme = CurrentThemeName,
+        Font = CurrentFontName,
+        WallpaperIndex = currentBgIdx,
+        LiveWallpaperMode = LiveWallpaperMode,
+        LiveWallpaperSpeed = LiveWallpaperSpeed,
+        RainEnabled = RainEnabled,
+        AutoSaveEnabled = AutoSaveEnabled,
+        AutoLoadEnabled = AutoLoadEnabled,
+        Controls = {},
+        Macro = {
+            ActiveSlot = MacroEngine.ActiveSlot,
+            Loop = MacroEngine.Loop == true,
+            Slots = {},
+        }
+    }
+    for key, entry in pairs(ConfigRegistry) do
+        if entry.get then
+            local ok, val = pcall(entry.get)
+            if ok and val ~= nil then data.Controls[key] = val end
+        end
+    end
+    for s = 1, 5 do
+        local slot = MacroEngine.Slots[s]
+        if slot then
+            local sBlocks = {}
+            for b = 1, (MacroEngine.MaxBlocks or 10) do
+                local blk = slot.Blocks[b]
+                if blk then
+                    sBlocks[b] = {
+                        Enabled = blk.Enabled == true,
+                        Weapon = blk.Weapon or "Melee",
+                        Skill = blk.Skill or "Z",
+                        Mode = blk.Mode or "Tap",
+                        Hold = tonumber(blk.Hold) or 0.05,
+                        Delay = tonumber(blk.Delay) or 0.20,
+                        Jumps = tonumber(blk.Jumps) or 0,
+                    }
+                end
+            end
+            data.Macro.Slots[s] = { Name = slot.Name or ("Combo " .. s), Blocks = sBlocks }
+        end
+    end
+    return data
+end
+
+local function ApplyConfigData(data, silent)
+    if type(data) ~= "table" then return false end
+    suspendSave = true
+    local prevAutoSave = AutoSaveEnabled
+    AutoSaveEnabled = false
+
+    pcall(function()
+        if type(data.Font) == "string" and Enum.Font[data.Font] then ApplyFont(data.Font) end
+        if type(data.Theme) == "string" and THEMES[data.Theme] then
+            CurrentThemeName = data.Theme
+            IsRainbowTheme = (data.Theme == "Rainbow")
+            if not IsRainbowTheme then
+                CurrentAccent = THEMES[data.Theme]
+                UpdateThemeColors()
+            end
+        end
+        if type(data.LiveWallpaperMode) == "string" then LiveWallpaperMode = data.LiveWallpaperMode end
+        if type(data.LiveWallpaperSpeed) == "number" then LiveWallpaperSpeed = math.clamp(data.LiveWallpaperSpeed, 0.2, 3.0) end
+        if type(data.RainEnabled) == "boolean" then
+            RainEnabled = data.RainEnabled
+            if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+        end
+        if type(data.WallpaperIndex) == "number" and WALLPAPERS[data.WallpaperIndex] then
+            currentBgIdx = data.WallpaperIndex
+            if ApplyWallpaperByIndex then ApplyWallpaperByIndex(currentBgIdx, true) end
+        end
+        if type(data.AutoSaveEnabled) == "boolean" then AutoSaveEnabled = data.AutoSaveEnabled end
+        if type(data.AutoLoadEnabled) == "boolean" then AutoLoadEnabled = data.AutoLoadEnabled end
+
+        if type(data.Macro) == "table" then
+            if type(data.Macro.Slots) == "table" then
+                for s = 1, 5 do
+                    local savedSlot = data.Macro.Slots[s]
+                    if type(savedSlot) == "table" then
+                        MacroEngine.Slots[s] = MacroEngine.Slots[s] or { Name = "Combo " .. s, Blocks = {} }
+                        if type(savedSlot.Name) == "string" then MacroEngine.Slots[s].Name = savedSlot.Name end
+                        if type(savedSlot.Blocks) == "table" then
+                            for b = 1, (MacroEngine.MaxBlocks or 10) do
+                                local sb = savedSlot.Blocks[b]
+                                if type(sb) == "table" then
+                                    MacroEngine.Slots[s].Blocks[b] = {
+                                        Enabled = sb.Enabled == true,
+                                        Weapon = tostring(sb.Weapon or "Melee"),
+                                        Skill = tostring(sb.Skill or "Z"),
+                                        Mode = (sb.Mode == "Hold") and "Hold" or "Tap",
+                                        Hold = tonumber(sb.Hold) or 0.05,
+                                        Delay = tonumber(sb.Delay) or 0.20,
+                                        Jumps = tonumber(sb.Jumps) or 0,
+                                    }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if type(data.Macro.ActiveSlot) == "number" then
+                MacroEngine.ActiveSlot = math.clamp(data.Macro.ActiveSlot, 1, 5)
+                MacroEngine.Blocks = MacroEngine.Slots[MacroEngine.ActiveSlot].Blocks
+            end
+            if type(data.Macro.Loop) == "boolean" then
+                MacroEngine.Loop = data.Macro.Loop
+                MacroEngine.LoopMode = data.Macro.Loop
+            end
+        end
+
+        if type(data.Controls) == "table" then
+            for key, val in pairs(data.Controls) do
+                local entry = ConfigRegistry[key]
+                if entry and entry.set then pcall(entry.set, val) end
+            end
+        end
+    end)
+
+    AutoSaveEnabled = prevAutoSave
+    suspendSave = false
+    if not silent and Notify then Notify("Config", "Configuration loaded.", 2, true) end
+    return true
+end
+
+local function SaveConfigToDisk(silent)
+    if not exWriteFile then
+        if not silent and Notify then Notify("Auto Save", "Executor file API unavailable.", 2.5, true) end
+        return false
+    end
+    EnsureConfigFolder()
+    local okEncode, jsonStr = pcall(function() return HttpService:JSONEncode(GatherCurrentConfig()) end)
+    if not okEncode or not jsonStr then return false end
+    local okWrite = pcall(exWriteFile, CONFIG_FILE, jsonStr)
+    if okWrite then
+        if not silent and Notify then Notify("Auto Save", "Saved to workspace/" .. CONFIG_FILE, 2, true) end
+        return true
+    end
+    return false
+end
+
+local function LoadConfigFromDisk(silent)
+    if not exIsFile or not exReadFile then return false end
+    local okExists, exists = pcall(exIsFile, CONFIG_FILE)
+    if not okExists or not exists then return false end
+    local okRead, raw = pcall(exReadFile, CONFIG_FILE)
+    if not okRead or type(raw) ~= "string" or #raw < 2 then return false end
+    local okDecode, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not okDecode or type(decoded) ~= "table" then return false end
+    return ApplyConfigData(decoded, silent)
+end
+
+TriggerAutoSave = function(force)
+    if suspendSave or not IsScriptRunning or not AutoSaveEnabled then return end
+    local now = os.clock()
+    if not force and (now - lastAutoSaveTick) < 1.0 then return end
+    lastAutoSaveTick = now
+    task.spawn(function() SaveConfigToDisk(true) end)
+end
+
+-- ============================================================
+-- UI ELEMENT BUILDERS
+-- ============================================================
+local function createCard(parent, titleText)
     local card = Instance.new("Frame", parent)
-    card.Name = title .. "Card"
-    card.Size = UDim2.new(1, 0, 0, 42)
+    card.Name = (titleText or "Card"):gsub("%W+", "_") .. "_Card"
+    card.Size = UDim2.new(1, 0, 0, 56)
     card.BackgroundColor3 = Color3.fromRGB(16, 16, 28)
     card.BackgroundTransparency = 0.42
     card.BorderSizePixel = 0
-    card.ZIndex = 13
-    card.Active = true
+    card.ZIndex = 11
     Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
     table.insert(GlassFrames, card)
 
-    local cStroke = Instance.new("UIStroke", card)
-    cStroke.Color = Color3.fromRGB(80, 80, 110)
-    cStroke.Thickness = 0.9
-    cStroke.Transparency = 0.45
+    local stroke = Instance.new("UIStroke", card)
+    stroke.Color = CurrentAccent
+    stroke.Thickness = 0.9
+    stroke.Transparency = 0.55
+    RegisterThemeStroke(stroke)
 
-    local cPad = Instance.new("UIPadding", card)
-    cPad.PaddingTop = UDim.new(0, 8)
-    cPad.PaddingBottom = UDim.new(0, 8)
-    cPad.PaddingLeft = UDim.new(0, 9)
-    cPad.PaddingRight = UDim.new(0, 9)
+    local pad = Instance.new("UIPadding", card)
+    pad.PaddingTop = UDim.new(0, 7)
+    pad.PaddingBottom = UDim.new(0, 7)
+    pad.PaddingLeft = UDim.new(0, 9)
+    pad.PaddingRight = UDim.new(0, 9)
 
-    local layout = Instance.new("UIListLayout", card)
-    layout.Padding = UDim.new(0, 5)
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    local list = Instance.new("UIListLayout", card)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Padding = UDim.new(0, 5)
 
     local lbl = Instance.new("TextLabel", card)
-    lbl.Size = UDim2.new(1, 0, 0, 15)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = string.upper(title)
-    lbl.TextColor3 = CurrentAccent
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 9.5
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 14
+    lbl.Name = "CardTitle"
     lbl.LayoutOrder = 0
+    lbl.Size = UDim2.new(1, 0, 0, 16)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = titleText
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 10.5
+    lbl.TextColor3 = CurrentAccent
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 12
     RegisterThemeText(lbl)
 
-    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        UpdateCardGeometry(card)
+    local function recompute() UpdateCardGeometry(card) end
+    list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(recompute)
+    card.ChildAdded:Connect(function(ch)
+        if ch:IsA("GuiObject") then task.defer(recompute) end
     end)
-    task.defer(function()
-        UpdateCardGeometry(card)
+    card.ChildRemoved:Connect(function(ch)
+        if ch:IsA("GuiObject") then task.defer(recompute) end
     end)
-
+    task.defer(recompute)
     return card
 end
 
-local ConfigRegistry = {}
-
-local function CreateToggle(parent, text, default, callback, saveKey)
+local function createToggle(parent, text, default, callback, saveKey)
+    local state = (default == true)
     local row = Instance.new("Frame", parent)
     row.Size = UDim2.new(1, 0, 0, 26)
     row.BackgroundTransparency = 1
-    row.ZIndex = 14
-    row.Active = true
+    row.ZIndex = 12
 
     local lbl = Instance.new("TextLabel", row)
     lbl.Size = UDim2.new(1, -46, 1, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = text
-    lbl.TextColor3 = Color3.fromRGB(235, 235, 248)
     lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 10.5
+    lbl.TextSize = 10
+    lbl.TextColor3 = Color3.fromRGB(235, 235, 248)
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextTruncate = Enum.TextTruncate.AtEnd
-    lbl.ZIndex = 14
-
-    local state = (default == true)
+    lbl.ZIndex = 12
 
     local pill = Instance.new("TextButton", row)
-    pill.Size = UDim2.fromOffset(38, 19)
-    pill.Position = UDim2.new(1, -38, 0.5, -9.5)
-    pill.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(36, 36, 54)
-    pill.BackgroundTransparency = 0.15
+    pill.Size = UDim2.fromOffset(38, 18)
+    pill.Position = UDim2.new(1, -38, 0.5, -9)
+    pill.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(30, 28, 42)
     pill.Text = ""
     pill.AutoButtonColor = false
     pill.Active = true
-    pill.ZIndex = 15
+    pill.ZIndex = 13
     Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
     local knob = Instance.new("Frame", pill)
-    knob.Size = UDim2.fromOffset(15, 15)
-    knob.Position = state and UDim2.new(1, -17, 0.5, -7.5) or UDim2.new(0, 2, 0.5, -7.5)
+    knob.Size = UDim2.fromOffset(14, 14)
+    knob.Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
     knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     knob.BorderSizePixel = 0
-    knob.ZIndex = 16
+    knob.ZIndex = 14
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-    local function applyVisual(s)
-        state = (s == true)
-        TweenService:Create(pill, TweenInfo.new(0.16), {
-            BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(36, 36, 54)
+    local function setToggleState(v, runCb)
+        state = (v == true)
+        SetActiveToggle(pill, state)
+        TweenService:Create(knob, TweenInfo.new(0.14), {
+            Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
         }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.16), {
-            Position = state and UDim2.new(1, -17, 0.5, -7.5) or UDim2.new(0, 2, 0.5, -7.5)
-        }):Play()
+        if runCb and callback then task.spawn(callback, state) end
+        if TriggerAutoSave then TriggerAutoSave() end
     end
 
-    local function setState(s, skipSave)
-        applyVisual(s)
-        if callback then task.spawn(function() pcall(callback, state) end) end
-        if not skipSave and TriggerAutoSave then TriggerAutoSave() end
-    end
-
-    ConnectButton(pill, function()
-        setState(not state, false)
-    end)
-
+    if state then ActiveToggles[pill] = true end
+    ConnectButton(pill, function() setToggleState(not state, true) end)
     if saveKey then
         ConfigRegistry[saveKey] = {
-            kind = "toggle",
-            set = function(val) setState(val == true, true) end,
             get = function() return state end,
+            set = function(v) setToggleState(v == true, true) end,
         }
     end
-
-    if state and callback then
-        task.defer(function() pcall(callback, true) end)
-    end
-
-    return {
-        set = function(val) setState(val == true, false) end,
-        get = function() return state end,
-        row = row,
-    }
+    return row, setToggleState
 end
 
-local function CreateButton(parent, text, callback)
+local function createButton(parent, text, callback)
     local btn = Instance.new("TextButton", parent)
-    btn.Size = UDim2.new(1, 0, 0, 26)
-    btn.BackgroundColor3 = Color3.fromRGB(26, 26, 42)
+    btn.Size = UDim2.new(1, 0, 0, 25)
+    btn.BackgroundColor3 = Color3.fromRGB(24, 24, 40)
     btn.BackgroundTransparency = 0.25
     btn.Text = text
-    btn.TextColor3 = Color3.fromRGB(240, 240, 255)
     btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 10.5
+    btn.TextSize = 9.5
+    btn.TextColor3 = Color3.fromRGB(245, 245, 255)
     btn.AutoButtonColor = false
     btn.Active = true
-    btn.ZIndex = 15
+    btn.ZIndex = 13
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-    local s = Instance.new("UIStroke", btn)
-    s.Color = CurrentAccent
-    s.Thickness = 0.9
-    s.Transparency = 0.55
-    RegisterThemeStroke(s)
-
+    local stroke = Instance.new("UIStroke", btn)
+    stroke.Color = CurrentAccent
+    stroke.Thickness = 0.85
+    stroke.Transparency = 0.45
+    RegisterThemeStroke(stroke)
     ConnectButton(btn, callback)
     return btn
 end
 
-local function CreateSlider(parent, text, minVal, maxVal, defaultVal, callback, saveKey)
-    local container = Instance.new("Frame", parent)
-    container.Size = UDim2.new(1, 0, 0, 34)
-    container.BackgroundTransparency = 1
-    container.ZIndex = 14
-    container.Active = true
+local function createSlider(parent, labelText, minVal, maxVal, defaultVal, step, callback, saveKey)
+    step = step or 1
+    local val = math.clamp(tonumber(defaultVal) or minVal, minVal, maxVal)
+    local frame = Instance.new("Frame", parent)
+    frame.Size = UDim2.new(1, 0, 0, 34)
+    frame.BackgroundTransparency = 1
+    frame.ZIndex = 12
 
-    local lbl = Instance.new("TextLabel", container)
-    lbl.Size = UDim2.new(0.68, 0, 0, 15)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.TextColor3 = Color3.fromRGB(220, 220, 240)
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 10
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 14
+    local top = Instance.new("TextLabel", frame)
+    top.Size = UDim2.new(1, 0, 0, 14)
+    top.BackgroundTransparency = 1
+    top.Text = labelText .. ": " .. tostring(val)
+    top.Font = Enum.Font.Gotham
+    top.TextSize = 9.5
+    top.TextColor3 = Color3.fromRGB(225, 225, 242)
+    top.TextXAlignment = Enum.TextXAlignment.Left
+    top.ZIndex = 12
 
-    local valBox = Instance.new("TextBox", container)
-    valBox.Size = UDim2.new(0.3, 0, 0, 16)
-    valBox.Position = UDim2.new(0.7, 0, 0, 0)
-    valBox.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
-    valBox.BackgroundTransparency = 0.25
-    valBox.Text = tostring(defaultVal)
-    valBox.TextColor3 = CurrentAccent
-    valBox.Font = Enum.Font.GothamBold
-    valBox.TextSize = 10
-    valBox.ClearTextOnFocus = false
-    valBox.ZIndex = 15
-    Instance.new("UICorner", valBox).CornerRadius = UDim.new(0, 5)
-    RegisterThemeText(valBox)
-
-    local track = Instance.new("TextButton", container)
-    track.Size = UDim2.new(1, 0, 0, 10)
-    track.Position = UDim2.new(0, 0, 0, 20)
-    track.BackgroundColor3 = Color3.fromRGB(32, 32, 48)
-    track.BackgroundTransparency = 0.2
-    track.Text = ""
-    track.AutoButtonColor = false
-    track.Active = true
-    track.ZIndex = 15
+    local track = Instance.new("Frame", frame)
+    track.Size = UDim2.new(1, 0, 0, 8)
+    track.Position = UDim2.new(0, 0, 0, 18)
+    track.BackgroundColor3 = Color3.fromRGB(28, 28, 44)
+    track.BorderSizePixel = 0
+    track.ZIndex = 12
     Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
 
     local fill = Instance.new("Frame", track)
-    fill.Size = UDim2.new(0.5, 0, 1, 0)
+    local initPct = math.clamp((val - minVal) / math.max(maxVal - minVal, 0.0001), 0, 1)
+    fill.Size = UDim2.new(initPct, 0, 1, 0)
     fill.BackgroundColor3 = CurrentAccent
     fill.BorderSizePixel = 0
-    fill.ZIndex = 16
+    fill.ZIndex = 13
     Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
     RegisterThemeFill(fill)
 
-    local currentVal = tonumber(defaultVal) or minVal
-    local function setValue(v, skipSave)
-        local num = tonumber(v) or currentVal
-        num = math.clamp(num, minVal, maxVal)
-        if maxVal - minVal >= 10 and math.abs(num - math.floor(num + 0.5)) < 0.01 then
-            num = math.floor(num + 0.5)
-        else
-            num = math.floor(num * 100 + 0.5) / 100
-        end
-        currentVal = num
-        local pct = math.clamp((num - minVal) / math.max(maxVal - minVal, 1e-6), 0, 1)
+    local function setSliderVal(newVal, runCb)
+        local snapped = math.floor((tonumber(newVal) or minVal) / step + 0.5) * step
+        if step >= 1 then snapped = math.floor(snapped) else snapped = tonumber(string.format("%.2f", snapped)) end
+        val = math.clamp(snapped, minVal, maxVal)
+        local pct = math.clamp((val - minVal) / math.max(maxVal - minVal, 0.0001), 0, 1)
         fill.Size = UDim2.new(pct, 0, 1, 0)
-        valBox.Text = tostring(num)
-        if callback then pcall(callback, num) end
-        if not skipSave and TriggerAutoSave then TriggerAutoSave() end
+        top.Text = labelText .. ": " .. tostring(val)
+        if runCb and callback then task.spawn(callback, val) end
+        if TriggerAutoSave then TriggerAutoSave() end
     end
-
-    setValue(currentVal, true)
 
     local sliding = false
-    local function updateFromX(posX)
-        local absX = track.AbsolutePosition.X
-        local absW = math.max(track.AbsoluteSize.X, 1)
-        local pct = math.clamp((posX - absX) / absW, 0, 1)
-        setValue(minVal + (maxVal - minVal) * pct, false)
+    local function updateFromInput(input)
+        local relX = math.clamp((input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+        setSliderVal(minVal + relX * (maxVal - minVal), true)
     end
 
-    track.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             sliding = true
-            updateFromX(inp.Position.X)
+            updateFromInput(input)
         end
     end)
-    trackConn(UserInputService.InputChanged:Connect(function(inp)
-        if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            updateFromX(inp.Position.X)
+    trackConn(UserInputService.InputChanged:Connect(function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateFromInput(input)
         end
     end))
-    trackConn(UserInputService.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+    trackConn(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             sliding = false
         end
     end))
 
-    valBox.FocusLost:Connect(function()
-        local parsed = tonumber(valBox.Text)
-        if parsed then
-            setValue(parsed, false)
-        else
-            valBox.Text = tostring(currentVal)
-        end
-    end)
-
     if saveKey then
         ConfigRegistry[saveKey] = {
-            kind = "slider",
-            set = function(val) setValue(val, true) end,
-            get = function() return currentVal end,
+            get = function() return val end,
+            set = function(v) setSliderVal(v, true) end,
         }
     end
-
-    return { set = function(v) setValue(v, false) end, get = function() return currentVal end }
+    return frame, setSliderVal
 end
 
-local function CreateDropdown(parent, text, options, defaultVal, callback, saveKey)
-    local row = Instance.new("Frame", parent)
-    row.Size = UDim2.new(1, 0, 0, 26)
-    row.BackgroundTransparency = 1
-    row.ZIndex = 14
-    row.Active = true
-
-    local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(0.45, 0, 1, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.TextColor3 = Color3.fromRGB(220, 220, 240)
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 10
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 14
-
+local function createDropdown(parent, labelText, options, defaultVal, callback, saveKey)
+    options = options or {}
+    local selected = defaultVal or options[1] or "None"
     local idx = 1
-    for i, opt in ipairs(options) do
-        if tostring(opt) == tostring(defaultVal) then idx = i break end
-    end
+    for i, opt in ipairs(options) do if opt == selected then idx = i break end end
 
-    local btn = Instance.new("TextButton", row)
-    btn.Size = UDim2.new(0.53, 0, 0, 22)
-    btn.Position = UDim2.new(0.47, 0, 0.5, -11)
-    btn.BackgroundColor3 = Color3.fromRGB(26, 26, 42)
+    local btn = Instance.new("TextButton", parent)
+    btn.Size = UDim2.new(1, 0, 0, 25)
+    btn.BackgroundColor3 = Color3.fromRGB(22, 22, 38)
     btn.BackgroundTransparency = 0.25
-    btn.Text = tostring(options[idx] or "") .. "  v"
-    btn.TextColor3 = CurrentAccent
+    btn.Text = labelText .. ": " .. tostring(selected)
     btn.Font = Enum.Font.GothamBold
     btn.TextSize = 9.5
+    btn.TextColor3 = Color3.fromRGB(235, 238, 255)
     btn.AutoButtonColor = false
     btn.Active = true
-    btn.ZIndex = 15
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-    RegisterThemeText(btn)
+    btn.ZIndex = 13
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    local stroke = Instance.new("UIStroke", btn)
+    stroke.Color = CurrentAccent
+    stroke.Thickness = 0.8
+    stroke.Transparency = 0.5
+    RegisterThemeStroke(stroke)
 
-    local function setOption(val, skipSave)
-        for i, opt in ipairs(options) do
-            if tostring(opt) == tostring(val) then idx = i break end
-        end
-        local chosen = options[idx]
-        btn.Text = tostring(chosen or "") .. "  v"
-        if callback then pcall(callback, chosen) end
-        if not skipSave and TriggerAutoSave then TriggerAutoSave() end
+    local function setOption(optVal, runCb)
+        selected = tostring(optVal)
+        for i, o in ipairs(options) do if tostring(o) == selected then idx = i break end end
+        btn.Text = labelText .. ": " .. selected
+        if runCb and callback then task.spawn(callback, selected) end
+        if TriggerAutoSave then TriggerAutoSave() end
     end
 
     ConnectButton(btn, function()
         if #options == 0 then return end
         idx = (idx % #options) + 1
-        setOption(options[idx], false)
+        setOption(options[idx], true)
     end)
 
     if saveKey then
         ConfigRegistry[saveKey] = {
-            kind = "dropdown",
-            set = function(val) setOption(val, true) end,
-            get = function() return options[idx] end,
+            get = function() return selected end,
+            set = function(v) setOption(v, true) end,
         }
     end
-
-    return {
-        set = function(val) setOption(val, false) end,
-        get = function() return options[idx] end,
-        setOptions = function(newOpts, newDefault)
-            options = newOpts or {}
-            if newDefault then
-                setOption(newDefault, true)
-            elseif #options > 0 then
-                idx = 1
-                btn.Text = tostring(options[1]) .. "  v"
-            end
-        end,
-    }
+    return btn, setOption
 end
 
 -- ============================================================
--- TABS & CARDS
+-- BUILD ALL TABS
 -- ============================================================
-local HomePage = CreateTab("Home", "Home")
-local AimbotPage = CreateTab("Aimbot", "Aimbot")
-local PvPPage = CreateTab("PvP", "PvP")
-local MacroPage = CreateTab("Macro", "Macro")
-local SoruPage = CreateTab("Soru", "Soru")
-local EspPage = CreateTab("Visuals", "Esp")
-local WidgetsPage = CreateTab("Widgets", "Widgets")
-local ConfigPage = CreateTab("Tweaks", "Config")
-local AutoSavePage = CreateTab("Auto Save", "AutoSave")
-local ThemesPage = CreateTab("Themes", "Themes")
-
 -- 1. HOME TAB
-local welcomeCard = CreateCard(HomePage, "Welcome to " .. APP_TITLE)
-local wTitle = Instance.new("TextLabel", welcomeCard)
-wTitle.Size = UDim2.new(1, 0, 0, 18)
-wTitle.BackgroundTransparency = 1
-wTitle.Text = "Welcome, " .. (lp and lp.DisplayName or "Player")
-wTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-wTitle.Font = Enum.Font.GothamBold
-wTitle.TextSize = 12
-wTitle.TextXAlignment = Enum.TextXAlignment.Left
+local homePage = createTab("Home")
+local welcomeCard = createCard(homePage, APP_TITLE .. " " .. APP_VERSION)
+local wInfo = Instance.new("TextLabel", welcomeCard)
+wInfo.Size = UDim2.new(1, 0, 0, 30)
+wInfo.BackgroundTransparency = 1
+wInfo.Text = "Modern Glass UI • Combat • PvP • Smart Macro • Soru • Visuals • Widgets • Tweaks • Auto Save"
+wInfo.Font = Enum.Font.Gotham
+wInfo.TextSize = 9
+wInfo.TextColor3 = Color3.fromRGB(205, 208, 232)
+wInfo.TextWrapped = true
+wInfo.TextXAlignment = Enum.TextXAlignment.Left
 
-local wDesc = Instance.new("TextLabel", welcomeCard)
-wDesc.Size = UDim2.new(1, 0, 0, 26)
-wDesc.BackgroundTransparency = 1
-wDesc.Text = APP_TITLE .. " " .. APP_VERSION .. "  •  Upgraded Aimbot + Live UI + Mobility & PvP."
-wDesc.TextColor3 = Color3.fromRGB(180, 180, 205)
-wDesc.Font = Enum.Font.Gotham
-wDesc.TextSize = 10
-wDesc.TextWrapped = true
-wDesc.TextXAlignment = Enum.TextXAlignment.Left
+local statsCard = createCard(homePage, "Player & Server Info")
+local statsLbl = Instance.new("TextLabel", statsCard)
+statsLbl.Size = UDim2.new(1, 0, 0, 42)
+statsLbl.BackgroundTransparency = 1
+statsLbl.Text = "Loading player stats..."
+statsLbl.Font = Enum.Font.Code
+statsLbl.TextSize = 9
+statsLbl.TextColor3 = Color3.fromRGB(220, 224, 245)
+statsLbl.TextWrapped = true
+statsLbl.TextXAlignment = Enum.TextXAlignment.Left
 
-local quickCard = CreateCard(HomePage, "Quick Actions")
-CreateButton(quickCard, "Reset All Visuals & Theme", function()
-    ResetTheme()
-    ApplyFont("Gotham")
-    currentBgIdx = 1
-    if ApplyWallpaperByIndex then ApplyWallpaperByIndex(1) end
-    Notify("Reset", "Theme, font, and wallpaper restored.")
+task.spawn(function()
+    while IsScriptRunning do
+        pcall(function()
+            local pingMs = 0
+            local s = Stats:FindFirstChild("Network") and Stats.Network:FindFirstChild("ServerStatsItem")
+            local item = s and s:FindFirstChild("Data Ping")
+            if item then pingMs = math.floor(item:GetValue()) end
+            local pCount = #Players:GetPlayers()
+            statsLbl.Text = string.format("User: %s (%s)\nPlayers: %d/%d  |  Ping: %dms\nPlaceId: %d",
+                lp and lp.DisplayName or "Player",
+                lp and lp.Team and lp.Team.Name or "Neutral",
+                pCount, Players.MaxPlayers, pingMs, game.PlaceId)
+        end)
+        task.wait(2)
+    end
 end)
-CreateButton(quickCard, "Rejoin Current Server", RejoinServer)
-CreateButton(quickCard, "Minimize to Floating Dock", minimizeUI)
 
-local statusCard = CreateCard(HomePage, "Session Status")
-local sInfo = Instance.new("TextLabel", statusCard)
-sInfo.Size = UDim2.new(1, 0, 0, 42)
-sInfo.BackgroundTransparency = 1
-sInfo.Text = "Hub: " .. APP_TITLE .. " " .. APP_VERSION .. "\nPlace ID: " .. tostring(game.PlaceId) .. "\nPlayer: " .. (lp and lp.Name or "LocalPlayer")
-sInfo.TextColor3 = Color3.fromRGB(190, 190, 215)
-sInfo.Font = Enum.Font.Gotham
-sInfo.TextSize = 10
-sInfo.TextXAlignment = Enum.TextXAlignment.Left
+local quickCard = createCard(homePage, "Quick Actions")
+createButton(quickCard, "Save Config Now", function() SaveConfigToDisk(false) end)
+createButton(quickCard, "Rejoin Server", RejoinServer)
+createButton(quickCard, "Reset All Combat & Movement", function()
+    PlayerAimbotModule.disable()
+    NPCAimbotModule.disable()
+    FOVModule.disable()
+    TracersModule.disable()
+    ESPModule.disable()
+    MovementEngine.ResetAll()
+    HakiController.DisableAll()
+    SoruController.disableAll()
+    Notify("Reset", "All active features disabled.", 2, true)
+end)
 
 -- 2. AIMBOT TAB
-local aimCard = CreateCard(AimbotPage, "Aimbot Controls")
-CreateToggle(aimCard, "Player Silent Aim", false, function(v)
+local aimPage = createTab("Aimbot")
+local aimMainCard = createCard(aimPage, "Silent Aim & Target")
+createToggle(aimMainCard, "Player Silent Aim", false, function(v)
     if v then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
-    Notify("Aimbot", "Player Aimbot: " .. (v and "ON" or "OFF"))
 end, "Aim_PlayerAim")
-
-CreateToggle(aimCard, "NPC Silent Aim", false, function(v)
+createToggle(aimMainCard, "NPC / Mob Silent Aim", false, function(v)
     if v then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
-    Notify("Aimbot", "NPC Aimbot: " .. (v and "ON" or "OFF"))
 end, "Aim_NPCAim")
-
-CreateToggle(aimCard, "Face Target On Skill", true, function(v)
-    AimbotCore.FaceTargetOnSkill = v
-end, "Aim_FaceOnSkill")
-
-CreateToggle(aimCard, "Team Check", false, function(v)
+createToggle(aimMainCard, "Team Check", false, function(v)
     PlayerAimbotModule.setTeamCheck(v)
 end, "Aim_TeamCheck")
-
-CreateDropdown(aimCard, "Aim Mode", { "360", "FOV", "180" }, "360", function(opt)
-    PlayerAimbotModule.setAimMode(opt)
-end, "Aim_Mode")
-
-CreateDropdown(aimCard, "Target Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(opt)
-    PlayerAimbotModule.setPriority(opt)
-end, "Aim_Priority")
-
-CreateDropdown(aimCard, "Hitbox Part", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(opt)
+createDropdown(aimMainCard, "Hitbox", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(opt)
     PlayerAimbotModule.setHitbox(opt)
 end, "Aim_Hitbox")
-
-CreateSlider(aimCard, "Max Range", 50, 2000, 1000, function(v)
+createDropdown(aimMainCard, "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(opt)
+    PlayerAimbotModule.setPriority(opt)
+end, "Aim_Priority")
+createDropdown(aimMainCard, "Aim Mode", { "360", "180", "FOV" }, "360", function(opt)
+    PlayerAimbotModule.setAimMode(opt)
+end, "Aim_Mode")
+createSlider(aimMainCard, "Max Range", 100, 3000, 1000, 50, function(v)
     PlayerAimbotModule.setMaxRange(v)
     NPCAimbotModule.setMaxRange(v)
 end, "Aim_MaxRange")
 
-local predCard = CreateCard(AimbotPage, "Prediction & FOV")
-CreateToggle(predCard, "Velocity Prediction", true, function(v)
+local predCard = createCard(aimPage, "Prediction & FOV / Tracers")
+createToggle(predCard, "Velocity Prediction", true, function(v)
     PlayerAimbotModule.setPrediction(v, nil)
 end, "Aim_PredEnabled")
-
-CreateSlider(predCard, "Prediction Lead", 0.0, 0.35, 0.13, function(v)
+createSlider(predCard, "Prediction Scale", 0, 0.5, 0.12, 0.02, function(v)
     PlayerAimbotModule.setPrediction(nil, v)
-end, "Aim_PredAmount")
-
-CreateToggle(predCard, "Show FOV Ring", false, function(v)
+end, "Aim_PredScale")
+createToggle(predCard, "Show FOV Ring", false, function(v)
     if v then FOVModule.enable() else FOVModule.disable() end
-end, "FOV_Visible")
-
-CreateSlider(predCard, "FOV Radius", 20, 600, 100, function(v)
+end, "Aim_FOVVisible")
+createSlider(predCard, "FOV Radius", 30, 500, 100, 10, function(v)
     FOVModule.setRadius(v)
-end, "FOV_Radius")
-
-CreateDropdown(predCard, "FOV Anchor", { "Center", "Mouse" }, "Center", function(opt)
+end, "Aim_FOVRadius")
+createDropdown(predCard, "FOV Anchor", { "Center", "Mouse" }, "Center", function(opt)
     FOVModule.setMode(opt)
-end, "FOV_Mode")
-
-CreateToggle(predCard, "Target Tracers", false, function(v)
+end, "Aim_FOVMode")
+createToggle(predCard, "Target Tracers", false, function(v)
     if v then TracersModule.enable() else TracersModule.disable() end
-end, "Tracers_Enabled")
+end, "Aim_Tracers")
 
-local blCard = CreateCard(AimbotPage, "Skill Key Blacklist")
-CreateDropdown(blCard, "Category", { "Melee", "Sword", "Fruit", "Gun" }, "Fruit", nil, "BL_Cat")
-CreateDropdown(blCard, "Skill Key", { "Z", "X", "C", "V", "F", "TAP" }, "V", nil, "BL_Key")
-CreateToggle(blCard, "Blacklist Selected Key", false, function(v)
-    local cat = _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Blacklist and _G.EtherealHub.Settings.Blacklist._selCat or "Fruit"
-    local key = _G.EtherealHub and _G.EtherealHub.Settings and _G.EtherealHub.Settings.Blacklist and _G.EtherealHub.Settings.Blacklist._selKey or "V"
-    BlacklistModule.set(cat, key, v)
-end, "BL_Active")
-CreateButton(blCard, "Reset All Skill Blacklists", function()
-    BlacklistModule.reset()
-    Notify("Blacklist", "All skill key blacklists cleared.")
-end)
+local blCard = createCard(aimPage, "Skill Blacklist (Melee / Fruit)")
+for _, k in ipairs({ "Z", "X", "C" }) do
+    createToggle(blCard, "Ignore Melee [" .. k .. "]", false, function(v)
+        BlacklistModule.set("Melee", k, v)
+    end, "BL_Melee_" .. k)
+end
+for _, k in ipairs({ "Z", "X", "C", "V", "F", "TAP" }) do
+    createToggle(blCard, "Ignore Fruit [" .. k .. "]", false, function(v)
+        BlacklistModule.set("Fruit", k, v)
+    end, "BL_Fruit_" .. k)
+end
 
 -- 3. PVP TAB
-local pvpCard = CreateCard(PvPPage, "Fast Attack & Dragon Gun")
-CreateToggle(pvpCard, "Fast Attack Loop", false, function(v)
-    if v then
-        FastAttackEngine.enable()
-        FastAttackModule.enable()
-    else
-        FastAttackEngine.disable()
-        FastAttackModule.disable()
-    end
+local pvpPage = createTab("PvP")
+local fastAtkCard = createCard(pvpPage, "Fast Attack & Gun M1")
+createToggle(fastAtkCard, "Fast Attack (Burst)", false, function(v)
+    if v then FastAttackEngine.enable() else FastAttackEngine.disable() end
 end, "PvP_FastAttack")
-
-CreateSlider(pvpCard, "Attack Interval (s)", 0.02, 0.35, 0.05, function(v)
+createSlider(fastAtkCard, "Attack Delay", 0.02, 0.25, 0.045, 0.01, function(v)
     FastAttackEngine.Cooldown = v
-    FastAttackModule.ClickDelay = v
 end, "PvP_AttackCooldown")
-
-CreateSlider(pvpCard, "Attack Range", 15, 160, 85, function(v)
+createSlider(fastAtkCard, "Attack Range", 20, 150, 65, 5, function(v)
     FastAttackEngine.Range = v
     FastAttackModule.Distance = v
 end, "PvP_AttackRange")
-
-CreateToggle(pvpCard, "Dragon Gun M1 Auto", false, function(v)
+createToggle(fastAtkCard, "Dragon Gun Auto M1", false, function(v)
     DragonGunModule.SetEnabled(v)
-end, "PvP_DragonM1")
-
-CreateToggle(pvpCard, "Dragon Gun Keybind (G)", false, function(v)
+end, "PvP_DragonGunM1")
+createToggle(fastAtkCard, "Dragon Gun Keybind [G]", false, function(v)
     DragonGunModule.SetKeybindEnabled(v)
-end, "PvP_DragonBind")
+end, "PvP_DragonGunKey")
 
-local hakiCard = CreateCard(PvPPage, "Haki & Race Abilities")
-CreateToggle(hakiCard, "Auto Buso (Aura)", false, function(v)
+local hakiCard = createCard(pvpPage, "Auto Haki & Race Abilities")
+createToggle(hakiCard, "Auto Buso (Aura)", false, function(v)
     HakiController.SetAutoBuso(v)
-end, "Haki_AutoBuso")
-
-CreateToggle(hakiCard, "Auto Ken (Observation)", false, function(v)
+end, "PvP_AutoBuso")
+createToggle(hakiCard, "Auto Ken (Observation)", false, function(v)
     HakiController.SetAutoKen(v)
-end, "Haki_AutoKen")
-
-CreateToggle(hakiCard, "Auto Race V3", false, function(v)
+end, "PvP_AutoKen")
+createToggle(hakiCard, "Auto Race V3", false, function(v)
     HakiController.SetAutoV3(v)
-end, "Haki_AutoV3")
-
-CreateToggle(hakiCard, "Auto Race V4", false, function(v)
+end, "PvP_AutoV3")
+createToggle(hakiCard, "Auto Race V4", false, function(v)
     HakiController.SetAutoV4(v)
-end, "Haki_AutoV4")
+end, "PvP_AutoV4")
 
--- 4. MACRO TAB
-local macroCtrlCard = CreateCard(MacroPage, "Smart Macro Sequencer")
+local moveCard = createCard(pvpPage, "Mobility & Movement")
+createToggle(moveCard, "Custom WalkSpeed", false, function(v)
+    MovementEngine.SetWalkSpeed(v, MovementEngine.WalkSpeedValue)
+end, "Move_WalkSpeedOn")
+createSlider(moveCard, "WalkSpeed", 16, 350, 150, 5, function(v)
+    MovementEngine.SetWalkSpeedValue(v)
+end, "Move_WalkSpeedVal")
+createToggle(moveCard, "Custom Dash Length", false, function(v)
+    MovementEngine.SetDashLength(v, MovementEngine.DashLengthValue)
+end, "Move_DashOn")
+createSlider(moveCard, "Dash Length", 1, 100, 30, 1, function(v)
+    MovementEngine.SetDashDistance(v)
+end, "Move_DashVal")
+createToggle(moveCard, "Super Jump", false, function(v)
+    MovementEngine.SetSuperJump(v, MovementEngine.SuperJumpPower)
+end, "Move_SuperJumpOn")
+createSlider(moveCard, "Jump Force", 50, 400, 216, 4, function(v)
+    MovementEngine.SetSuperJumpPower(v)
+end, "Move_SuperJumpVal")
+createToggle(moveCard, "Infinite Jump", false, function(v)
+    MovementEngine.SetInfiniteJump(v)
+end, "Move_InfJump")
+createToggle(moveCard, "Noclip", false, function(v)
+    MovementEngine.SetNoclip(v)
+end, "Move_Noclip")
+createToggle(moveCard, "Walk On Water", false, function(v)
+    MovementEngine.SetWalkOnWater(v)
+end, "Move_WaterWalk")
+createToggle(moveCard, "Anti Lava", false, function(v)
+    MovementEngine.SetAntiLava(v)
+end, "Move_AntiLava")
+createToggle(moveCard, "Fly", false, function(v)
+    MovementEngine.SetFly(v, MovementEngine.FlySpeed)
+end, "Move_FlyOn")
+createSlider(moveCard, "Fly Speed", 20, 250, 70, 5, function(v)
+    MovementEngine.SetFlySpeed(v)
+end, "Move_FlyVal")
+
+-- 4. SMART MACRO TAB (10 BLOCKS)
+local macroPage = createTab("Macro")
+local macroCtrlCard = createCard(macroPage, "Smart Macro Controller")
 local macroStatusLbl = Instance.new("TextLabel", macroCtrlCard)
 macroStatusLbl.Size = UDim2.new(1, 0, 0, 16)
 macroStatusLbl.BackgroundTransparency = 1
 macroStatusLbl.Text = "Status: Idle"
+macroStatusLbl.Font = Enum.Font.Code
+macroStatusLbl.TextSize = 9.5
 macroStatusLbl.TextColor3 = CurrentAccent
-macroStatusLbl.Font = Enum.Font.GothamBold
-macroStatusLbl.TextSize = 10
 macroStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
 RegisterThemeText(macroStatusLbl)
-
 MacroEngine.setStatusCallback(function(st)
     if macroStatusLbl and macroStatusLbl.Parent then
         macroStatusLbl.Text = "Status: " .. tostring(st)
     end
 end)
 
-CreateToggle(macroCtrlCard, "Enable Macro Trigger (F)", false, function(v)
+createToggle(macroCtrlCard, "Enable Macro [F]", false, function(v)
     MacroEngine.toggle(v)
 end, "Macro_Enabled")
-
-CreateToggle(macroCtrlCard, "Loop Sequence", false, function(v)
+createToggle(macroCtrlCard, "Loop Sequence", false, function(v)
     MacroEngine.Loop = v
     MacroEngine.LoopMode = v
 end, "Macro_Loop")
-
-CreateToggle(macroCtrlCard, "Show Floating Macro Button", false, function(v)
+createToggle(macroCtrlCard, "Show Floating Macro Button", false, function(v)
     MacroEngine.ensureMobileButton(v)
 end, "Macro_MobileBtn")
-
-CreateButton(macroCtrlCard, "Run / Stop Macro Now", function()
-    MacroEngine.executeCombo()
+createButton(macroCtrlCard, "Run / Stop Macro Now", function()
+    if MacroEngine.Running then MacroEngine.stopMacro() else MacroEngine.startMacro() end
 end)
 
-for i = 1, 5 do
-    local bCard = CreateCard(MacroPage, "Block " .. i)
-    CreateToggle(bCard, "Active", MacroEngine.Blocks[i].Enabled, function(v)
-        MacroEngine.setSlot(i, nil, nil, v)
-    end, "Macro_B" .. i .. "_En")
-    CreateDropdown(bCard, "Weapon", { "Melee", "Sword", "Fruit", "Gun", "None" }, MacroEngine.Blocks[i].Weapon, function(opt)
-        MacroEngine.setSlot(i, opt, nil, nil)
-    end, "Macro_B" .. i .. "_Wpn")
-    CreateDropdown(bCard, "Skill", { "Z", "X", "C", "V", "F", "Jump", "None" }, MacroEngine.Blocks[i].Skill, function(opt)
-        MacroEngine.setSlot(i, nil, opt, nil)
-    end, "Macro_B" .. i .. "_Skl")
-    CreateDropdown(bCard, "Press Mode", { "Tap", "Hold" }, MacroEngine.Blocks[i].Mode, function(opt)
-        MacroEngine.setSlot(i, nil, nil, nil, opt)
-    end, "Macro_B" .. i .. "_Mode")
-    CreateSlider(bCard, "Hold Time (s)", 0.05, 1.5, MacroEngine.Blocks[i].Hold, function(v)
-        MacroEngine.setSlot(i, nil, nil, nil, nil, v)
-    end, "Macro_B" .. i .. "_Hold")
-    CreateSlider(bCard, "Post Jumps", 0, 5, MacroEngine.Blocks[i].Jumps, function(v)
-        MacroEngine.setSlot(i, nil, nil, nil, nil, nil, v)
-    end, "Macro_B" .. i .. "_Jmp")
-    CreateSlider(bCard, "Delay After (s)", 0.05, 1.5, MacroEngine.Blocks[i].Delay, function(v)
-        MacroEngine.setSlot(i, nil, nil, nil, nil, nil, nil, v)
-    end, "Macro_B" .. i .. "_Dly")
+for b = 1, 10 do
+    local blkCard = createCard(macroPage, "Macro Block #" .. b)
+    local bData = MacroEngine.Blocks[b]
+    createToggle(blkCard, "Block " .. b .. " Active", bData.Enabled, function(v)
+        MacroEngine.setSlot(b, nil, nil, v)
+    end, "Macro_B" .. b .. "_On")
+    createDropdown(blkCard, "Weapon", { "Melee", "Sword", "Fruit", "Gun", "None" }, bData.Weapon, function(opt)
+        MacroEngine.setSlot(b, opt)
+    end, "Macro_B" .. b .. "_Wpn")
+    createDropdown(blkCard, "Skill", { "Z", "X", "C", "V", "F", "Jump", "None" }, bData.Skill, function(opt)
+        MacroEngine.setSlot(b, nil, opt)
+    end, "Macro_B" .. b .. "_Skl")
+    createDropdown(blkCard, "Cast Mode", { "Tap", "Hold" }, bData.Mode, function(opt)
+        MacroEngine.setSlot(b, nil, nil, nil, opt)
+    end, "Macro_B" .. b .. "_Mode")
+    createSlider(blkCard, "Hold (s)", 0.05, 2.5, bData.Hold, 0.05, function(v)
+        MacroEngine.setSlot(b, nil, nil, nil, nil, v)
+    end, "Macro_B" .. b .. "_Hold")
+    createSlider(blkCard, "Delay (s)", 0, 2.5, bData.Delay, 0.05, function(v)
+        MacroEngine.setSlot(b, nil, nil, nil, nil, nil, nil, v)
+    end, "Macro_B" .. b .. "_Delay")
+    createSlider(blkCard, "Post Jumps", 0, 5, bData.Jumps, 1, function(v)
+        MacroEngine.setSlot(b, nil, nil, nil, nil, nil, v)
+    end, "Macro_B" .. b .. "_Jumps")
 end
 
 -- 5. SORU TAB
-local soruCard = CreateCard(SoruPage, "Flashstep / Soru Controller")
-CreateToggle(soruCard, "Infinite Flashstep Cooldown", false, function(v)
+local soruPage = createTab("Soru")
+local soruCard = createCard(soruPage, "Flashstep / Soru Controller")
+createToggle(soruCard, "Infinite Flashstep", false, function(v)
     SoruController.setInfinite(v)
 end, "Soru_Infinite")
-
-CreateToggle(soruCard, "Soru Mouse Aim Assist", false, function(v)
+createToggle(soruCard, "Soru Mouse Aimbot", false, function(v)
     SoruController.setAimbot(v)
 end, "Soru_Aimbot")
-
-CreateToggle(soruCard, "Follow-Up Skill On Flashstep / R", false, function(v)
+createToggle(soruCard, "Auto Skill After Soru [R]", false, function(v)
     SoruController.setSkillCombo(v)
 end, "Soru_Combo")
-
-CreateDropdown(soruCard, "Follow-Up Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(opt)
+createDropdown(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(opt)
     SoruController.SkillWeapon = opt
-end, "Soru_Wpn")
-
-CreateDropdown(soruCard, "Follow-Up Key", { "Z", "X", "C", "V", "F" }, "Z", function(opt)
+end, "Soru_Weapon")
+createDropdown(soruCard, "Combo Key", { "Z", "X", "C", "V", "F" }, "Z", function(opt)
     SoruController.SkillKey = opt
 end, "Soru_Key")
-
-CreateSlider(soruCard, "Follow-Up Delay (s)", 0.05, 1.0, 0.25, function(v)
+createSlider(soruCard, "Combo Delay (s)", 0.05, 1.5, 0.25, 0.05, function(v)
     SoruController.SkillDelay = v
 end, "Soru_Delay")
 
--- 6. VISUALS (ESP) TAB
-local espCard = CreateCard(EspPage, "Player ESP")
-CreateToggle(espCard, "Master Player ESP", false, function(v)
+-- 6. VISUALS / ESP TAB
+local espPage = createTab("Esp")
+local espCard = createCard(espPage, "Player ESP")
+createToggle(espCard, "Enable Player ESP", false, function(v)
     ESPModule.toggle(v)
 end, "ESP_Enabled")
-
-CreateDropdown(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, "2D Boxes", function(opt)
+createDropdown(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, "2D Boxes", function(opt)
     ESPModule.Style = opt
 end, "ESP_Style")
-
-CreateToggle(espCard, "Boxes", true, function(v) ESPModule.Boxes = v end, "ESP_Boxes")
-CreateToggle(espCard, "Names & Level", true, function(v) ESPModule.Names = v; ESPModule.Level = v end, "ESP_Names")
-CreateToggle(espCard, "Health Bar", true, function(v) ESPModule.Health = v end, "ESP_Health")
-CreateToggle(espCard, "Distance & Tool", true, function(v) ESPModule.Distance = v; ESPModule.Tool = v end, "ESP_Info")
-CreateToggle(espCard, "Chams Highlight", false, function(v) ESPModule.Chams = v end, "ESP_Chams")
-CreateToggle(espCard, "2D Tracers", false, function(v) ESPModule.Tracers = v end, "ESP_Tracers")
+createToggle(espCard, "Boxes", true, function(v) ESPModule.Boxes = v end, "ESP_Boxes")
+createToggle(espCard, "Names & Level", true, function(v) ESPModule.Names = v; ESPModule.Level = v end, "ESP_Names")
+createToggle(espCard, "Health Bar", true, function(v) ESPModule.Health = v end, "ESP_Health")
+createToggle(espCard, "Distance", true, function(v) ESPModule.Distance = v end, "ESP_Distance")
+createToggle(espCard, "Fruit & Bounty", true, function(v) ESPModule.Fruit = v; ESPModule.Bounty = v end, "ESP_Info")
+createToggle(espCard, "Chams Highlight", false, function(v) ESPModule.Chams = v end, "ESP_Chams")
+createToggle(espCard, "ESP Tracers", false, function(v) ESPModule.Tracers = v end, "ESP_Tracers")
 
 -- 7. WIDGETS TAB
-local moveCard = CreateCard(WidgetsPage, "Mobility Engine")
-CreateToggle(moveCard, "Custom WalkSpeed", false, function(v)
-    MovementEngine.SetWalkSpeed(v, nil)
-end, "Move_SpeedEn")
-CreateSlider(moveCard, "WalkSpeed Value", 16, 350, 150, function(v)
-    MovementEngine.SetWalkSpeedValue(v)
-end, "Move_SpeedVal")
-
-CreateToggle(moveCard, "Custom Dash Length", false, function(v)
-    MovementEngine.SetDashLength(v, nil)
-end, "Move_DashEn")
-CreateSlider(moveCard, "Dash Length", 5, 120, 30, function(v)
-    MovementEngine.SetDashDistance(v)
-end, "Move_DashVal")
-
-CreateToggle(moveCard, "Super Jump", false, function(v)
-    MovementEngine.SetSuperJump(v, nil)
-end, "Move_JumpEn")
-CreateSlider(moveCard, "Super Jump Power", 80, 400, 216, function(v)
-    MovementEngine.SetSuperJumpPower(v)
-end, "Move_JumpVal")
-CreateButton(moveCard, "Trigger Super Jump Now", function()
-    MovementEngine.DoSuperJump()
-end)
-
-CreateToggle(moveCard, "Infinite Jump", false, function(v)
-    MovementEngine.SetInfiniteJump(v)
-end, "Move_InfJump")
-
-CreateToggle(moveCard, "Noclip", false, function(v)
-    MovementEngine.SetNoclip(v)
-end, "Move_Noclip")
-
-CreateToggle(moveCard, "Walk On Water", false, function(v)
-    MovementEngine.SetWalkOnWater(v)
-end, "Move_Water")
-
-CreateToggle(moveCard, "Anti Lava / Hazards", false, function(v)
-    MovementEngine.SetAntiLava(v)
-end, "Move_AntiLava")
-
-CreateToggle(moveCard, "Flight Mode", false, function(v)
-    MovementEngine.SetFly(v, nil)
-end, "Move_FlyEn")
-CreateSlider(moveCard, "Flight Speed", 20, 220, 70, function(v)
-    MovementEngine.SetFlySpeed(v)
-end, "Move_FlySpd")
-
-local floatCard = CreateCard(WidgetsPage, "Floating Screen Widgets")
-CreateToggle(floatCard, "Super Jump Widget", false, function(v)
+local widgetPage = createTab("Widgets")
+local widgetCard = createCard(widgetPage, "Floating Action Widgets")
+createToggle(widgetCard, "Lock Widget Positions", false, function(v)
+    FloatingWidgetModule.LockAll(v)
+end, "Widget_Lock")
+createToggle(widgetCard, "Super Jump Widget", false, function(v)
     ExtraWidgetsModule.SetSuperJumpWidgetVisible(v)
-end, "Wdg_SuperJump")
-CreateToggle(floatCard, "Camlock Widget", false, function(v)
+end, "Widget_SuperJump")
+createToggle(widgetCard, "Camlock Widget", false, function(v)
     ExtraWidgetsModule.SetCamlockWidgetVisible(v)
-end, "Wdg_Camlock")
-CreateToggle(floatCard, "Dragon Gun M1 Widget", false, function(v)
-    ExtraWidgetsModule.SetDragonM1WidgetVisible(v)
-end, "Wdg_DragonM1")
-CreateToggle(floatCard, "Sanguine Boost Widget", false, function(v)
+end, "Widget_Camlock")
+createToggle(widgetCard, "Dragon Gun M1 Widget", false, function(v)
+    DragonGunModule.SetWidgetVisible(v)
+end, "Widget_DragonM1")
+createToggle(widgetCard, "Sanguine Boost Widget", false, function(v)
     _G.DarlingX_SanguineBoost = v
     ExtraWidgetsModule.SetSanguineWidgetVisible(v)
-end, "Wdg_Sanguine")
-CreateButton(floatCard, "Reset All Movement & Widgets", function()
-    MovementEngine.ResetAll()
-    ExtraWidgetsModule.DestroyAll()
-    Notify("Mobility", "Movement and floating widgets reset.")
+end, "Widget_Sanguine")
+createButton(widgetCard, "Trigger Sanguine Boost Now", function()
+    _G.DarlingX_SanguineBoost = true
+    ExtraWidgetsModule.DoSanguineBoost()
 end)
 
--- 8. TWEAKS TAB
-local tweakCard = CreateCard(ConfigPage, "Performance & Client Tweaks")
-CreateToggle(tweakCard, "FPS & Graphics Boost (FFlags)", false, function(v)
+-- 8. CLIENT TWEAKS TAB
+local cfgPage = createTab("Config")
+local tweaksCard = createCard(cfgPage, "Performance & Client Tweaks")
+createToggle(tweaksCard, "FPS Boost & FFlags", false, function(v)
     ClientTweaks.SetFFlags1(v)
 end, "Tweak_FFlags")
-
-CreateToggle(tweakCard, "Disable Non-Attack Anims", false, function(v)
+createToggle(tweaksCard, "Disable Idle/Move Anims", false, function(v)
     ClientTweaks.SetNoAnimations(v)
 end, "Tweak_NoAnim")
-
-CreateToggle(tweakCard, "Disable Camera Shake", false, function(v)
+createToggle(tweaksCard, "No Camera Shake", false, function(v)
     ClientTweaks.SetNoCameraShake(v)
 end, "Tweak_NoShake")
-
-CreateToggle(tweakCard, "Mute Background Music", false, function(v)
+createToggle(tweaksCard, "Mute Background Music", false, function(v)
     ClientTweaks.SetMuteBackgroundMusic(v)
 end, "Tweak_MuteMusic")
-
-CreateToggle(tweakCard, "Show FPS & Ping Counter", false, function(v)
+createToggle(tweaksCard, "Show FPS / Ping Overlay", false, function(v)
     SetFPSPingVisible(v)
-end, "Tweak_FPSPing")
+end, "Tweak_FPSOverlay")
 
 -- 9. AUTO SAVE TAB
-local CONFIG_FOLDER = "EtherealHub_Configs"
-local CONFIG_FILE = CONFIG_FOLDER .. "/default_profile.json"
-local AutoSaveEnabled = true
-
-local function ensureConfigDir()
-    if not exMakeFolder or not exIsFolder then return false end
-    local okEx, exists = pcall(exIsFolder, CONFIG_FOLDER)
-    if not okEx or not exists then
-        pcall(exMakeFolder, CONFIG_FOLDER)
-    end
-    return true
-end
-
-local function SaveConfigToFile(silent)
-    if not exWriteFile then
-        if not silent then Notify("Auto Save", "File write API unavailable in this environment.") end
-        return false
-    end
-    ensureConfigDir()
-    local payload = {
-        Theme = CurrentThemeName,
-        Font = CurrentFontName,
-        WallpaperIndex = currentBgIdx,
-        LiveMode = LiveWallpaperMode,
-        LiveSpeed = LiveWallpaperSpeed,
-        RainEnabled = RainEnabled,
-        Values = {},
-    }
-    for key, item in pairs(ConfigRegistry) do
-        if item and item.get then
-            payload.Values[key] = item.get()
-        end
-    end
-    local okEnc, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
-    if not okEnc or not encoded then return false end
-    local okWrite = pcall(exWriteFile, CONFIG_FILE, encoded)
-    if okWrite and not silent then
-        Notify("Config", "Saved profile to " .. CONFIG_FILE)
-    end
-    return okWrite
-end
-
-local function LoadConfigFromFile(silent)
-    if not exReadFile or not exIsFile then return false end
-    local okEx, exists = pcall(exIsFile, CONFIG_FILE)
-    if not okEx or not exists then
-        if not silent then Notify("Config", "No saved profile found yet.") end
-        return false
-    end
-    local okRead, raw = pcall(exReadFile, CONFIG_FILE)
-    if not okRead or type(raw) ~= "string" or #raw < 2 then return false end
-    local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-    if not okDec or type(decoded) ~= "table" then return false end
-
-    suspendSave = true
-    pcall(function()
-        if decoded.Theme and THEMES[decoded.Theme] then ApplyTheme(decoded.Theme) end
-        if decoded.Font then ApplyFont(decoded.Font) end
-        if type(decoded.LiveMode) == "string" then LiveWallpaperMode = decoded.LiveMode end
-        if type(decoded.LiveSpeed) == "number" then LiveWallpaperSpeed = decoded.LiveSpeed end
-        if type(decoded.WallpaperIndex) == "number" and ApplyWallpaperByIndex then
-            currentBgIdx = math.clamp(math.floor(decoded.WallpaperIndex), 1, #WALLPAPERS)
-            ApplyWallpaperByIndex(currentBgIdx)
-        end
-        if type(decoded.Values) == "table" then
-            for key, val in pairs(decoded.Values) do
-                local item = ConfigRegistry[key]
-                if item and item.set then
-                    pcall(item.set, val)
-                end
-            end
-        end
-    end)
-    suspendSave = false
-
-    if not silent then
-        Notify("Config", "Loaded saved profile.")
-    end
-    return true
-end
-
-TriggerAutoSave = function()
-    if suspendSave or not AutoSaveEnabled or not IsScriptRunning then return end
-    SaveConfigToFile(true)
-end
-
-local saveCard = CreateCard(AutoSavePage, "Config & Auto Save")
-CreateToggle(saveCard, "Auto Save On Change", true, function(v)
+local savePage = createTab("AutoSave")
+local saveCard = createCard(savePage, "Config Persistence")
+createToggle(saveCard, "Auto Save Changes", true, function(v)
     AutoSaveEnabled = v
-    if v then SaveConfigToFile(true) end
-end)
-CreateButton(saveCard, "Save Profile Now", function()
-    SaveConfigToFile(false)
-end)
-CreateButton(saveCard, "Load Saved Profile", function()
-    LoadConfigFromFile(false)
+    if v then SaveConfigToDisk(true) end
+end, "Save_AutoSave")
+createToggle(saveCard, "Auto Load On Start", true, function(v)
+    AutoLoadEnabled = v
+end, "Save_AutoLoad")
+createButton(saveCard, "Save Configuration", function() SaveConfigToDisk(false) end)
+createButton(saveCard, "Load Configuration", function()
+    if not LoadConfigFromDisk(false) then
+        Notify("Config", "No saved config file found.", 2, true)
+    end
 end)
 
--- 10. THEMES TAB
-local themeCard = CreateCard(ThemesPage, "Accent Theme & Typography")
-CreateDropdown(themeCard, "Accent Theme", THEME_ORDER, CurrentThemeName, function(opt)
+-- 10. THEMES & WALLPAPERS TAB
+local themePage = createTab("Themes")
+local themeCard = createCard(themePage, "Accent & Typography")
+createDropdown(themeCard, "Accent Theme", THEME_ORDER, CurrentThemeName, function(opt)
     ApplyTheme(opt)
 end)
-CreateDropdown(themeCard, "UI Font", FONT_ORDER, CurrentFontName, function(opt)
+createDropdown(themeCard, "Font Family", FONT_ORDER, CurrentFontName, function(opt)
     ApplyFont(opt)
+    if TriggerAutoSave then TriggerAutoSave() end
 end)
-CreateSlider(themeCard, "Rainbow Speed", 0.1, 2.0, RainbowSpeed, function(v)
+createSlider(themeCard, "Rainbow Speed", 0.1, 2.0, RainbowSpeed, 0.1, function(v)
     RainbowSpeed = v
 end)
-CreateButton(themeCard, "Reset Theme & Font", function()
-    ResetTheme()
-    ApplyFont("Gotham")
-    Notify("Themes", "Reset accent theme and font.")
-end)
+createButton(themeCard, "Reset Theme to Cyan", ResetTheme)
 
 local wpNames = {}
-for _, w in ipairs(WALLPAPERS) do table.insert(wpNames, w.name) end
+for _, wp in ipairs(WALLPAPERS) do table.insert(wpNames, wp.name) end
 
-local bgCard = CreateCard(ThemesPage, "Wallpaper & Motion")
-local wpDrop = CreateDropdown(bgCard, "Wallpaper", wpNames, WALLPAPERS[1].name, function(opt)
-    for i, w in ipairs(WALLPAPERS) do
-        if w.name == opt then
-            currentBgIdx = i
-            if ApplyWallpaperByIndex then ApplyWallpaperByIndex(i) end
+ApplyWallpaperByIndex = function(idx, silent)
+    idx = math.clamp(tonumber(idx) or 1, 1, #WALLPAPERS)
+    currentBgIdx = idx
+    local wp = WALLPAPERS[idx]
+    local assetId = ResolveWallpaperAsset(wp)
+    if not assetId or assetId == "" then
+        WallpaperImage.Image = ""
+        WallpaperImage.ImageTransparency = 1
+    else
+        WallpaperImage.Image = assetId
+        WallpaperImage.ImageTransparency = 0.25
+        pcall(function() ContentProvider:PreloadAsync({ WallpaperImage }) end)
+    end
+    if not silent and Notify then
+        Notify("Wallpaper", wp.name, 2, true)
+    end
+    if TriggerAutoSave then TriggerAutoSave() end
+end
+
+local wpCard = createCard(themePage, "Live Wallpaper & Glass FX")
+createDropdown(wpCard, "Wallpaper", wpNames, WALLPAPERS[currentBgIdx].name, function(opt)
+    for i, wp in ipairs(WALLPAPERS) do
+        if wp.name == opt then
+            ApplyWallpaperByIndex(i, false)
             break
         end
     end
 end)
-
-ApplyWallpaperByIndex = function(idx)
-    currentBgIdx = math.clamp(idx or 1, 1, #WALLPAPERS)
-    local wp = WALLPAPERS[currentBgIdx]
-    local assetId = ResolveWallpaperAsset(wp)
-    if assetId and assetId ~= "" then
-        WallpaperImage.Image = assetId
-        WallpaperImage.ImageTransparency = 0.08
-        WallpaperDimOverlay.BackgroundTransparency = 0.42
-    else
-        WallpaperImage.Image = ""
-        WallpaperImage.ImageTransparency = 1
-        WallpaperDimOverlay.BackgroundTransparency = 0.25
-    end
-    if wpDrop and wpDrop.set and wp then
-        wpDrop.set(wp.name)
-    end
-end
-
-CreateDropdown(bgCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(opt)
+createDropdown(wpCard, "Motion Mode", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(opt)
     LiveWallpaperMode = opt
+    if TriggerAutoSave then TriggerAutoSave() end
 end)
-CreateSlider(bgCard, "Motion Speed", 0.2, 3.0, LiveWallpaperSpeed, function(v)
+createSlider(wpCard, "Motion Speed", 0.2, 3.0, LiveWallpaperSpeed, 0.1, function(v)
     LiveWallpaperSpeed = v
+    if TriggerAutoSave then TriggerAutoSave() end
 end)
-CreateToggle(bgCard, "Ambient Rain Overlay", true, function(v)
+createToggle(wpCard, "Glass Rain Effect", true, function(v)
     RainEnabled = v
-    if v and Main.Visible then
-        StartRainAnimation()
-    else
-        StopRainAnimation()
-    end
+    if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+    if TriggerAutoSave then TriggerAutoSave() end
+end)
+createSlider(wpCard, "Rain Density", 1, RainPoolCapacity, MaxRainDrops, 1, function(v)
+    MaxRainDrops = v
+    StopRainAnimation()
+    if RainEnabled and Main.Visible then StartRainAnimation() end
+    if TriggerAutoSave then TriggerAutoSave() end
 end)
 
 -- ============================================================
--- INITIALIZATION & OPEN
+-- INITIALIZATION & AUTO-LOAD
 -- ============================================================
 SelectTabById("Home")
-LoadConfigFromFile(true)
+pcall(function()
+    if exIsFile and exReadFile and exIsFile(CONFIG_FILE) then
+        local raw = exReadFile(CONFIG_FILE)
+        local parsed = HttpService:JSONDecode(raw)
+        if type(parsed) == "table" and parsed.AutoLoadEnabled == false then
+            AutoLoadEnabled = false
+        end
+    end
+end)
+if AutoLoadEnabled then
+    LoadConfigFromDisk(true)
+end
+
 uiReadyToOpen = true
 triggerUIOpen()
