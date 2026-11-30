@@ -7041,5 +7041,3 @@ end
 SelectTabById("Home")
 uiReadyToOpen = true
 triggerUIOpen()
- 
- 
