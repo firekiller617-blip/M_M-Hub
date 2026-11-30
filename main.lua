@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Movement + Widgets + Auto Save + Smart Macro + Auto Buso + Auto Ken + Auto V3 + Auto V4 ]]
+--[[ ETHEREAL HUB | Modern Glass UI + Live Wallpapers + Aimbot + Buddy Sword X + ESP + Client Tweaks + Soru + Movement + Widgets + Auto Save + Smart Macro + Auto Buso + Auto Ken + Auto V3 + Auto V4 ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,11 +16,10 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.5"
+local APP_VERSION = "v4.6"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local GITHUB_REPO_RAW = "https://raw.githubusercontent.com/instagramusa/D/main"
 local FONT_ORDER = { "Gotham", "GothamBold", "GothamBlack", "SourceSans", "Code" }
 local CONFIG_FOLDER = "EtherealHub_Configs"
 local CONFIG_FILE = CONFIG_FOLDER .. "/autosave_config.json"
@@ -141,7 +140,7 @@ local function SetActiveToggle(toggle, active)
 		toggle.BackgroundColor3 = State.Accent
 	else
 		ThemeRegistry.Toggles[toggle] = nil
-		toggle.BackgroundColor3 = Color3.fromRGB(30, 28, 42)
+		toggle.BackgroundColor3 = Color3.fromRGB(30, 32, 46)
 	end
 end
 
@@ -1178,13 +1177,14 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT, FOV, TRACERS & ESP MODULES
+-- AIMBOT, BUDDY SWORD X, FOV, TRACERS & ESP MODULES
 -- ============================================================
 local AimbotCore = (function()
 	local Core = {
 		PlayerAimEnabled = false, NPCAimEnabled = false, TeamCheck = false,
 		AimMode = "360", TargetPriority = "Nearest", TargetPart = "Head", TargetHitbox = "Head",
-		MaxRange = 1000, PredictionEnabled = true, PredictionAmount = 0.12,
+		MaxRange = 2500, PredictionEnabled = true, PredictionAmount = 0.12,
+		BuddySwordXEnabled = false,
 		FOV = { Visible = false, Radius = 100, Mode = "Center", Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		Tracers = { Visible = false, Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		CurrentTargetPart = nil, CurrentTargetPosition = nil, CurrentTargetCharacter = nil,
@@ -1199,7 +1199,7 @@ local AimbotCore = (function()
 
 	local function getPart(char)
 		if not char then return nil end
-		return char:FindFirstChild(Core.TargetHitbox) or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
+		return char:FindFirstChild(Core.TargetHitbox) or char:FindFirstChild(Core.TargetPart) or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
 	end
 
 	local function predict(part)
@@ -1207,7 +1207,7 @@ local AimbotCore = (function()
 		if not Core.PredictionEnabled then return part.Position end
 		local hrp = part.Parent and (part.Parent:FindFirstChild("HumanoidRootPart") or part)
 		local vel = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
-		if vel.Magnitude < 4 then return part.Position end
+		if vel.Magnitude < 2 then return part.Position end
 		local ping = 0
 		pcall(function()
 			local item = Stats.Network:FindFirstChild("ServerStatsItem") and Stats.Network.ServerStatsItem:FindFirstChild("Data Ping")
@@ -1270,19 +1270,90 @@ local AimbotCore = (function()
 		return bestPart, bestChar
 	end
 
+	function Core.RefreshTargetNow()
+		local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+		if not lpHRP then
+			Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
+			return nil, nil, nil
+		end
+		local part, char = nil, nil
+		if Core.PlayerAimEnabled or Core.BuddySwordXEnabled then part, char = findPlayerTarget(lpHRP) end
+		if not part and Core.NPCAimEnabled then part, char = findNPCTarget(lpHRP) end
+		Core.CurrentTargetPart = part
+		Core.CurrentTargetCharacter = char
+		Core.CurrentTargetPosition = part and predict(part) or nil
+		return Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter
+	end
+
+	local function isBuddySwordEquipped()
+		local char = lp and lp.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		return tool and string.find(string.lower(tool.Name), "buddy", 1, true) ~= nil
+	end
+
+	local function shouldRedirectAim()
+		if not State.Running then return false end
+		if Core.PlayerAimEnabled or Core.NPCAimEnabled then return true end
+		if Core.BuddySwordXEnabled and isBuddySwordEquipped() then return true end
+		return false
+	end
+
 	local function installHooks()
 		if Core.Hooked or not hookmetamethod or not newcclosure then return end
 		local mouse = lp and lp:GetMouse()
-		if not mouse then return end
 		pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-				if State.Running and not (checkcaller and checkcaller()) and self == mouse and (key == "Hit" or key == "Target") and (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-					local pos = Core.CurrentTargetPosition or Core.CurrentTargetPart.Position
-					return (key == "Hit") and CFrame.new(pos) or Core.CurrentTargetPart
+				if not (checkcaller and checkcaller()) and shouldRedirectAim() then
+					local part, pos = Core.CurrentTargetPart, Core.CurrentTargetPosition
+					if not part then part, pos = Core.RefreshTargetNow() end
+					if part and pos then
+						if mouse and self == mouse then
+							if key == "Hit" then return CFrame.new(pos)
+							elseif key == "Target" then return part
+							elseif key == "UnitRay" and Workspace.CurrentCamera then
+								local origin = Workspace.CurrentCamera.CFrame.Position
+								return Ray.new(origin, (pos - origin).Unit)
+							end
+						end
+					end
 				end
 				return oldIndex(self, key)
 			end))
+
+			local oldNamecall
+			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+				if not (checkcaller and checkcaller()) and shouldRedirectAim() then
+					local method = getnamecallmethod and getnamecallmethod() or ""
+					local part, pos = Core.CurrentTargetPart, Core.CurrentTargetPosition
+					if not part then part, pos = Core.RefreshTargetNow() end
+					if part and pos then
+						local args = { ... }
+						local changed = false
+						for i = 1, #args do
+							local v = args[i]
+							if typeof(v) == "Vector3" and v.Magnitude > 5 then
+								local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+								if lpHRP and (v - lpHRP.Position).Magnitude > 6 then
+									args[i] = pos
+									changed = true
+								end
+							elseif typeof(v) == "CFrame" then
+								local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+								if lpHRP and (v.Position - lpHRP.Position).Magnitude > 6 then
+									args[i] = CFrame.new(pos, pos + v.LookVector)
+									changed = true
+								end
+							end
+						end
+						if changed and (method == "FireServer" or method == "InvokeServer") then
+							return oldNamecall(self, unpack(args))
+						end
+					end
+				end
+				return oldNamecall(self, ...)
+			end))
+
 			Core.Hooked = true
 		end)
 	end
@@ -1292,27 +1363,114 @@ local AimbotCore = (function()
 		installHooks()
 		Core.Conn = RunService.RenderStepped:Connect(function()
 			if not State.Running then return end
-			local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-			if not lpHRP or (not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
+			if not (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled) then
 				Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 				return
 			end
-			local part, char = nil, nil
-			if Core.PlayerAimEnabled then part, char = findPlayerTarget(lpHRP) end
-			if not part and Core.NPCAimEnabled then part, char = findNPCTarget(lpHRP) end
-			Core.CurrentTargetPart = part
-			Core.CurrentTargetCharacter = char
-			Core.CurrentTargetPosition = part and predict(part) or nil
+			Core.RefreshTargetNow()
 		end)
 	end
 
 	function Core.stopLoop()
-		if Core.PlayerAimEnabled or Core.NPCAimEnabled then return end
+		if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled then return end
 		if Core.Conn then Core.Conn:Disconnect(); Core.Conn = nil end
 		Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 	end
 
 	return Core
+end)()
+
+local BuddySwordXModule = (function()
+	local Mod = { Enabled = false, _conn = nil, _addedConn = nil, _activeBurst = false }
+
+	local function snapToTarget()
+		if not State.Running or not Mod.Enabled or Mod._activeBurst then return end
+		Mod._activeBurst = true
+		task.spawn(function()
+			local char = lp and lp.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local tool = char and char:FindFirstChildOfClass("Tool")
+			if char and hum and hrp and hum.Health > 0 and tool and string.find(string.lower(tool.Name), "buddy", 1, true) then
+				AimbotCore.BuddySwordXEnabled = true
+				AimbotCore.startLoop()
+				local part, pos = AimbotCore.RefreshTargetNow()
+				if part and pos then
+					for _ = 1, 8 do
+						if not State.Running or not Mod.Enabled then break end
+						local p2, pos2 = AimbotCore.RefreshTargetNow()
+						local finalPos = pos2 or pos
+						local finalPart = p2 or part
+						if finalPos then
+							pcall(function()
+								local lookCF = CFrame.lookAt(hrp.Position, Vector3.new(finalPos.X, hrp.Position.Y, finalPos.Z))
+								hrp.CFrame = lookCF
+							end)
+							pcall(function()
+								for _, d in ipairs(Workspace:GetDescendants()) do
+									if (d:IsA("BasePart") or d:IsA("Model")) and (string.find(string.lower(d.Name), "buddy", 1, true) or string.find(string.lower(d.Name), "slash", 1, true) or string.find(string.lower(d.Name), "crescent", 1, true)) then
+										local rootPart = d:IsA("BasePart") and d or d:FindFirstChildWhichIsA("BasePart")
+										if rootPart and not rootPart.Anchored and (rootPart.Position - hrp.Position).Magnitude < 300 then
+											rootPart.CFrame = CFrame.new(finalPos)
+											if finalPart then rootPart.Position = finalPart.Position end
+										end
+									end
+								end
+							end)
+						end
+						RunService.Heartbeat:Wait()
+					end
+				end
+			end
+			Mod._activeBurst = false
+		end)
+	end
+
+	local function bindChar(char)
+		if Mod._conn then pcall(function() Mod._conn:Disconnect() end); Mod._conn = nil end
+		if not char then return end
+		local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 4)
+		if hum then
+			Mod._conn = hum.AnimationPlayed:Connect(function(tr)
+				if not State.Running or not Mod.Enabled then return end
+				local tool = char:FindFirstChildOfClass("Tool")
+				if tool and string.find(string.lower(tool.Name), "buddy", 1, true) then
+					local animName = string.lower(tr.Name or "")
+					if animName:find("x", 1, true) or animName:find("skill", 1, true) or animName:find("slash", 1, true) then
+						snapToTarget()
+					end
+				end
+			end)
+		end
+	end
+
+	trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
+		if not gp and State.Running and Mod.Enabled and inp.KeyCode == Enum.KeyCode.X then
+			snapToTarget()
+		end
+	end))
+
+	function Mod.setEnabled(v)
+		Mod.Enabled = (v == true)
+		AimbotCore.BuddySwordXEnabled = Mod.Enabled
+		if Mod.Enabled then
+			AimbotCore.startLoop()
+			if lp and lp.Character then bindChar(lp.Character) end
+			if not Mod._addedConn and lp then
+				Mod._addedConn = lp.CharacterAdded:Connect(function(c) if Mod.Enabled then bindChar(c) end end)
+			end
+		else
+			if Mod._conn then pcall(function() Mod._conn:Disconnect() end); Mod._conn = nil end
+			if Mod._addedConn then pcall(function() Mod._addedConn:Disconnect() end); Mod._addedConn = nil end
+			AimbotCore.stopLoop()
+		end
+	end
+
+	function Mod.triggerNow()
+		snapToTarget()
+	end
+
+	return Mod
 end)()
 
 local FOVModule = (function()
@@ -1496,8 +1654,8 @@ local WidgetsModule = (function()
 	local function makePill(name, label, pos, onTap)
 		local g = Instance.new("ScreenGui"); g.Name = name; g.ResetOnSpawn = false; g.DisplayOrder = 99999; g.IgnoreGuiInset = true; g.Enabled = false
 		pcall(function() g.Parent = parentGui end)
-		local f = Instance.new("Frame", g); f.Size = UDim2.fromOffset(96, 38); f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(18, 14, 28); f.BackgroundTransparency = 0.35
-		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+		local f = Instance.new("Frame", g); f.Size = UDim2.fromOffset(96, 38); f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(16, 18, 28); f.BackgroundTransparency = 0.25
+		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
 		RegisterThemeStroke(Instance.new("UIStroke", f))
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		local dragging, dragStart, startPos, moved = false, nil, nil, false
@@ -1555,16 +1713,30 @@ local WALLPAPERS = {
 }
 
 -- ============================================================
--- MAIN UI FRAME & TABS
+-- MODERN GLASS UI & TABS
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EtherealHub_UI"; ScreenGui.ResetOnSpawn = false; ScreenGui.DisplayOrder = 10000; ScreenGui.IgnoreGuiInset = true; ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() ScreenGui.Parent = parentGui end)
 
+local function addGlassGradient(parent, topCol, botCol, transTop, transBot)
+	local grad = Instance.new("UIGradient", parent)
+	grad.Rotation = 90
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, topCol or Color3.fromRGB(32, 36, 54)),
+		ColorSequenceKeypoint.new(1, botCol or Color3.fromRGB(14, 16, 26)),
+	})
+	grad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, transTop or 0.15),
+		NumberSequenceKeypoint.new(1, transBot or 0.35),
+	})
+	return grad
+end
+
 local Notify
 do
 	local ToastContainer = Instance.new("Frame", ScreenGui)
-	ToastContainer.Name = "ToastContainer"; ToastContainer.Size = UDim2.new(0, 224, 1, -36); ToastContainer.Position = UDim2.new(1, -240, 0, 18)
+	ToastContainer.Name = "ToastContainer"; ToastContainer.Size = UDim2.new(0, 232, 1, -36); ToastContainer.Position = UDim2.new(1, -248, 0, 18)
 	ToastContainer.BackgroundTransparency = 1; ToastContainer.ZIndex = 500
 	Instance.new("UIListLayout", ToastContainer).VerticalAlignment = Enum.VerticalAlignment.Bottom
 	local activeToast, activeTimer = nil, nil
@@ -1574,15 +1746,16 @@ do
 		if activeTimer then pcall(task.cancel, activeTimer); activeTimer = nil end
 		if activeToast and activeToast.Parent then pcall(function() activeToast:Destroy() end); activeToast = nil end
 		local toast = Instance.new("Frame", ToastContainer)
-		toast.Size = UDim2.new(1, 0, 0, 48); toast.BackgroundColor3 = Color3.fromRGB(14, 14, 24); toast.BackgroundTransparency = 0.2
-		Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 12)
+		toast.Size = UDim2.new(1, 0, 0, 50); toast.BackgroundColor3 = Color3.fromRGB(16, 18, 30); toast.BackgroundTransparency = 0.14
+		Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 14)
+		addGlassGradient(toast, Color3.fromRGB(36, 40, 60), Color3.fromRGB(14, 16, 26), 0.12, 0.28)
 		RegisterThemeStroke(Instance.new("UIStroke", toast))
 		local tLbl = Instance.new("TextLabel", toast)
-		tLbl.Size = UDim2.new(1, -24, 0, 16); tLbl.Position = UDim2.new(0, 12, 0, 7); tLbl.BackgroundTransparency = 1
-		tLbl.Text = titleText; tLbl.Font = Enum.Font.GothamBold; tLbl.TextSize = 11; tLbl.TextColor3 = Color3.fromRGB(255, 255, 255); tLbl.TextXAlignment = Enum.TextXAlignment.Left
+		tLbl.Size = UDim2.new(1, -24, 0, 16); tLbl.Position = UDim2.new(0, 12, 0, 8); tLbl.BackgroundTransparency = 1
+		tLbl.Text = titleText; tLbl.Font = Enum.Font.GothamBold; tLbl.TextSize = 11.5; tLbl.TextColor3 = Color3.fromRGB(255, 255, 255); tLbl.TextXAlignment = Enum.TextXAlignment.Left; tLbl.ZIndex = 502
 		local mLbl = Instance.new("TextLabel", toast)
-		mLbl.Size = UDim2.new(1, -24, 0, 14); mLbl.Position = UDim2.new(0, 12, 0, 24); mLbl.BackgroundTransparency = 1
-		mLbl.Text = msgText; mLbl.Font = Enum.Font.Gotham; mLbl.TextSize = 9.5; mLbl.TextColor3 = Color3.fromRGB(185, 185, 210); mLbl.TextXAlignment = Enum.TextXAlignment.Left
+		mLbl.Size = UDim2.new(1, -24, 0, 14); mLbl.Position = UDim2.new(0, 12, 0, 25); mLbl.BackgroundTransparency = 1
+		mLbl.Text = msgText; mLbl.Font = Enum.Font.Gotham; mLbl.TextSize = 10; mLbl.TextColor3 = Color3.fromRGB(195, 200, 224); mLbl.TextXAlignment = Enum.TextXAlignment.Left; mLbl.ZIndex = 502
 		activeToast = toast
 		activeTimer = task.delay(duration, function()
 			if toast and toast.Parent then pcall(function() toast:Destroy() end) end
@@ -1592,12 +1765,13 @@ do
 end
 
 local FPSPingOverlay = Instance.new("Frame", ScreenGui)
-FPSPingOverlay.Name = "EtherealHub_FPSPingOverlay"; FPSPingOverlay.Size = UDim2.fromOffset(156, 26); FPSPingOverlay.Position = UDim2.fromOffset(16, 56)
-FPSPingOverlay.BackgroundColor3 = Color3.fromRGB(14, 14, 24); FPSPingOverlay.BackgroundTransparency = 0.3; FPSPingOverlay.Visible = false; FPSPingOverlay.ZIndex = 50
-Instance.new("UICorner", FPSPingOverlay).CornerRadius = UDim.new(0, 9)
+FPSPingOverlay.Name = "EtherealHub_FPSPingOverlay"; FPSPingOverlay.Size = UDim2.fromOffset(162, 28); FPSPingOverlay.Position = UDim2.fromOffset(16, 56)
+FPSPingOverlay.BackgroundColor3 = Color3.fromRGB(16, 18, 30); FPSPingOverlay.BackgroundTransparency = 0.2; FPSPingOverlay.Visible = false; FPSPingOverlay.ZIndex = 50
+Instance.new("UICorner", FPSPingOverlay).CornerRadius = UDim.new(0, 11)
+addGlassGradient(FPSPingOverlay, Color3.fromRGB(34, 38, 56), Color3.fromRGB(14, 16, 24), 0.15, 0.35)
 RegisterThemeStroke(Instance.new("UIStroke", FPSPingOverlay))
 local fpsLabel = Instance.new("TextLabel", FPSPingOverlay)
-fpsLabel.Size = UDim2.fromScale(1, 1); fpsLabel.BackgroundTransparency = 1; fpsLabel.Font = Enum.Font.GothamBold; fpsLabel.TextSize = 10; fpsLabel.TextColor3 = Color3.fromRGB(255, 255, 255); fpsLabel.Text = "FPS: -- | PING: --ms"
+fpsLabel.Size = UDim2.fromScale(1, 1); fpsLabel.BackgroundTransparency = 1; fpsLabel.Font = Enum.Font.GothamBold; fpsLabel.TextSize = 10; fpsLabel.TextColor3 = Color3.fromRGB(255, 255, 255); fpsLabel.Text = "FPS: -- | PING: --ms"; fpsLabel.ZIndex = 51
 local fpsConn = nil
 local function SetFPSPingVisible(show)
 	State.ShowFPS = (show == true)
@@ -1622,22 +1796,25 @@ local function SetFPSPingVisible(show)
 end
 
 local FloatingOpen = Instance.new("ImageButton", ScreenGui)
-FloatingOpen.Name = "FloatingOpen"; FloatingOpen.Size = UDim2.fromOffset(46, 46); FloatingOpen.Position = UDim2.new(0, 16, 0.22, 0)
-FloatingOpen.BackgroundColor3 = Color3.fromRGB(14, 14, 24); FloatingOpen.BackgroundTransparency = 0.2; FloatingOpen.Image = DEFAULT_LOGO_ID; FloatingOpen.ScaleType = Enum.ScaleType.Crop; FloatingOpen.Visible = false; FloatingOpen.ZIndex = 100
-Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 12)
+FloatingOpen.Name = "FloatingOpen"; FloatingOpen.Size = UDim2.fromOffset(48, 48); FloatingOpen.Position = UDim2.new(0, 16, 0.22, 0)
+FloatingOpen.BackgroundColor3 = Color3.fromRGB(16, 18, 30); FloatingOpen.BackgroundTransparency = 0.15; FloatingOpen.Image = DEFAULT_LOGO_ID; FloatingOpen.ScaleType = Enum.ScaleType.Crop; FloatingOpen.Visible = false; FloatingOpen.ZIndex = 100
+Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 14)
 RegisterThemeStroke(Instance.new("UIStroke", FloatingOpen))
 
 local Main = Instance.new("Frame", ScreenGui)
 Main.Name = "EtherealHub_MainWindow"; Main.Visible = false; Main.Size = UDim2.fromOffset(0, 0); Main.Position = UDim2.fromScale(0.5, 0.5)
-Main.BackgroundColor3 = Color3.fromRGB(10, 10, 18); Main.BackgroundTransparency = 0.18; Main.ClipsDescendants = true; Main.Active = true
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 20)
-RegisterThemeStroke(Instance.new("UIStroke", Main))
+Main.BackgroundColor3 = Color3.fromRGB(12, 14, 24); Main.BackgroundTransparency = 0.12; Main.ClipsDescendants = true; Main.Active = true
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 22)
+addGlassGradient(Main, Color3.fromRGB(26, 30, 46), Color3.fromRGB(10, 12, 20), 0.1, 0.22)
+local mainStroke = Instance.new("UIStroke", Main)
+mainStroke.Thickness = 1.5
+RegisterThemeStroke(mainStroke)
 
 local MainScale = Instance.new("UIScale", Main)
 if camera then
 	local function updateScale()
 		local vp = camera.ViewportSize
-		MainScale.Scale = math.clamp(math.min((vp.X - 24) / 456, (vp.Y - 24) / 316), 0.65, 1)
+		MainScale.Scale = math.clamp(math.min((vp.X - 24) / 468, (vp.Y - 24) / 326), 0.65, 1)
 	end
 	updateScale()
 	trackConn(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
@@ -1689,15 +1866,19 @@ end
 trackConn(Main:GetPropertyChangedSignal("Visible"):Connect(refreshRain))
 
 local Header = Instance.new("Frame", Main)
-Header.Name = "Header"; Header.Size = UDim2.new(1, 0, 0, 44); Header.BackgroundTransparency = 1; Header.ZIndex = 15
+Header.Name = "Header"; Header.Size = UDim2.new(1, 0, 0, 46); Header.BackgroundColor3 = Color3.fromRGB(22, 26, 42); Header.BackgroundTransparency = 0.45; Header.ZIndex = 15
+addGlassGradient(Header, Color3.fromRGB(38, 44, 68), Color3.fromRGB(16, 18, 30), 0.3, 0.65)
+
+local headerDivider = Instance.new("Frame", Header)
+headerDivider.Size = UDim2.new(1, -24, 0, 1); headerDivider.Position = UDim2.new(0, 12, 1, -1); headerDivider.BackgroundColor3 = Color3.fromRGB(255, 255, 255); headerDivider.BackgroundTransparency = 0.88; headerDivider.BorderSizePixel = 0; headerDivider.ZIndex = 16
 
 local Title = Instance.new("TextLabel", Header)
-Title.Position = UDim2.new(0, 16, 0, 7); Title.Size = UDim2.new(0, 220, 0, 16); Title.BackgroundTransparency = 1
-Title.Text = APP_TITLE .. " • " .. APP_VERSION; Title.Font = Enum.Font.GothamBlack; Title.TextSize = 13; Title.TextColor3 = Color3.fromRGB(255, 255, 255); Title.TextXAlignment = Enum.TextXAlignment.Left; Title.ZIndex = 16
+Title.Position = UDim2.new(0, 16, 0, 7); Title.Size = UDim2.new(0, 240, 0, 17); Title.BackgroundTransparency = 1
+Title.Text = APP_TITLE .. " • " .. APP_VERSION; Title.Font = Enum.Font.GothamBlack; Title.TextSize = 13.5; Title.TextColor3 = Color3.fromRGB(255, 255, 255); Title.TextXAlignment = Enum.TextXAlignment.Left; Title.ZIndex = 17
 
 local SubTitle = Instance.new("TextLabel", Header)
-SubTitle.Position = UDim2.new(0, 16, 0, 23); SubTitle.Size = UDim2.new(0, 200, 0, 12); SubTitle.BackgroundTransparency = 1
-SubTitle.Text = "by " .. APP_AUTHOR .. " • Glass & Live UI"; SubTitle.Font = Enum.Font.GothamBold; SubTitle.TextSize = 8.5; SubTitle.TextXAlignment = Enum.TextXAlignment.Left; SubTitle.ZIndex = 16
+SubTitle.Position = UDim2.new(0, 16, 0, 24); SubTitle.Size = UDim2.new(0, 230, 0, 13); SubTitle.BackgroundTransparency = 1
+SubTitle.Text = "by " .. APP_AUTHOR .. " • Glass & Live UI"; SubTitle.Font = Enum.Font.GothamBold; SubTitle.TextSize = 9; SubTitle.TextXAlignment = Enum.TextXAlignment.Left; SubTitle.ZIndex = 17
 RegisterThemeText(SubTitle)
 
 local function minimizeUI()
@@ -1709,7 +1890,7 @@ end
 
 local function maximizeUI()
 	FloatingOpen.Visible = false; Main.Visible = true; Main.Size = UDim2.fromOffset(0, 0); Main.Position = UDim2.fromScale(0.5, 0.5)
-	TweenService:Create(Main, TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(456, 316), Position = UDim2.new(0.5, -228, 0.5, -158) }):Play()
+	TweenService:Create(Main, TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(468, 326), Position = UDim2.new(0.5, -234, 0.5, -163) }):Play()
 	refreshRain()
 end
 
@@ -1721,6 +1902,7 @@ local function fullCloseUI()
 	SoruController.disableAll()
 	ClientTweaks.ResetAll()
 	FastAttackEngine.disable()
+	BuddySwordXModule.setEnabled(false)
 	MacroEngine.destroyMobileButton()
 	WidgetsModule.DestroyAll()
 	FOVModule.disable()
@@ -1733,15 +1915,15 @@ end
 
 local function makeHeaderBtn(sym, offX, col, cb)
 	local b = Instance.new("TextButton", Header)
-	b.Size = UDim2.fromOffset(25, 25); b.Position = UDim2.new(1, offX, 0.5, -12.5)
-	b.BackgroundColor3 = Color3.fromRGB(18, 18, 30); b.BackgroundTransparency = 0.35
-	b.Text = sym; b.Font = Enum.Font.GothamBold; b.TextSize = 12; b.TextColor3 = col; b.ZIndex = 16
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-	Instance.new("UIStroke", b).Color = col
+	b.Size = UDim2.fromOffset(26, 26); b.Position = UDim2.new(1, offX, 0.5, -13)
+	b.BackgroundColor3 = Color3.fromRGB(24, 28, 44); b.BackgroundTransparency = 0.25
+	b.Text = sym; b.Font = Enum.Font.GothamBold; b.TextSize = 12; b.TextColor3 = col; b.ZIndex = 17
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+	local st = Instance.new("UIStroke", b); st.Color = col; st.Transparency = 0.35
 	ConnectButton(b, cb)
 end
-makeHeaderBtn("-", -62, Color3.fromRGB(255, 255, 255), minimizeUI)
-makeHeaderBtn("X", -32, Color3.fromRGB(255, 85, 85), fullCloseUI)
+makeHeaderBtn("-", -64, Color3.fromRGB(255, 255, 255), minimizeUI)
+makeHeaderBtn("X", -33, Color3.fromRGB(255, 95, 95), fullCloseUI)
 ConnectButton(FloatingOpen, maximizeUI)
 
 do
@@ -1763,52 +1945,66 @@ do
 end
 
 local Dock = Instance.new("ScrollingFrame", Main)
-Dock.Name = "BottomDock"; Dock.Size = UDim2.new(0, 102, 1, -54); Dock.Position = UDim2.fromOffset(8, 46)
-Dock.BackgroundColor3 = Color3.fromRGB(14, 14, 24); Dock.BackgroundTransparency = 0.45; Dock.ScrollBarThickness = 0; Dock.ZIndex = 15
-Instance.new("UICorner", Dock).CornerRadius = UDim.new(0, 14)
+Dock.Name = "BottomDock"; Dock.Size = UDim2.new(0, 108, 1, -58); Dock.Position = UDim2.fromOffset(10, 50)
+Dock.BackgroundColor3 = Color3.fromRGB(16, 18, 30); Dock.BackgroundTransparency = 0.35; Dock.ScrollBarThickness = 0; Dock.ZIndex = 15
+Instance.new("UICorner", Dock).CornerRadius = UDim.new(0, 15)
+addGlassGradient(Dock, Color3.fromRGB(28, 32, 50), Color3.fromRGB(12, 14, 24), 0.25, 0.45)
 RegisterThemeStroke(Instance.new("UIStroke", Dock))
+local dockPad = Instance.new("UIPadding", Dock)
+dockPad.PaddingTop = UDim.new(0, 6); dockPad.PaddingBottom = UDim.new(0, 6)
 local dockList = Instance.new("UIListLayout", Dock)
 dockList.Padding = UDim.new(0, 4); dockList.HorizontalAlignment = Enum.HorizontalAlignment.Center
 dockList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	Dock.CanvasSize = UDim2.new(0, 0, 0, dockList.AbsoluteContentSize.Y + 12)
+	Dock.CanvasSize = UDim2.new(0, 0, 0, dockList.AbsoluteContentSize.Y + 14)
 end)
 
 local PageContainer = Instance.new("Frame", Main)
-PageContainer.Name = "PageContainer"; PageContainer.Size = UDim2.new(1, -124, 1, -54); PageContainer.Position = UDim2.fromOffset(116, 46)
+PageContainer.Name = "PageContainer"; PageContainer.Size = UDim2.new(1, -134, 1, -58); PageContainer.Position = UDim2.fromOffset(124, 50)
 PageContainer.BackgroundTransparency = 1; PageContainer.ZIndex = 10
 
-local Pages, DockButtons = {}, {}
+local Pages, DockButtons, DockBars = {}, {}, {}
 local function SelectTab(id)
 	for k, p in pairs(Pages) do p.Visible = (k == id) end
 	for k, b in pairs(DockButtons) do
-		b.BackgroundColor3 = (k == id) and State.Accent or Color3.fromRGB(22, 22, 36)
+		local active = (k == id)
+		b.BackgroundColor3 = active and Color3.fromRGB(28, 34, 52) or Color3.fromRGB(20, 23, 36)
+		b.BackgroundTransparency = active and 0.12 or 0.42
+		b.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(195, 200, 224)
+		if DockBars[k] then DockBars[k].Visible = active end
 	end
 end
 
 local function CreateTabPage(id, labelText, order)
 	local page = Instance.new("ScrollingFrame", PageContainer)
 	page.Name = id .. "Page"; page.Size = UDim2.fromScale(1, 1); page.BackgroundTransparency = 1
-	page.ScrollBarThickness = 4; page.Visible = false; page.ZIndex = 10
+	page.ScrollBarThickness = 3; page.ScrollBarImageColor3 = State.Accent; page.Visible = false; page.ZIndex = 10
 	local pList = Instance.new("UIListLayout", page)
-	pList.Padding = UDim.new(0, 6); pList.SortOrder = Enum.SortOrder.LayoutOrder
+	pList.Padding = UDim.new(0, 7); pList.SortOrder = Enum.SortOrder.LayoutOrder
 	pList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 		page.CanvasSize = UDim2.new(0, 0, 0, pList.AbsoluteContentSize.Y + 40)
 	end)
 	local btn = Instance.new("TextButton", Dock)
-	btn.Name = "Dock_" .. id; btn.LayoutOrder = order; btn.Size = UDim2.new(1, -10, 0, 27)
-	btn.BackgroundColor3 = Color3.fromRGB(22, 22, 36); btn.Text = labelText; btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 10; btn.TextColor3 = Color3.fromRGB(235, 234, 250); btn.ZIndex = 16
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	btn.Name = "Dock_" .. id; btn.LayoutOrder = order; btn.Size = UDim2.new(1, -10, 0, 28)
+	btn.BackgroundColor3 = Color3.fromRGB(20, 23, 36); btn.BackgroundTransparency = 0.42; btn.Text = labelText; btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 10; btn.TextColor3 = Color3.fromRGB(195, 200, 224); btn.ZIndex = 16
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+	local bar = Instance.new("Frame", btn)
+	bar.Size = UDim2.new(0, 3, 0.58, 0); bar.Position = UDim2.new(0, 4, 0.21, 0); bar.BorderSizePixel = 0; bar.Visible = false; bar.ZIndex = 17
+	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+	RegisterThemeFill(bar)
 	ConnectButton(btn, function() SelectTab(id) end)
 	Pages[id] = page
 	DockButtons[id] = btn
+	DockBars[id] = bar
 	return page
 end
 
 local function CreateSection(parent, title)
 	local card = Instance.new("Frame", parent)
-	card.Size = UDim2.new(1, 0, 0, 34); card.BackgroundColor3 = Color3.fromRGB(16, 16, 28); card.BackgroundTransparency = 0.42; card.ZIndex = 11
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+	card.Size = UDim2.new(1, 0, 0, 36); card.BackgroundColor3 = Color3.fromRGB(18, 21, 34); card.BackgroundTransparency = 0.25; card.ZIndex = 11
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 14)
+	addGlassGradient(card, Color3.fromRGB(32, 36, 56), Color3.fromRGB(14, 16, 26), 0.2, 0.45)
+	local st = Instance.new("UIStroke", card); st.Color = Color3.fromRGB(255, 255, 255); st.Transparency = 0.9
 	local pad = Instance.new("UIPadding", card)
 	pad.PaddingTop = UDim.new(0, 8); pad.PaddingBottom = UDim.new(0, 8); pad.PaddingLeft = UDim.new(0, 10); pad.PaddingRight = UDim.new(0, 10)
 	local list = Instance.new("UIListLayout", card)
@@ -1826,27 +2022,27 @@ end
 local function CreateLabel(parent, text)
 	local lbl = Instance.new("TextLabel", parent)
 	lbl.Size = UDim2.new(1, 0, 0, 17); lbl.BackgroundTransparency = 1
-	lbl.Text = text; lbl.Font = State.Font; lbl.TextSize = 10; lbl.TextColor3 = Color3.fromRGB(205, 205, 225); lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 12
+	lbl.Text = text; lbl.Font = State.Font; lbl.TextSize = 10; lbl.TextColor3 = Color3.fromRGB(205, 210, 232); lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 12
 	return lbl
 end
 
 local function CreateToggle(parent, key, text, default, cb)
 	local s = (default == true)
 	local row = Instance.new("Frame", parent)
-	row.Size = UDim2.new(1, 0, 0, 27); row.BackgroundColor3 = Color3.fromRGB(22, 22, 36); row.BackgroundTransparency = 0.45; row.ZIndex = 12
-	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+	row.Size = UDim2.new(1, 0, 0, 28); row.BackgroundColor3 = Color3.fromRGB(24, 28, 44); row.BackgroundTransparency = 0.32; row.ZIndex = 12
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
 	local lbl = Instance.new("TextLabel", row)
-	lbl.Size = UDim2.new(1, -56, 1, 0); lbl.Position = UDim2.fromOffset(10, 0); lbl.BackgroundTransparency = 1
-	lbl.Text = text; lbl.Font = State.Font; lbl.TextSize = 10.5; lbl.TextColor3 = Color3.fromRGB(235, 235, 250); lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 13
+	lbl.Size = UDim2.new(1, -58, 1, 0); lbl.Position = UDim2.fromOffset(10, 0); lbl.BackgroundTransparency = 1
+	lbl.Text = text; lbl.Font = State.Font; lbl.TextSize = 10.5; lbl.TextColor3 = Color3.fromRGB(238, 240, 252); lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 13
 	local pill = Instance.new("TextButton", row)
-	pill.Size = UDim2.fromOffset(38, 19); pill.Position = UDim2.new(1, -46, 0.5, -9.5)
-	pill.BackgroundColor3 = s and State.Accent or Color3.fromRGB(45, 45, 65); pill.Text = ""; pill.ZIndex = 13
+	pill.Size = UDim2.fromOffset(40, 20); pill.Position = UDim2.new(1, -48, 0.5, -10)
+	pill.BackgroundColor3 = s and State.Accent or Color3.fromRGB(42, 46, 66); pill.Text = ""; pill.ZIndex = 13
 	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 	if s then SetActiveToggle(pill, true) end
 	local function apply(ns, silent)
 		s = (ns == true)
 		SetActiveToggle(pill, s)
-		if not s then pill.BackgroundColor3 = Color3.fromRGB(45, 45, 65) end
+		if not s then pill.BackgroundColor3 = Color3.fromRGB(42, 46, 66) end
 		if not silent then
 			if cb then cb(s) end
 			if ThemeRegistry.TriggerSave then ThemeRegistry.TriggerSave() end
@@ -1861,13 +2057,13 @@ end
 local function CreateSlider(parent, key, text, minV, maxV, defV, cb)
 	local val = math.clamp(defV or minV, minV, maxV)
 	local box = Instance.new("Frame", parent)
-	box.Size = UDim2.new(1, 0, 0, 36); box.BackgroundColor3 = Color3.fromRGB(22, 22, 36); box.BackgroundTransparency = 0.45; box.ZIndex = 12
-	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+	box.Size = UDim2.new(1, 0, 0, 38); box.BackgroundColor3 = Color3.fromRGB(24, 28, 44); box.BackgroundTransparency = 0.32; box.ZIndex = 12
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
 	local lbl = Instance.new("TextLabel", box)
 	lbl.Size = UDim2.new(1, -20, 0, 15); lbl.Position = UDim2.fromOffset(10, 3); lbl.BackgroundTransparency = 1
-	lbl.Text = text .. ": " .. tostring(val); lbl.Font = State.Font; lbl.TextSize = 10; lbl.TextColor3 = Color3.fromRGB(220, 220, 240); lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 13
+	lbl.Text = text .. ": " .. tostring(val); lbl.Font = State.Font; lbl.TextSize = 10; lbl.TextColor3 = Color3.fromRGB(224, 228, 246); lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.ZIndex = 13
 	local track = Instance.new("TextButton", box)
-	track.Size = UDim2.new(1, -20, 0, 7); track.Position = UDim2.fromOffset(10, 22); track.BackgroundColor3 = Color3.fromRGB(42, 42, 62); track.Text = ""; track.ZIndex = 13
+	track.Size = UDim2.new(1, -20, 0, 7); track.Position = UDim2.fromOffset(10, 23); track.BackgroundColor3 = Color3.fromRGB(42, 46, 66); track.Text = ""; track.ZIndex = 13
 	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
 	local fill = Instance.new("Frame", track)
 	fill.Size = UDim2.fromScale((val - minV) / math.max(maxV - minV, 0.001), 1); fill.ZIndex = 14
@@ -1908,9 +2104,10 @@ local function CreateDropdown(parent, key, text, opts, defV, cb)
 	for i, o in ipairs(opts) do if o == defV then idx = i; break end end
 	local cur = opts[idx] or opts[1]
 	local b = Instance.new("TextButton", parent)
-	b.Size = UDim2.new(1, 0, 0, 27); b.BackgroundColor3 = Color3.fromRGB(24, 24, 38); b.BackgroundTransparency = 0.35
+	b.Size = UDim2.new(1, 0, 0, 28); b.BackgroundColor3 = Color3.fromRGB(26, 30, 48); b.BackgroundTransparency = 0.25
 	b.Text = text .. ": " .. tostring(cur); b.Font = State.Font; b.TextSize = 10.5; b.TextColor3 = Color3.fromRGB(255, 255, 255); b.ZIndex = 12
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+	local st = Instance.new("UIStroke", b); st.Color = Color3.fromRGB(255, 255, 255); st.Transparency = 0.9
 	local function pick(choice, silent)
 		cur = choice
 		for i, o in ipairs(opts) do if o == choice then idx = i; break end end
@@ -1932,9 +2129,10 @@ end
 
 local function CreateButton(parent, text, cb)
 	local b = Instance.new("TextButton", parent)
-	b.Size = UDim2.new(1, 0, 0, 27); b.BackgroundColor3 = Color3.fromRGB(24, 24, 38); b.BackgroundTransparency = 0.35
+	b.Size = UDim2.new(1, 0, 0, 28); b.BackgroundColor3 = Color3.fromRGB(28, 32, 52); b.BackgroundTransparency = 0.22
 	b.Text = text; b.Font = Enum.Font.GothamBold; b.TextSize = 10.5; b.TextColor3 = Color3.fromRGB(255, 255, 255); b.ZIndex = 12
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+	local st = Instance.new("UIStroke", b); RegisterThemeStroke(st); st.Transparency = 0.55
 	ConnectButton(b, cb)
 	return b
 end
@@ -1954,7 +2152,7 @@ end
 -- Build all 10 tabs in isolated blocks
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
-	CreateLabel(homeSec, "Glass UI + Live Wallpapers + Aimbot + ESP + Soru + Macro")
+	CreateLabel(homeSec, "Modern Glass UI + Aimbot + Buddy Sword X + ESP + Macro")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
 	CreateButton(homeSec, "Rejoin Server", function()
 		local ts = game:GetService("TeleportService")
@@ -1962,18 +2160,24 @@ do
 	end)
 
 	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
-	local aimSec = CreateSection(aimPage, "Silent Aim & FOV")
+	local aimSec = CreateSection(aimPage, "Silent Aim, Buddy Sword X & FOV")
 	CreateToggle(aimSec, "PlayerAim", "Player Silent Aim", false, function(v)
 		AimbotCore.PlayerAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
 	CreateToggle(aimSec, "NPCAim", "NPC / Enemy Silent Aim", false, function(v)
 		AimbotCore.NPCAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
+	CreateToggle(aimSec, "BuddyX", "Buddy Sword X Always Hit", false, function(v)
+		BuddySwordXModule.setEnabled(v)
+	end)
+	CreateButton(aimSec, "Snap Buddy Sword X to Target Now", function()
+		BuddySwordXModule.triggerNow()
+	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
-	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v end)
+	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
-	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 3000, 1000, function(v) AimbotCore.MaxRange = v end)
+	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 3000, 2500, function(v) AimbotCore.MaxRange = v end)
 	CreateToggle(aimSec, "Prediction", "Velocity Prediction", true, function(v) AimbotCore.PredictionEnabled = v end)
 	CreateSlider(aimSec, "PredAmt", "Prediction Amount", 0, 0.35, 0.12, function(v) AimbotCore.PredictionAmount = v end)
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
@@ -2067,7 +2271,7 @@ do
 			if exMakeDir and exIsDir and not exIsDir(CONFIG_FOLDER) then exMakeDir(CONFIG_FOLDER) end
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
-				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, teamCheck = AimbotCore.TeamCheck,
+				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, buddyX = BuddySwordXModule.Enabled, teamCheck = AimbotCore.TeamCheck,
 				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
 				maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount,
 				fovVis = FOVModule.Enabled, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode, tracers = TracersModule.Enabled,
@@ -2110,8 +2314,9 @@ do
 
 			setTog("PlayerAim", d.playerAim, function(v) AimbotCore.PlayerAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end end)
 			setTog("NPCAim", d.npcAim, function(v) AimbotCore.NPCAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end end)
+			setTog("BuddyX", d.buddyX, function(v) BuddySwordXModule.setEnabled(v) end)
 			setTog("TeamCheck", d.teamCheck, function(v) AimbotCore.TeamCheck = v end)
-			setDrp("Hitbox", d.hitbox, function(v) AimbotCore.TargetHitbox = v end)
+			setDrp("Hitbox", d.hitbox, function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
 			setDrp("AimMode", d.aimMode, function(v) AimbotCore.AimMode = v end)
 			setDrp("Priority", d.priority, function(v) AimbotCore.TargetPriority = v end)
 			setSld("MaxRange", d.maxRange, function(v) AimbotCore.MaxRange = v end)
@@ -2212,6 +2417,7 @@ end
 _G.EtherealHub = {
 	Version = APP_VERSION,
 	AimbotCore = AimbotCore,
+	BuddySwordXModule = BuddySwordXModule,
 	FOVModule = FOVModule,
 	TracersModule = TracersModule,
 	ESPModule = ESPModule,
@@ -2226,4 +2432,4 @@ _G.EtherealHub = {
 
 SelectTab("Home")
 maximizeUI()
-Notify(APP_TITLE, "Version " .. APP_VERSION .. " loaded with all tabs.")
+Notify(APP_TITLE, "Version " .. APP_VERSION .. " loaded.")
