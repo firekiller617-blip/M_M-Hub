@@ -18,7 +18,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "M_M HUB"
-local APP_VERSION = "v4.4"
+local APP_VERSION = "v4.5"
 local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -1370,7 +1370,7 @@ local SoruController = (function()
 end)()
 
 -- ============================================================
--- DARLING X - SMART MACRO ENGINE (VERSION 1.3)
+-- SMART MACRO ENGINE (10 BLOCKS + HOLD + DELAY + JUMP)
 -- ============================================================
 local MacroEngine = (function()
     local LocalPlayer = Players.LocalPlayer
@@ -1387,51 +1387,55 @@ local MacroEngine = (function()
         pcall(function() VIM = game:GetService("VirtualInputManager") end)
     end
 
+    local MAX_BLOCKS = 10
+
+    local function makeDefaultBlocks()
+        local presets = {
+            { Enabled = true,  Weapon = "Melee", Skill = "Z", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+            { Enabled = true,  Weapon = "Sword", Skill = "X", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 1 },
+            { Enabled = true,  Weapon = "Melee", Skill = "C", Mode = "Hold", Hold = 0.35, Delay = 0.25, Jumps = 0 },
+            { Enabled = false, Weapon = "Gun",   Skill = "Z", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+            { Enabled = false, Weapon = "Fruit", Skill = "V", Mode = "Hold", Hold = 0.40, Delay = 0.25, Jumps = 1 },
+            { Enabled = false, Weapon = "Melee", Skill = "X", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+            { Enabled = false, Weapon = "Sword", Skill = "Z", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+            { Enabled = false, Weapon = "Fruit", Skill = "Z", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+            { Enabled = false, Weapon = "Gun",   Skill = "X", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+            { Enabled = false, Weapon = "Fruit", Skill = "C", Mode = "Tap",  Hold = 0.05, Delay = 0.20, Jumps = 0 },
+        }
+        local list = {}
+        for i = 1, MAX_BLOCKS do
+            local p = presets[i] or {}
+            list[i] = {
+                Enabled = (p.Enabled == true),
+                Weapon  = p.Weapon or "Melee",
+                Skill   = p.Skill or "Z",
+                Mode    = p.Mode or "Tap",
+                Hold    = tonumber(p.Hold) or 0.05,
+                Delay   = tonumber(p.Delay) or 0.20,
+                Jumps   = tonumber(p.Jumps) or 0,
+            }
+        end
+        return list
+    end
+
     local Engine = {
         Enabled = false,
         Running = false,
         RunToken = 0,
         ActiveSlot = 1,
+        MaxBlocks = MAX_BLOCKS,
         Loop = false,
         TriggerKey = Enum.KeyCode.F,
         ShowMobileButton = false,
         Status = "Idle",
-        Slots = {
-            {
-                Name = "Combo 1",
-                Blocks = {
-                    { Enabled = true,  Weapon = "Melee", Skill = "Z", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = true,  Weapon = "Sword", Skill = "X", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = true,  Weapon = "Melee", Skill = "C", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Gun",   Skill = "Z", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Fruit", Skill = "V", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Melee", Skill = "X", Mode = "Tap", Hold = 0, Jumps = 0 },
-                }
-            },
-            {
-                Name = "Combo 2",
-                Blocks = {
-                    { Enabled = true,  Weapon = "Sword", Skill = "Z", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = true,  Weapon = "Melee", Skill = "Z", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Fruit", Skill = "C", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Gun",   Skill = "X", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Melee", Skill = "C", Mode = "Tap", Hold = 0, Jumps = 0 },
-                    { Enabled = false, Weapon = "Sword", Skill = "X", Mode = "Tap", Hold = 0, Jumps = 0 },
-                }
-            },
-            { Name = "Combo 3", Blocks = {} },
-            { Name = "Combo 4", Blocks = {} },
-            { Name = "Combo 5", Blocks = {} },
-        }
+        Slots = {},
     }
 
     for s = 1, 5 do
-        Engine.Slots[s] = Engine.Slots[s] or { Name = "Combo " .. s, Blocks = {} }
-        for b = 1, 6 do
-            if not Engine.Slots[s].Blocks[b] then
-                Engine.Slots[s].Blocks[b] = { Enabled = false, Weapon = "Melee", Skill = "Z", Mode = "Tap", Hold = 0, Jumps = 0 }
-            end
-        end
+        Engine.Slots[s] = {
+            Name = "Combo " .. s,
+            Blocks = makeDefaultBlocks(),
+        }
     end
 
     Engine.Blocks = Engine.Slots[1].Blocks
@@ -1444,13 +1448,32 @@ local MacroEngine = (function()
     local macroBtn = nil
 
     local function getActiveSlot()
-        return Engine.Slots[Engine.ActiveSlot] or Engine.Slots[1]
+        local sIdx = math.clamp(tonumber(Engine.ActiveSlot) or 1, 1, 5)
+        Engine.ActiveSlot = sIdx
+        Engine.Slots[sIdx] = Engine.Slots[sIdx] or { Name = "Combo " .. sIdx, Blocks = makeDefaultBlocks() }
+        for b = 1, MAX_BLOCKS do
+            if not Engine.Slots[sIdx].Blocks[b] then
+                Engine.Slots[sIdx].Blocks[b] = { Enabled = false, Weapon = "Melee", Skill = "Z", Mode = "Tap", Hold = 0.05, Delay = 0.20, Jumps = 0 }
+            else
+                local blk = Engine.Slots[sIdx].Blocks[b]
+                blk.Hold = tonumber(blk.Hold) or 0.05
+                blk.Delay = tonumber(blk.Delay) or 0.20
+                blk.Jumps = tonumber(blk.Jumps) or 0
+                blk.Mode = (blk.Mode == "Hold") and "Hold" or "Tap"
+            end
+        end
+        Engine.Blocks = Engine.Slots[sIdx].Blocks
+        return Engine.Slots[sIdx]
     end
 
     local function setStatus(t)
         Engine.Status = tostring(t or "Idle")
-        for _, cb in ipairs(statusCallbacks) do
-            pcall(cb, Engine.Status)
+        for i = #statusCallbacks, 1, -1 do
+            local cb = statusCallbacks[i]
+            if type(cb) == "function" then
+                local ok = pcall(cb, Engine.Status)
+                if not ok then table.remove(statusCallbacks, i) end
+            end
         end
     end
 
@@ -1458,11 +1481,21 @@ local MacroEngine = (function()
         return IsScriptRunning and Engine.Running and Engine.RunToken == token
     end
 
+    local function releaseActiveKey()
+        if activeKey and VIM then
+            local k = activeKey
+            pcall(function() VIM:SendKeyEvent(false, k, false, game) end)
+        end
+        activeKey = nil
+    end
+
     local function waitFor(duration, token)
-        local deadline = os.clock() + math.max(0, duration or 0)
+        local secs = math.max(0, tonumber(duration) or 0)
+        if secs <= 0 then return isRunning(token) end
+        local deadline = os.clock() + secs
         while os.clock() < deadline do
             if not isRunning(token) then return false end
-            task.wait()
+            task.wait(0.015)
         end
         return isRunning(token)
     end
@@ -1536,178 +1569,60 @@ local MacroEngine = (function()
         if not hum then return nil end
 
         pcall(function() hum:EquipTool(target) end)
-        local deadline = os.clock() + 0.6
+        local deadline = os.clock() + 0.5
         while os.clock() < deadline do
             if not isRunning(token) then return nil end
             if target.Parent == char then return target end
-            task.wait()
+            task.wait(0.015)
         end
         return target.Parent == char and target or nil
     end
 
-    local smartCooldownCache = {}
-    local smartReadyCache = {}
-
-    local function smartCooldownWidth(cd)
-        if not (cd and cd.Parent) then return 0, "none" end
-        local x = cd.Size.X
-        if math.abs(x.Scale) > 0.002 then return math.abs(x.Scale), "scale" end
-        if math.abs(x.Offset) > 1 then return math.abs(x.Offset), "offset" end
-        return 0, "none"
-    end
-
-    local function smartCooldownActive(cd)
-        return smartCooldownWidth(cd) > 0
-    end
-
-    local function findSmartCooldown(toolName, skill, fresh)
-        local key = tostring(toolName or "") .. "\0" .. tostring(skill or "")
-        local cached = smartCooldownCache[key]
-        if not fresh and cached and cached.Parent then return cached end
-
-        local curLp = LocalPlayer or Players.LocalPlayer
-        local pg = curLp and curLp:FindFirstChildOfClass("PlayerGui")
-        local main = pg and pg:FindFirstChild("Main")
-        local skills = main and main:FindFirstChild("Skills")
-        local frame = skills and skills:FindFirstChild(toolName or "")
-        if not frame and skills then
-            local norm = string.lower(tostring(toolName or "")):gsub("[^%w]", "")
-            for _, child in ipairs(skills:GetChildren()) do
-                local n = string.lower(child.Name):gsub("[^%w]", "")
-                if n == norm or n == norm .. norm or norm == n .. n then
-                    frame = child
-                    break
-                end
-            end
+    local function castBlockSkill(block, token)
+        if not isRunning(token) then return false end
+        local skillName = tostring(block.Skill or "Z")
+        if skillName == "Jump" or skillName == "None" then
+            return true
         end
 
-        local sk = frame and frame:FindFirstChild(tostring(skill or ""))
-        local cd = sk and sk:FindFirstChild("Cooldown")
-        if not (cd and cd:IsA("GuiObject")) then
-            return nil, "cooldown panel was not found for " .. tostring(toolName) .. " " .. tostring(skill)
-        end
-        smartCooldownCache[key] = cd
-        return cd
-    end
-
-    local function waitForSmartCooldownReady(toolName, skill, token, timeout)
-        local key = tostring(toolName or "") .. "\0" .. tostring(skill or "")
-        local deadline = os.clock() + math.max(0.3, tonumber(timeout) or 1.5)
-        local candidate, seenAt = nil, 0
-        local reason = "cooldown panel was not found"
-
-        while isRunning(token) and os.clock() < deadline do
-            local cd, err = findSmartCooldown(toolName, skill, true)
-            if cd then
-                local p1 = cd.Parent
-                local p2 = p1 and p1.Parent
-                if p1 and p2 and (not p1:IsA("GuiObject") or p1.Visible) and (not p2:IsA("GuiObject") or p2.Visible) then
-                    if smartReadyCache[key] == cd then return cd, "" end
-                    if candidate ~= cd then
-                        candidate, seenAt = cd, os.clock()
-                    elseif os.clock() - seenAt >= 0.03 then
-                        smartReadyCache[key] = cd
-                        return cd, ""
-                    end
-                else
-                    candidate, seenAt, reason = nil, 0, "skill HUD is still opening"
-                end
-            else
-                candidate, seenAt, reason = nil, 0, err or reason
-            end
-            task.wait(0.015)
-        end
-        return nil, reason
-    end
-
-    local function waitForSmartCooldown(cd, token, timeout, toolName, skill)
-        local ackDeadline = os.clock() + math.max(0.25, tonumber(timeout) or 1.5)
-        local nextLookup = 0
-        local started, peak, mode, progressDeadline = false, 0, "none", nil
-
-        while isRunning(token) do
-            if os.clock() >= nextLookup then
-                local fresh = findSmartCooldown(toolName, skill, true)
-                if fresh and fresh ~= cd then
-                    if started then peak, mode = 0, "none" end
-                    cd = fresh
-                end
-                nextLookup = os.clock() + 0.05
-            end
-
-            local w, m = smartCooldownWidth(cd)
-            if w > 0 then
-                if not started then
-                    started, peak, mode, progressDeadline = true, w, m, os.clock() + 6
-                elseif m ~= mode then
-                    peak, mode = w, m
-                else
-                    if w > peak then peak = w end
-                    local threshold = (m == "offset") and 1 or 0.003
-                    if threshold < peak - w then
-                        return true, "", true
-                    end
-                end
-            elseif started and peak > 0 then
-                return true, "", true
-            end
-
-            if not started and os.clock() >= ackDeadline then
-                if not (cd and cd.Parent) then
-                    return false, "cooldown HUD was replaced", false
-                end
-                return false, "cast was not acknowledged by cooldown HUD", false
-            end
-
-            if started and progressDeadline and os.clock() >= progressDeadline then
-                return false, "cooldown HUD did not begin progressing", true
-            end
-
-            task.wait(0.015)
-        end
-        return false, "playback was stopped", started
-    end
-
-    local function releaseActiveKey()
-        if activeKey and VIM then
-            local k = activeKey
-            pcall(function() VIM:SendKeyEvent(false, k, false, game) end)
-        end
-        activeKey = nil
-    end
-
-    local function castSmartStep(block, token)
-        if not isRunning(token) then return false, "playback stopped" end
-        local keyCode = Enum.KeyCode[block.Skill or "Z"]
+        local keyCode = Enum.KeyCode[skillName]
         if not keyCode or not VIM then
-            return false, "ability input unavailable [" .. tostring(block.Skill) .. "]"
+            return isRunning(token)
         end
 
-        local duration = 0.045
+        local holdDuration = 0.045
         if block.Mode == "Hold" then
-            duration = math.clamp(tonumber(block.Hold) or 0, 0, 10)
-            if duration == 0 then duration = 0.045 end
+            holdDuration = math.clamp(tonumber(block.Hold) or 0.25, 0.045, 5)
         end
 
         local ok = pcall(function() VIM:SendKeyEvent(true, keyCode, false, game) end)
-        if not ok then return false, "key event failed" end
+        if not ok then
+            releaseActiveKey()
+            return false
+        end
 
         activeKey = keyCode
-        local alive = waitFor(duration, token)
+        local alive = waitFor(holdDuration, token)
         releaseActiveKey()
-        return alive, alive and "" or "playback was stopped"
+        return alive
     end
 
     local function runPostSkillJumps(count, token)
-        count = tonumber(count) or 0
-        if count <= 0 then return true end
+        local jumps = math.clamp(math.floor(tonumber(count) or 0), 0, 10)
+        if jumps <= 0 then return true end
         local curLp = LocalPlayer or Players.LocalPlayer
-        for _ = 1, count do
+        for _ = 1, jumps do
             if not isRunning(token) then return false end
             local char = curLp and curLp.Character
             local hum = char and char:FindFirstChildOfClass("Humanoid")
-            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
-            if not waitFor(0.12, token) then return false end
+            if hum and hum.Health > 0 then
+                pcall(function()
+                    hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+                    hum:ChangeState(Enum.HumanoidStateType.Jumping)
+                    hum.Jump = true
+                end)
+            end
+            if not waitFor(0.14, token) then return false end
         end
         return true
     end
@@ -1730,59 +1645,68 @@ local MacroEngine = (function()
     end
 
     local function runBlock(idx, block, token)
-        setStatus("Block " .. idx .. " (" .. tostring(block.Weapon) .. " " .. tostring(block.Skill) .. ")")
-        local tool = equipWeaponCategory(block.Weapon, token)
         if not isRunning(token) then return false end
+        local wpn = tostring(block.Weapon or "Melee")
+        local skl = tostring(block.Skill or "Z")
+        local mode = tostring(block.Mode or "Tap")
+        local holdVal = math.clamp(tonumber(block.Hold) or 0.05, 0, 5)
+        local delayVal = math.clamp(tonumber(block.Delay) or 0.20, 0, 5)
+        local jumpsVal = math.clamp(math.floor(tonumber(block.Jumps) or 0), 0, 10)
 
-        local toolName = tool and tool.Name or ""
-        local cd = nil
-        if toolName ~= "" then
-            cd = waitForSmartCooldownReady(toolName, block.Skill, token, 1.5)
+        setStatus(string.format("B%d: %s [%s] (%s %.2fs) +%.2fs", idx, wpn, skl, mode, holdVal, delayVal))
+
+        if skl ~= "Jump" and skl ~= "None" then
+            equipWeaponCategory(wpn, token)
             if not isRunning(token) then return false end
-            if cd and smartCooldownActive(cd) then return true end
         end
 
-        local ok = castSmartStep(block, token)
-        if not ok then return isRunning(token) end
+        local castOk = castBlockSkill(block, token)
+        releaseActiveKey()
+        if not castOk or not isRunning(token) then return false end
 
-        if cd then
-            local done, _, started = waitForSmartCooldown(cd, token, 1.5, toolName, block.Skill)
-            if not done and not started and isRunning(token) then
-                if not waitFor(0.035, token) then return false end
-                if not castSmartStep(block, token) then return isRunning(token) end
-                waitForSmartCooldown(cd, token, 1.5, toolName, block.Skill)
-            end
-        else
-            task.wait()
+        if jumpsVal > 0 then
+            if not runPostSkillJumps(jumpsVal, token) then return false end
         end
 
-        return runPostSkillJumps(block.Jumps, token)
+        if delayVal > 0 then
+            if not waitFor(delayVal, token) then return false end
+        end
+
+        return isRunning(token)
     end
 
     local function runMacroSequence(token)
         local slot = getActiveSlot()
-        repeat
-            local anyEnabled = false
-            for idx, block in ipairs(slot.Blocks) do
-                if not isRunning(token) then break end
-                if block.Enabled then
-                    anyEnabled = true
-                    local ok = pcall(runBlock, idx, block, token)
-                    if not ok then
-                        setStatus("Block " .. idx .. " error")
+        local okSeq = pcall(function()
+            repeat
+                local anyEnabled = false
+                for idx = 1, MAX_BLOCKS do
+                    if not isRunning(token) then break end
+                    local block = slot.Blocks[idx]
+                    if block and block.Enabled then
+                        anyEnabled = true
+                        local stepOk = runBlock(idx, block, token)
+                        if not stepOk or not isRunning(token) then
+                            break
+                        end
                     end
                 end
-            end
 
-            if not anyEnabled then
-                setStatus("No blocks enabled")
-                break
-            end
+                if not anyEnabled then
+                    setStatus("No blocks enabled")
+                    break
+                end
 
-            if Engine.Loop and isRunning(token) then
-                task.wait(0.05)
-            end
-        until not Engine.Loop or not isRunning(token)
+                if Engine.Loop and isRunning(token) then
+                    if not waitFor(0.05, token) then break end
+                end
+            until not Engine.Loop or not isRunning(token)
+        end)
+
+        releaseActiveKey()
+        if not okSeq and Engine.RunToken == token then
+            setStatus("Macro error")
+        end
 
         if Engine.RunToken == token then
             macroThread = nil
@@ -1824,17 +1748,20 @@ local MacroEngine = (function()
         end
     end
 
-    function Engine.setSlot(blockIndex, weapon, skill, enabled, mode, hold, jumps)
+    function Engine.setSlot(blockIndex, weapon, skill, enabled, mode, hold, jumps, delay)
+        local idx = math.floor(tonumber(blockIndex) or 0)
+        if idx < 1 or idx > MAX_BLOCKS then return end
         local slot = getActiveSlot()
-        local b = slot.Blocks[blockIndex]
+        local b = slot.Blocks[idx]
         if not b then return end
 
-        if weapon ~= nil then b.Weapon = weapon end
-        if skill ~= nil then b.Skill = skill end
-        if enabled ~= nil then b.Enabled = enabled end
-        if mode ~= nil then b.Mode = mode end
-        if hold ~= nil then b.Hold = tonumber(hold) or 0 end
-        if jumps ~= nil then b.Jumps = tonumber(jumps) or 0 end
+        if weapon ~= nil then b.Weapon = tostring(weapon) end
+        if skill ~= nil then b.Skill = tostring(skill) end
+        if enabled ~= nil then b.Enabled = (enabled == true) end
+        if mode ~= nil then b.Mode = (tostring(mode) == "Hold") and "Hold" or "Tap" end
+        if hold ~= nil then b.Hold = math.clamp(tonumber(hold) or 0, 0, 5) end
+        if jumps ~= nil then b.Jumps = math.clamp(math.floor(tonumber(jumps) or 0), 0, 10) end
+        if delay ~= nil then b.Delay = math.clamp(tonumber(delay) or 0, 0, 5) end
     end
 
     function Engine.setStatusCallback(cb)
@@ -5988,7 +5915,7 @@ local TAB_MIN_CANVAS = {
     Home = 1050,
     Aimbot = 1450,
     PvP = 1200,
-    Macro = 1950,
+    Macro = 3200,
     Soru = 1100,
     Esp = 1150,
     Widgets = 1650,
@@ -6018,7 +5945,7 @@ local function UpdatePageCanvas(page)
     end
     if count > 1 then computedTotal = computedTotal + (count - 1) * spacing end
     local listContent = (pList and pList.AbsoluteContentSize.Y > 0) and pList.AbsoluteContentSize.Y or 0
-    page.CanvasSize = UDim2.new(0, 0, 0, math.max(math.max(computedTotal, listContent) + 50, minH))
+    page.CanvasSize = UDim2.new(0, 0, 0, math.max(math.max(computedTotal, listContent) + 60, minH))
 end
 
 local function UpdateCardGeometry(card)
@@ -6339,113 +6266,37 @@ local function AddToggle(card, text, desc, defaultState, callback, syncKey)
     knob.ZIndex = 13
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-    local state = defaultState == true
-    local function applyVisual(s)
-        state = (s == true)
+    local state = (defaultState == true)
+    local function applyState(nextVal, shouldInvokeCallback)
+        state = (nextVal == true)
         SetActiveToggle(toggle, state)
-        TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quart), {
+        TweenService:Create(knob, TweenInfo.new(0.14), {
             Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
         }):Play()
-    end
-
-    local function setState(s, runCb)
-        applyVisual(s)
-        if runCb and callback then callback(state) end
-        if syncKey then
-            SetSyncedToggleState(syncKey, state, false)
+        if shouldInvokeCallback and callback then
+            callback(state)
         end
-        if TriggerAutoSave then TriggerAutoSave() end
     end
 
     ConnectButton(toggle, function()
-        setState(not state, true)
+        local nextState = not state
+        if syncKey then
+            SetSyncedToggleState(syncKey, nextState, true)
+        else
+            applyState(nextState, true)
+        end
+        if TriggerAutoSave then TriggerAutoSave() end
     end)
 
     if syncKey then
-        registerSyncedToggle(syncKey, function(nextVal, runCb)
-            applyVisual(nextVal)
-            if runCb and callback then callback(state) end
-        end)
+        registerSyncedToggle(syncKey, applyState)
     end
 
     UpdateCardGeometry(card)
-    return { setState = function(v) setState(v, true) end, getState = function() return state end }
+    return row, function(v) applyState(v, false) end, function() return state end
 end
 
-local function AddChoice(card, text, options, defaultIdx, callback)
-    local eCount = (CardElementCounters[card] or 0) + 1
-    CardElementCounters[card] = eCount
-    local row = Instance.new("Frame", card)
-    row.LayoutOrder = eCount
-    row.Size = UDim2.new(1, 0, 0, 26)
-    row.BackgroundColor3 = Color3.fromRGB(22, 22, 36)
-    row.BackgroundTransparency = 0.55
-    row.ZIndex = 11
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
-
-    local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(0.45, -8, 1, 0)
-    lbl.Position = UDim2.new(0, 8, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 9.5
-    lbl.TextColor3 = Color3.fromRGB(235, 235, 250)
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextTruncate = Enum.TextTruncate.AtEnd
-    lbl.ZIndex = 12
-
-    local idx = defaultIdx or 1
-    local btn = Instance.new("TextButton", row)
-    btn.Size = UDim2.new(0.52, -4, 0, 20)
-    btn.Position = UDim2.new(0.48, 0, 0, 3)
-    btn.BackgroundColor3 = Color3.fromRGB(30, 30, 48)
-    btn.BackgroundTransparency = 0.35
-    btn.Text = tostring(options[idx] or "")
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 9.5
-    btn.TextColor3 = CurrentAccent
-    btn.AutoButtonColor = false
-    btn.ZIndex = 12
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-    RegisterThemeText(btn)
-
-    local function applyIndex(newIdx)
-        if #options == 0 then return end
-        idx = ((newIdx - 1) % #options) + 1
-        btn.Text = tostring(options[idx])
-        if callback then callback(options[idx], idx) end
-        if TriggerAutoSave then TriggerAutoSave() end
-    end
-
-    ConnectButton(btn, function()
-        applyIndex(idx + 1)
-    end)
-
-    UpdateCardGeometry(card)
-    return {
-        setIndex = function(i) applyIndex(i) end,
-        setValue = function(v)
-            for i, opt in ipairs(options) do
-                if tostring(opt) == tostring(v) then
-                    applyIndex(i)
-                    return
-                end
-            end
-        end,
-        setOptions = function(newOpts, newIdx)
-            options = newOpts or {}
-            if #options > 0 then
-                applyIndex(newIdx or 1)
-            else
-                btn.Text = ""
-            end
-        end,
-        getValue = function() return options[idx] end,
-    }
-end
-
-local function AddSlider(card, text, minVal, maxVal, defaultVal, callback)
+local function AddSlider(card, text, minVal, maxVal, defaultVal, decimals, callback)
     local eCount = (CardElementCounters[card] or 0) + 1
     CardElementCounters[card] = eCount
     local row = Instance.new("Frame", card)
@@ -6456,91 +6307,164 @@ local function AddSlider(card, text, minVal, maxVal, defaultVal, callback)
     row.ZIndex = 11
     Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
 
-    local val = math.clamp(defaultVal or minVal, minVal, maxVal)
-
     local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(0.65, -8, 0, 14)
-    lbl.Position = UDim2.new(0, 8, 0, 2)
+    lbl.Size = UDim2.new(0.65, 0, 0, 14)
+    lbl.Position = UDim2.new(0, 8, 0, 3)
     lbl.BackgroundTransparency = 1
     lbl.Text = text
     lbl.Font = Enum.Font.GothamBold
     lbl.TextSize = 9.5
-    lbl.TextColor3 = Color3.fromRGB(235, 235, 250)
+    lbl.TextColor3 = Color3.fromRGB(240, 240, 255)
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.ZIndex = 12
 
-    local vLbl = Instance.new("TextLabel", row)
-    vLbl.Size = UDim2.new(0.35, -8, 0, 14)
-    vLbl.Position = UDim2.new(0.65, 0, 0, 2)
-    vLbl.BackgroundTransparency = 1
-    vLbl.Text = tostring(val)
-    vLbl.Font = Enum.Font.GothamBold
-    vLbl.TextSize = 9.5
-    vLbl.TextColor3 = CurrentAccent
-    vLbl.TextXAlignment = Enum.TextXAlignment.Right
-    vLbl.ZIndex = 12
-    RegisterThemeText(vLbl)
+    local valLbl = Instance.new("TextLabel", row)
+    valLbl.Size = UDim2.new(0.32, 0, 0, 14)
+    valLbl.Position = UDim2.new(0.66, 0, 0, 3)
+    valLbl.BackgroundTransparency = 1
+    valLbl.Text = tostring(defaultVal)
+    valLbl.Font = Enum.Font.GothamBlack
+    valLbl.TextSize = 9.5
+    valLbl.TextColor3 = CurrentAccent
+    valLbl.TextXAlignment = Enum.TextXAlignment.Right
+    valLbl.ZIndex = 12
+    RegisterThemeText(valLbl)
 
-    local track = Instance.new("TextButton", row)
-    track.Size = UDim2.new(1, -16, 0, 8)
-    track.Position = UDim2.new(0, 8, 0, 20)
-    track.BackgroundColor3 = Color3.fromRGB(36, 36, 56)
-    track.Text = ""
-    track.AutoButtonColor = false
-    track.ZIndex = 12
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+    local barBg = Instance.new("Frame", row)
+    barBg.Size = UDim2.new(1, -16, 0, 7)
+    barBg.Position = UDim2.new(0, 8, 0, 21)
+    barBg.BackgroundColor3 = Color3.fromRGB(32, 32, 48)
+    barBg.ZIndex = 12
+    Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
 
-    local fill = Instance.new("Frame", track)
-    local initPct = (maxVal > minVal) and ((val - minVal) / (maxVal - minVal)) or 0
-    fill.Size = UDim2.new(math.clamp(initPct, 0, 1), 0, 1, 0)
+    local initPct = math.clamp((defaultVal - minVal) / math.max(maxVal - minVal, 0.0001), 0, 1)
+    local fill = Instance.new("Frame", barBg)
+    fill.Size = UDim2.new(initPct, 0, 1, 0)
     fill.BackgroundColor3 = CurrentAccent
-    fill.BorderSizePixel = 0
     fill.ZIndex = 13
     Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
     RegisterThemeFill(fill)
 
-    local function setFromX(absX)
-        local w = math.max(track.AbsoluteSize.X, 1)
-        local pct = math.clamp((absX - track.AbsolutePosition.X) / w, 0, 1)
-        local raw = minVal + (maxVal - minVal) * pct
-        local rounded = (maxVal - minVal <= 5) and (math.floor(raw * 100 + 0.5) / 100) or math.floor(raw + 0.5)
-        val = math.clamp(rounded, minVal, maxVal)
-        local finalPct = (maxVal > minVal) and ((val - minVal) / (maxVal - minVal)) or 0
-        fill.Size = UDim2.new(finalPct, 0, 1, 0)
-        vLbl.Text = tostring(val)
-        if callback then callback(val) end
-        if TriggerAutoSave then TriggerAutoSave() end
+    local function setVal(v, fire)
+        local clamped = math.clamp(v, minVal, maxVal)
+        if decimals and decimals > 0 then
+            local mult = 10 ^ decimals
+            clamped = math.floor(clamped * mult + 0.5) / mult
+        else
+            clamped = math.floor(clamped + 0.5)
+        end
+        local pct = (clamped - minVal) / math.max(maxVal - minVal, 0.0001)
+        fill.Size = UDim2.new(math.clamp(pct, 0, 1), 0, 1, 0)
+        valLbl.Text = tostring(clamped)
+        if fire and callback then callback(clamped) end
     end
 
     local sliding = false
-    track.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+    local function updateFromInput(input)
+        local xPos = input.Position.X
+        local absX = barBg.AbsolutePosition.X
+        local width = math.max(barBg.AbsoluteSize.X, 1)
+        local pct = math.clamp((xPos - absX) / width, 0, 1)
+        setVal(minVal + pct * (maxVal - minVal), true)
+    end
+
+    trackConn(barBg.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             sliding = true
-            setFromX(inp.Position.X)
-        end
-    end)
-    trackConn(UserInputService.InputChanged:Connect(function(inp)
-        if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            setFromX(inp.Position.X)
+            updateFromInput(input)
         end
     end))
-    trackConn(UserInputService.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+    trackConn(UserInputService.InputChanged:Connect(function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateFromInput(input)
+        end
+    end))
+    trackConn(UserInputService.InputEnded:Connect(function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
             sliding = false
+            if TriggerAutoSave then TriggerAutoSave() end
         end
     end))
 
     UpdateCardGeometry(card)
-    return {
-        setValue = function(v)
-            val = math.clamp(tonumber(v) or minVal, minVal, maxVal)
-            local pct = (maxVal > minVal) and ((val - minVal) / (maxVal - minVal)) or 0
-            fill.Size = UDim2.new(pct, 0, 1, 0)
-            vLbl.Text = tostring(val)
-            if callback then callback(val) end
-        end,
-        getValue = function() return val end,
-    }
+    return row, function(v) setVal(v, false) end
+end
+
+local function AddDropdown(card, text, options, defaultOption, callback)
+    local eCount = (CardElementCounters[card] or 0) + 1
+    CardElementCounters[card] = eCount
+    local idx = 1
+    for i, opt in ipairs(options) do
+        if opt == defaultOption then idx = i break end
+    end
+
+    local btn = Instance.new("TextButton", card)
+    btn.LayoutOrder = eCount
+    btn.Size = UDim2.new(1, 0, 0, 25)
+    btn.BackgroundColor3 = Color3.fromRGB(26, 26, 42)
+    btn.BackgroundTransparency = 0.45
+    btn.Text = text .. ": " .. tostring(options[idx] or "")
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 9.5
+    btn.TextColor3 = Color3.fromRGB(240, 240, 255)
+    btn.AutoButtonColor = false
+    btn.ZIndex = 11
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    local bStroke = Instance.new("UIStroke", btn)
+    bStroke.Color = CurrentAccent
+    bStroke.Thickness = 0.8
+    bStroke.Transparency = 0.55
+    RegisterThemeStroke(bStroke)
+
+    local function setOption(optVal, fire)
+        for i, opt in ipairs(options) do
+            if opt == optVal then idx = i break end
+        end
+        btn.Text = text .. ": " .. tostring(options[idx] or "")
+        if fire and callback then callback(options[idx]) end
+    end
+
+    ConnectButton(btn, function()
+        if #options == 0 then return end
+        idx = (idx % #options) + 1
+        setOption(options[idx], true)
+        if TriggerAutoSave then TriggerAutoSave() end
+    end)
+
+    UpdateCardGeometry(card)
+    return btn, function(v) setOption(v, false) end
+end
+
+local function AddInput(card, placeholderText, defaultText, callback)
+    local eCount = (CardElementCounters[card] or 0) + 1
+    CardElementCounters[card] = eCount
+    local box = Instance.new("TextBox", card)
+    box.LayoutOrder = eCount
+    box.Size = UDim2.new(1, 0, 0, 25)
+    box.BackgroundColor3 = Color3.fromRGB(22, 22, 36)
+    box.BackgroundTransparency = 0.45
+    box.PlaceholderText = placeholderText
+    box.Text = defaultText or ""
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 9.5
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.PlaceholderColor3 = Color3.fromRGB(145, 145, 175)
+    box.ClearTextOnFocus = false
+    box.ZIndex = 11
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+    local bStroke = Instance.new("UIStroke", box)
+    bStroke.Color = CurrentAccent
+    bStroke.Thickness = 0.8
+    bStroke.Transparency = 0.5
+    RegisterThemeStroke(bStroke)
+
+    trackConn(box.FocusLost:Connect(function()
+        if callback then callback(box.Text) end
+        if TriggerAutoSave then TriggerAutoSave() end
+    end))
+
+    UpdateCardGeometry(card)
+    return box
 end
 
 -- ============================================================
@@ -6550,514 +6474,570 @@ end
 -- 1. HOME TAB
 do
     local page = Pages.Home
-    local welcomeCard = CreateCard(page, "Welcome & Player Telemetry")
-    AddLabel(welcomeCard, "Welcome to " .. APP_TITLE .. " (" .. APP_VERSION .. ").")
-    local nameLbl = AddLabel(welcomeCard, "Player: " .. (lp and lp.DisplayName or "Guest"))
-    local rankLbl = AddLabel(welcomeCard, "Bounty: -- | Honor: --")
-    local fruitLbl = AddLabel(welcomeCard, "Fruit: None | Race: --")
+    local welcomeCard = CreateCard(page, "Welcome & Quick Overview")
+    AddLabel(welcomeCard, "M_M HUB " .. APP_VERSION .. "  •  Modern Glass & Live UI")
+    AddLabel(welcomeCard, "Player: " .. (lp and lp.DisplayName or "Player") .. "  |  Executor Ready")
 
-    task.spawn(function()
-        while IsScriptRunning do
-            pcall(function()
-                if lp then
-                    nameLbl.Text = "Player: " .. lp.DisplayName .. " (@" .. lp.Name .. ")"
-                    local ls = lp:FindFirstChild("leaderstats")
-                    local bh = ls and ls:FindFirstChild("Bounty/Honor")
-                    rankLbl.Text = "Bounty / Honor: " .. (bh and FormatNumber(bh.Value) or "--")
-                    local data = lp:FindFirstChild("Data")
-                    local df = data and data:FindFirstChild("DevilFruit")
-                    local rc = data and data:FindFirstChild("Race")
-                    fruitLbl.Text = "Fruit: " .. (df and tostring(df.Value) ~= "" and tostring(df.Value) or "None") .. " | Race: " .. (rc and tostring(rc.Value) or "--")
-                end
-            end)
-            task.wait(1.5)
-        end
-    end)
-
-    local moveCard = CreateCard(page, "Character Movement & Mobility")
-    local walkToggle = AddToggle(moveCard, "Custom WalkSpeed", "Override character walk speed", false, function(s)
-        MovementEngine.SetWalkSpeed(s, MovementEngine.WalkSpeedValue)
-    end, "WalkSpeed")
-    local walkSlider = AddSlider(moveCard, "WalkSpeed Value", 16, 500, 150, function(v)
-        MovementEngine.SetWalkSpeedValue(v)
-        if MovementEngine.WalkSpeedEnabled then
-            MovementEngine.SetWalkSpeed(true, v)
-        end
-    end)
-
-    local dashToggle = AddToggle(moveCard, "Custom Dash Length", "Modify dash impulse distance", false, function(s)
-        MovementEngine.SetDashLength(s, MovementEngine.DashLengthValue)
-    end, "DashLength")
-    local dashSlider = AddSlider(moveCard, "Dash Distance", 5, 120, 30, function(v)
-        MovementEngine.SetDashDistance(v)
-    end)
-
-    local sjToggle = AddToggle(moveCard, "Super Jump", "High vertical jump + floating button", false, function(s)
-        MovementEngine.SetSuperJump(s, MovementEngine.SuperJumpPower)
-    end, "SuperJump")
-    local sjSlider = AddSlider(moveCard, "Super Jump Power", 80, 450, 216, function(v)
-        MovementEngine.SetSuperJumpPower(v)
-    end)
-
-    AddToggle(moveCard, "Infinite Jump", "Jump repeatedly mid-air", false, function(s)
-        MovementEngine.SetInfiniteJump(s)
-    end, "InfJump")
-
-    AddToggle(moveCard, "Noclip", "Walk through walls and obstacles", false, function(s)
-        MovementEngine.SetNoclip(s)
-    end, "Noclip")
-
-    AddToggle(moveCard, "Walk on Water", "Solid platform support on water surface", false, function(s)
-        MovementEngine.SetWalkOnWater(s)
-    end, "WalkWater")
-
-    AddToggle(moveCard, "Anti Lava", "Disable lava hazard damage & parts", false, function(s)
-        MovementEngine.SetAntiLava(s)
-    end, "AntiLava")
-
-    local flyToggle = AddToggle(moveCard, "Fly Mode", "WASD + Space/Shift flight", false, function(s)
-        MovementEngine.SetFly(s, MovementEngine.FlySpeed)
-    end, "FlyMode")
-    local flySlider = AddSlider(moveCard, "Fly Speed", 20, 250, 70, function(v)
-        MovementEngine.SetFlySpeed(v)
-    end)
-
-    AddButton(moveCard, "Reset All Movement", function()
+    local statusCard = CreateCard(page, "Quick Actions")
+    AddButton(statusCard, "Reset All Movement & Tweaks", function()
         MovementEngine.ResetAll()
-        walkToggle.setState(false)
-        walkSlider.setValue(150)
-        dashToggle.setState(false)
-        dashSlider.setValue(30)
-        sjToggle.setState(false)
-        sjSlider.setValue(216)
-        flyToggle.setState(false)
-        flySlider.setValue(70)
-        Notify("Movement", "All movement modifiers reset.")
+        ClientTweaks.ResetAll()
+        Notify("Reset", "Movement and client tweaks reset to defaults.")
     end)
-
-    _G.MMHub_HomeControls = {
-        walkToggle = walkToggle, walkSlider = walkSlider,
-        dashToggle = dashToggle, dashSlider = dashSlider,
-        sjToggle = sjToggle, sjSlider = sjSlider,
-        flyToggle = flyToggle, flySlider = flySlider,
-    }
+    AddButton(statusCard, "Open Themes & Live Wallpapers", function()
+        SelectTabById("Themes")
+    end)
 end
 
 -- 2. AIMBOT TAB
 do
     local page = Pages.Aimbot
-    local aimCard = CreateCard(page, "Aimbot & Target Acquisition")
-    AddToggle(aimCard, "Player Aimbot", "Aim skills/projectiles at enemy players", false, function(s)
+    local aimCard = CreateCard(page, "Silent Aimbot")
+    AddToggle(aimCard, "Player Aimbot", "Targets enemy players", false, function(s)
         if s then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
     end, "PlayerAimbot")
-
-    AddToggle(aimCard, "NPC / Boss Aimbot", "Aim skills/projectiles at NPCs and bosses", false, function(s)
+    AddToggle(aimCard, "NPC Aimbot", "Targets NPCs and enemies", false, function(s)
         if s then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
     end, "NPCAimbot")
-
-    AddToggle(aimCard, "Team Check", "Ignore teammates when selecting targets", false, function(s)
+    AddToggle(aimCard, "Team Check", "Ignore same team", false, function(s)
         PlayerAimbotModule.setTeamCheck(s)
     end, "TeamCheck")
 
-    AddChoice(aimCard, "Aim Mode", { "360", "180", "FOV" }, 1, function(val)
-        PlayerAimbotModule.setAimMode(val)
+    local cfgCard = CreateCard(page, "Targeting & Prediction")
+    AddDropdown(cfgCard, "Hitbox", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(v)
+        PlayerAimbotModule.setHitbox(v)
     end)
-
-    AddChoice(aimCard, "Target Hitbox", { "Head", "HumanoidRootPart", "UpperTorso" }, 1, function(val)
-        PlayerAimbotModule.setHitbox(val)
+    AddDropdown(cfgCard, "Aim Mode", { "360", "FOV", "180" }, "360", function(v)
+        PlayerAimbotModule.setAimMode(v)
     end)
-
-    AddChoice(aimCard, "Target Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(val)
-        PlayerAimbotModule.setPriority(val)
+    AddDropdown(cfgCard, "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v)
+        PlayerAimbotModule.setPriority(v)
     end)
-
-    AddSlider(aimCard, "Max Target Range", 100, 3000, 1000, function(v)
+    AddSlider(cfgCard, "Max Range", 100, 3000, 1000, 0, function(v)
         PlayerAimbotModule.setMaxRange(v)
+        NPCAimbotModule.setMaxRange(v)
     end)
-
-    AddToggle(aimCard, "Velocity Prediction", "Lead moving targets using velocity & ping", true, function(s)
+    AddToggle(cfgCard, "Prediction", "Lead moving targets", true, function(s)
         PlayerAimbotModule.setPrediction(s, AimbotCore.PredictionAmount)
     end, "AimPrediction")
-
-    AddSlider(aimCard, "Prediction Lead", 0, 0.5, 0.12, function(v)
+    AddSlider(cfgCard, "Prediction Factor", 0, 0.5, 0.12, 2, function(v)
         PlayerAimbotModule.setPrediction(AimbotCore.PredictionEnabled, v)
     end)
 
-    local fovCard = CreateCard(page, "FOV Circle & Tracers")
-    AddToggle(fovCard, "FOV Circle", "Display field-of-view circle on screen", false, function(s)
+    local fovCard = CreateCard(page, "FOV & Tracers")
+    AddToggle(fovCard, "FOV Ring", "Show FOV circle", false, function(s)
         if s then FOVModule.enable() else FOVModule.disable() end
-    end, "FOVCircle")
-
-    AddChoice(fovCard, "FOV Origin", { "Center", "Mouse" }, 1, function(val)
-        FOVModule.setMode(val)
-    end)
-
-    AddSlider(fovCard, "FOV Radius", 20, 600, 100, function(v)
+    end, "FOVRing")
+    AddSlider(fovCard, "FOV Radius", 20, 600, 100, 0, function(v)
         FOVModule.setRadius(v)
     end)
-
-    AddToggle(fovCard, "Target Tracers", "Draw line from screen/player to active target", false, function(s)
+    AddDropdown(fovCard, "FOV Mode", { "Center", "Mouse" }, "Center", function(v)
+        FOVModule.setMode(v)
+    end)
+    AddToggle(fovCard, "Target Tracers", "Draw line to locked target", false, function(s)
         if s then TracersModule.enable() else TracersModule.disable() end
     end, "TargetTracers")
-
-    local blCard = CreateCard(page, "Skill Key Blacklist (Melee / Fruit)")
-    for _, k in ipairs({ "Z", "X", "C" }) do
-        AddToggle(blCard, "Skip Melee [" .. k .. "]", "Do not redirect Melee " .. k .. " skill", false, function(s)
-            BlacklistModule.set("Melee", k, s)
-        end)
-    end
-    for _, k in ipairs({ "Z", "X", "C", "V", "F", "TAP" }) do
-        AddToggle(blCard, "Skip Fruit [" .. k .. "]", "Do not redirect Fruit " .. k .. " skill", false, function(s)
-            BlacklistModule.set("Fruit", k, s)
-        end)
-    end
 end
 
 -- 3. PVP TAB
 do
     local page = Pages.PvP
-    local atkCard = CreateCard(page, "Fast Attack & Combat")
-    AddToggle(atkCard, "Fast Attack Engine", "Low-delay multi-target attack loop", false, function(s)
-        if s then FastAttackEngine.enable() else FastAttackEngine.disable() end
-    end, "FastAttackEngine")
-
-    AddToggle(atkCard, "Remote Fast Attack", "RegisterAttack + RegisterHit combat pulse", false, function(s)
-        FastAttackModule.toggle(s)
-    end, "RemoteFastAttack")
-
-    AddSlider(atkCard, "Attack Range", 20, 200, 85, function(v)
+    local fastCard = CreateCard(page, "Fast Attack")
+    AddToggle(fastCard, "Fast Attack Loop", "Rapid weapon/hit loop", false, function(s)
+        if s then
+            FastAttackEngine.enable()
+            FastAttackModule.enable()
+        else
+            FastAttackEngine.disable()
+            FastAttackModule.disable()
+        end
+    end, "FastAttack")
+    AddSlider(fastCard, "Attack Cooldown", 0.02, 0.25, 0.045, 3, function(v)
+        FastAttackEngine.Cooldown = v
+    end)
+    AddSlider(fastCard, "Attack Range", 20, 200, 85, 0, function(v)
         FastAttackEngine.Range = v
         FastAttackModule.Distance = v
     end)
 
-    local dragonCard = CreateCard(page, "Dragon Gun Rapid M1")
-    AddToggle(dragonCard, "Dragon Gun M1", "Rapid gun shots on nearby targets", false, function(s)
+    local dragonCard = CreateCard(page, "Dragon Gun M1")
+    AddToggle(dragonCard, "Dragon Gun M1", "Rapid gun shots on targets", false, function(s)
         DragonGunModule.SetEnabled(s)
     end, "DragonGunM1")
-
-    AddToggle(dragonCard, "Keybind [G] Toggle", "Press G to toggle Dragon Gun M1", false, function(s)
+    AddToggle(dragonCard, "Keybind [G] Toggle", "Toggle Dragon M1 with G", false, function(s)
         DragonGunModule.SetKeybindEnabled(s)
     end, "DragonGunKeybind")
-
-    AddSlider(dragonCard, "Shots Per Frame", 1, 15, 3, function(v)
+    AddSlider(dragonCard, "Shots Per Frame", 1, 15, 3, 0, function(v)
         _G.G_ShotsPerFrame = v
+    end)
+    AddSlider(dragonCard, "Gun Max Range", 50, 1000, 400, 0, function(v)
+        _G.G_MaxDistance = v
     end)
 end
 
--- 4. MACRO TAB (Darling X - Macro Tab Module)
+-- 4. MACRO TAB (10 BLOCKS + HOLD + DELAY + JUMP)
+local RefreshMacroUI = nil
 do
-    local MacroPage = Pages.Macro
-    local ctrlCard = CreateCard(MacroPage, "Macro Controller")
+    local page = Pages.Macro
+    local ctrlCard = CreateCard(page, "Macro Controls")
 
-    AddToggle(ctrlCard, "Macro Enabled", "Enables keyboard trigger and loop execution", false, function(state)
-        MacroEngine.toggle(state)
-        Notify("Macro", "Macro: " .. (state and "Enabled" or "Disabled"))
+    local statusLbl = AddLabel(ctrlCard, "Status: " .. MacroEngine.Status)
+    MacroEngine.setStatusCallback(function(st)
+        pcall(function() statusLbl.Text = "Status: " .. tostring(st) end)
+    end)
+
+    local setMacroEnabledUI, getMacroEnabledUI = nil, nil
+    _, setMacroEnabledUI, getMacroEnabledUI = AddToggle(ctrlCard, "Enable Macro [F]", "Allow F keybind / run trigger", false, function(s)
+        MacroEngine.toggle(s)
     end, "MacroEnabled")
 
-    local slotChoices = { "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5" }
-    AddChoice(ctrlCard, "Macro Slot", slotChoices, 1, function(choice)
-        local num = tonumber(tostring(choice):match("%d+")) or 1
-        MacroEngine.ActiveSlot = num
-        Notify("Macro", "Active slot changed to " .. tostring(choice))
-    end)
-
-    AddToggle(ctrlCard, "Loop Sequence", "Repeat sequence continuously until stopped", false, function(state)
-        MacroEngine.Loop = state
-        MacroEngine.LoopMode = state
-        Notify("Macro", "Loop: " .. (state and "Enabled" or "Disabled"))
+    AddToggle(ctrlCard, "Loop Combo", "Repeat sequence continuously", false, function(s)
+        MacroEngine.Loop = s
+        MacroEngine.LoopMode = s
     end, "MacroLoop")
 
-    AddToggle(ctrlCard, "Macro Floating Widget", "Displays on-screen one-touch button to trigger combo", false, function(state)
-        if MacroEngine.ensureMobileButton then
-            MacroEngine.ensureMobileButton(state)
+    AddToggle(ctrlCard, "Floating Macro Button", "Draggable on-screen macro button", false, function(s)
+        MacroEngine.ensureMobileButton(s)
+    end, "MacroMobileBtn")
+
+    local slotDropBtn, setSlotDropUI = AddDropdown(ctrlCard, "Combo Slot", { "Combo 1", "Combo 2", "Combo 3", "Combo 4", "Combo 5" }, "Combo 1", function(v)
+        local num = tonumber(tostring(v):match("%d+")) or 1
+        MacroEngine.ActiveSlot = math.clamp(num, 1, 5)
+        MacroEngine.Blocks = MacroEngine.Slots[MacroEngine.ActiveSlot].Blocks
+        if RefreshMacroUI then RefreshMacroUI() end
+    end)
+
+    AddButton(ctrlCard, "Run / Stop Combo Now", function()
+        if not MacroEngine.Enabled then
+            MacroEngine.toggle(true)
+            if setMacroEnabledUI then setMacroEnabledUI(true) end
         end
-        Notify("Macro", "Widget: " .. (state and "Visible" or "Hidden"))
-    end, "MacroFloatingWidget")
+        MacroEngine.executeCombo()
+    end)
 
-    local keyChoices = { "F", "Q", "E", "R", "T", "C", "V", "B", "None" }
-    AddChoice(ctrlCard, "Trigger Key (PC)", keyChoices, 1, function(key)
-        if key == "None" then
-            MacroEngine.TriggerKey = Enum.KeyCode.Unknown
-        elseif Enum.KeyCode[key] then
-            MacroEngine.TriggerKey = Enum.KeyCode[key]
+    local blockSetters = {}
+
+    for bIdx = 1, 10 do
+        local bCard = CreateCard(page, "Block " .. bIdx .. " (1-10)")
+        local blk = MacroEngine.Slots[1].Blocks[bIdx]
+
+        local _, setBEn = AddToggle(bCard, "Active", "Execute Block " .. bIdx, blk.Enabled, function(s)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Enabled = s
+            end
+        end)
+
+        local _, setBWpn = AddDropdown(bCard, "Weapon", { "Melee", "Sword", "Fruit", "Gun", "None" }, blk.Weapon, function(v)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Weapon = v
+            end
+        end)
+
+        local _, setBSkl = AddDropdown(bCard, "Skill Key", { "Z", "X", "C", "V", "F", "Jump", "None" }, blk.Skill, function(v)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Skill = v
+            end
+        end)
+
+        local _, setBMode = AddDropdown(bCard, "Cast Mode", { "Tap", "Hold" }, blk.Mode, function(v)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Mode = v
+            end
+        end)
+
+        local _, setBHold = AddSlider(bCard, "Hold Time (s)", 0, 5, blk.Hold or 0.05, 2, function(v)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Hold = v
+            end
+        end)
+
+        local _, setBDelay = AddSlider(bCard, "Delay After (s)", 0, 5, blk.Delay or 0.20, 2, function(v)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Delay = v
+            end
+        end)
+
+        local _, setBJumps = AddSlider(bCard, "Jumps After", 0, 5, blk.Jumps or 0, 0, function(v)
+            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+            if slot and slot.Blocks[bIdx] then
+                slot.Blocks[bIdx].Jumps = v
+            end
+        end)
+
+        blockSetters[bIdx] = {
+            setEn = setBEn,
+            setWpn = setBWpn,
+            setSkl = setBSkl,
+            setMode = setBMode,
+            setHold = setBHold,
+            setDelay = setBDelay,
+            setJumps = setBJumps,
+        }
+    end
+
+    RefreshMacroUI = function()
+        local sIdx = math.clamp(tonumber(MacroEngine.ActiveSlot) or 1, 1, 5)
+        local slot = MacroEngine.Slots[sIdx]
+        if not slot then return end
+        if setSlotDropUI then setSlotDropUI("Combo " .. sIdx) end
+        for i = 1, 10 do
+            local blk = slot.Blocks[i]
+            local st = blockSetters[i]
+            if blk and st then
+                if st.setEn then st.setEn(blk.Enabled == true) end
+                if st.setWpn then st.setWpn(blk.Weapon or "Melee") end
+                if st.setSkl then st.setSkl(blk.Skill or "Z") end
+                if st.setMode then st.setMode(blk.Mode or "Tap") end
+                if st.setHold then st.setHold(tonumber(blk.Hold) or 0.05) end
+                if st.setDelay then st.setDelay(tonumber(blk.Delay) or 0.20) end
+                if st.setJumps then st.setJumps(tonumber(blk.Jumps) or 0) end
+            end
         end
-    end)
-
-    AddButton(ctrlCard, "Start Combo Sequence", function()
-        MacroEngine.Enabled = true
-        MacroEngine.startMacro()
-    end)
-
-    AddButton(ctrlCard, "Stop Combo Sequence", function()
-        MacroEngine.stopMacro()
-    end)
-
-    local seqCard = CreateCard(MacroPage, "Combo Sequence (6 Blocks)")
-    local weaponOpts = { "Melee", "Sword", "Fruit", "Gun" }
-    local skillKeyOpts = { "Z", "X", "C", "V", "F" }
-    local modeOpts = { "Tap", "Hold" }
-
-    for b = 1, 6 do
-        local defEnabled = (b <= 3)
-        local defWeaponIdx = (b <= 2 and 1 or 2)
-        local defSkillIdx = ({ 1, 2, 3, 1, 4, 2 })[b]
-
-        AddToggle(seqCard, "Block " .. b .. " Enabled", "Enable step " .. b .. " in combo", defEnabled, function(state)
-            MacroEngine.setSlot(b, nil, nil, state)
-        end)
-
-        AddChoice(seqCard, "B" .. b .. " Weapon", weaponOpts, defWeaponIdx, function(val)
-            MacroEngine.setSlot(b, val, nil, nil)
-        end)
-
-        AddChoice(seqCard, "B" .. b .. " Skill Key", skillKeyOpts, defSkillIdx, function(val)
-            MacroEngine.setSlot(b, nil, val, nil)
-        end)
-
-        AddChoice(seqCard, "B" .. b .. " Mode", modeOpts, 1, function(val)
-            MacroEngine.setSlot(b, nil, nil, nil, val)
-        end)
     end
 end
 
 -- 5. SORU TAB
 do
     local page = Pages.Soru
-    local soruCard = CreateCard(page, "Flashstep / Soru Controller")
-    AddToggle(soruCard, "Infinite Flashstep", "Remove Flashstep cooldown attribute", false, function(s)
+    local soruCard = CreateCard(page, "Soru / Flashstep")
+    AddToggle(soruCard, "Infinite Soru", "Zero flashstep cooldown", false, function(s)
         SoruController.setInfinite(s)
     end, "SoruInfinite")
-
-    AddToggle(soruCard, "Soru Target Hook", "Redirect mouse hit/target to nearby player during Soru", false, function(s)
+    AddToggle(soruCard, "Soru Aimbot", "Aim mouse at target during Soru", false, function(s)
         SoruController.setAimbot(s)
     end, "SoruAimbot")
-
-    AddToggle(soruCard, "Auto Skill on Flashstep", "Trigger selected skill key after Flashstep or [R]", false, function(s)
+    AddToggle(soruCard, "Post-Soru Skill [R]", "Trigger skill after flashstep or R", false, function(s)
         SoruController.setSkillCombo(s)
-    end, "SoruSkillCombo")
-
-    AddChoice(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, 1, function(val)
-        SoruController.SkillWeapon = val
+    end, "SoruCombo")
+    AddDropdown(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(v)
+        SoruController.SkillWeapon = v
     end)
-
-    AddChoice(soruCard, "Combo Skill Key", { "Z", "X", "C", "V", "F" }, 1, function(val)
-        SoruController.SkillKey = val
+    AddDropdown(soruCard, "Combo Key", { "Z", "X", "C", "V", "F" }, "Z", function(v)
+        SoruController.SkillKey = v
     end)
-
-    AddSlider(soruCard, "Combo Delay (sec)", 0.05, 1.0, 0.25, function(v)
+    AddSlider(soruCard, "Combo Delay", 0, 1.5, 0.25, 2, function(v)
         SoruController.SkillDelay = v
     end)
 end
 
--- 6. ESP / VISUALS TAB
+-- 6. VISUALS / ESP TAB
 do
     local page = Pages.Esp
-    local espCard = CreateCard(page, "Player ESP")
-    AddToggle(espCard, "Enable Player ESP", "Show player overlays across the map", false, function(s)
+    local espCard = CreateCard(page, "PvP ESP")
+    AddToggle(espCard, "Enable PvP ESP", "Show player ESP overlay", false, function(s)
         ESPModule.toggle(s)
-    end, "ESPEnabled")
-
-    AddChoice(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, 1, function(val)
-        ESPModule.Style = val
+    end, "PvPESP")
+    AddDropdown(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, "2D Boxes", function(v)
+        ESPModule.Style = v
     end)
-
-    AddToggle(espCard, "Boxes", "Show 2D bounding boxes", true, function(s) ESPModule.Boxes = s end)
-    AddToggle(espCard, "Names & Level", "Show player names and levels", true, function(s)
-        ESPModule.Names = s
-        ESPModule.Level = s
-    end)
-    AddToggle(espCard, "Health Bar", "Show live health bar", true, function(s) ESPModule.Health = s end)
-    AddToggle(espCard, "Distance", "Show distance in studs", true, function(s) ESPModule.Distance = s end)
-    AddToggle(espCard, "Fruit & Bounty", "Show equipped fruit and bounty", true, function(s)
-        ESPModule.Fruit = s
-        ESPModule.Bounty = s
-    end)
-    AddToggle(espCard, "Chams Highlight", "Highlight characters through walls", false, function(s) ESPModule.Chams = s end)
-    AddToggle(espCard, "ESP Tracers", "Draw lines from bottom center to players", false, function(s) ESPModule.Tracers = s end)
+    AddToggle(espCard, "Boxes", "2D bounding box", true, function(s) ESPModule.Boxes = s end)
+    AddToggle(espCard, "Names & Level", "Display name and level", true, function(s) ESPModule.Names = s; ESPModule.Level = s end)
+    AddToggle(espCard, "Health Bar", "Show health percentage", true, function(s) ESPModule.Health = s end)
+    AddToggle(espCard, "Distance & Tool", "Show studs and held tool", true, function(s) ESPModule.Distance = s; ESPModule.Tool = s end)
+    AddToggle(espCard, "Chams", "Highlight player characters", false, function(s) ESPModule.Chams = s end)
+    AddToggle(espCard, "ESP Tracers", "Lines from bottom of screen", false, function(s) ESPModule.Tracers = s end)
 end
 
--- 7. WIDGETS TAB
+-- 7. WIDGETS & MOVEMENT TAB
 do
     local page = Pages.Widgets
-    local wCard = CreateCard(page, "Floating On-Screen Widgets")
-    AddToggle(wCard, "Super Jump Button", "Draggable JUMP button on screen", false, function(s)
-        ExtraWidgetsModule.SetSuperJumpWidgetVisible(s)
-    end, "WidgetSuperJump")
+    local moveCard = CreateCard(page, "Movement")
+    AddToggle(moveCard, "Custom WalkSpeed", "Override movement speed", false, function(s)
+        MovementEngine.SetWalkSpeed(s, MovementEngine.WalkSpeedValue)
+    end, "WalkSpeed")
+    AddSlider(moveCard, "WalkSpeed Value", 16, 400, 150, 0, function(v)
+        MovementEngine.SetWalkSpeedValue(v)
+    end)
+    AddToggle(moveCard, "Dash Length", "Extend dash distance", false, function(s)
+        MovementEngine.SetDashLength(s, MovementEngine.DashLengthValue)
+    end, "DashLength")
+    AddSlider(moveCard, "Dash Distance", 1, 120, 30, 0, function(v)
+        MovementEngine.SetDashDistance(v)
+    end)
+    AddToggle(moveCard, "Super Jump Widget", "Show floating Super Jump button", false, function(s)
+        MovementEngine.SetSuperJump(s, MovementEngine.SuperJumpPower)
+    end, "SuperJumpWidget")
+    AddSlider(moveCard, "Super Jump Power", 50, 500, 216, 0, function(v)
+        MovementEngine.SetSuperJumpPower(v)
+    end)
+    AddToggle(moveCard, "Infinite Jump", "Jump mid-air freely", false, function(s)
+        MovementEngine.SetInfiniteJump(s)
+    end, "InfiniteJump")
+    AddToggle(moveCard, "Noclip", "Walk through solid parts", false, function(s)
+        MovementEngine.SetNoclip(s)
+    end, "Noclip")
+    AddToggle(moveCard, "Walk On Water", "Platform support on water", false, function(s)
+        MovementEngine.SetWalkOnWater(s)
+    end, "WalkOnWater")
+    AddToggle(moveCard, "Anti Lava", "Disable lava/hazard touch", false, function(s)
+        MovementEngine.SetAntiLava(s)
+    end, "AntiLava")
+    AddToggle(moveCard, "Fly", "Camera-relative flight", false, function(s)
+        MovementEngine.SetFly(s, MovementEngine.FlySpeed)
+    end, "Fly")
+    AddSlider(moveCard, "Fly Speed", 20, 250, 70, 0, function(v)
+        MovementEngine.SetFlySpeed(v)
+    end)
 
-    AddToggle(wCard, "Camlock Button", "Draggable LOCK button on screen", false, function(s)
+    local wCard = CreateCard(page, "Floating Widgets")
+    AddToggle(wCard, "Camlock Widget", "Floating Camlock button", false, function(s)
         ExtraWidgetsModule.SetCamlockWidgetVisible(s)
-    end, "WidgetCamlock")
-
-    AddToggle(wCard, "Dragon Gun M1 Button", "Draggable M1 button on screen", false, function(s)
-        DragonGunModule.SetWidgetVisible(s)
-    end, "WidgetDragonM1")
-
-    AddToggle(wCard, "Sanguine Boost Button", "Draggable BOOST Z button on screen", false, function(s)
+    end, "CamlockWidget")
+    AddToggle(wCard, "Dragon M1 Widget", "Floating Dragon M1 toggle", false, function(s)
+        ExtraWidgetsModule.SetDragonM1WidgetVisible(s)
+    end, "DragonM1Widget")
+    AddToggle(wCard, "Sanguine Boost Widget", "Floating Boost button", false, function(s)
         _G.DarlingX_SanguineBoost = s
         ExtraWidgetsModule.SetSanguineWidgetVisible(s)
-    end, "WidgetSanguine")
+    end, "SanguineWidget")
 end
 
--- 8. CONFIG / TWEAKS TAB
+-- 8. CLIENT TWEAKS TAB
 do
     local page = Pages.Config
     local perfCard = CreateCard(page, "Performance & Client Tweaks")
-    AddToggle(perfCard, "Fast FFlags & FPS Boost", "Optimize lighting, terrain, particles, and FPS cap", false, function(s)
+    AddToggle(perfCard, "FPS Boost / FFlags", "Lower shadows & particles for FPS", false, function(s)
         ClientTweaks.SetFFlags1(s)
-    end, "FastFFlags")
-
-    AddToggle(perfCard, "Disable Idle/Walk Anims", "Keep combat animations while trimming idle motion", false, function(s)
+    end, "FFlagsBoost")
+    AddToggle(perfCard, "Disable Idle/Walk Anims", "Keep combat animations active", false, function(s)
         ClientTweaks.SetNoAnimations(s)
     end, "NoAnimations")
-
-    AddToggle(perfCard, "No Camera Shake", "Zero out camera offset shake", false, function(s)
+    AddToggle(perfCard, "No Camera Shake", "Zero humanoid camera offset", false, function(s)
         ClientTweaks.SetNoCameraShake(s)
     end, "NoCameraShake")
-
-    AddToggle(perfCard, "Mute Background Music", "Mute ambient/music tracks", false, function(s)
+    AddToggle(perfCard, "Mute Background Music", "Silence ambient/music sounds", false, function(s)
         ClientTweaks.SetMuteBackgroundMusic(s)
     end, "MuteMusic")
-
-    AddToggle(perfCard, "FPS & Ping Counter", "Show top-left FPS and Ping telemetry", false, function(s)
+    AddToggle(perfCard, "FPS & Ping Counter", "Top-left performance overlay", false, function(s)
         SetFPSPingVisible(s)
-    end, "FPSPing")
-
-    AddButton(perfCard, "Rejoin Current Server", function()
+    end, "FPSCounter")
+    AddButton(perfCard, "Rejoin Server", function()
         RejoinServer()
     end)
 end
 
--- 9. AUTOSAVE TAB
+-- 9. AUTO SAVE TAB
+local SaveSettingsToFile, LoadSettingsFromFile = nil, nil
 do
     local page = Pages.AutoSave
-    local saveCard = CreateCard(page, "Theme & UI Persistence")
+    local saveCard = CreateCard(page, "Config Persistence")
     local autoSaveEnabled = true
 
-    AddToggle(saveCard, "Auto Save Theme & UI", "Save theme, font, and wallpaper settings", true, function(s)
-        autoSaveEnabled = s
-    end)
+    local function collectState()
+        local slotsCopy = {}
+        for s = 1, 5 do
+            local slot = MacroEngine.Slots[s]
+            local blocksCopy = {}
+            for b = 1, 10 do
+                local blk = slot and slot.Blocks and slot.Blocks[b]
+                blocksCopy[b] = {
+                    Enabled = blk and (blk.Enabled == true) or false,
+                    Weapon  = blk and blk.Weapon or "Melee",
+                    Skill   = blk and blk.Skill or "Z",
+                    Mode    = blk and blk.Mode or "Tap",
+                    Hold    = blk and tonumber(blk.Hold) or 0.05,
+                    Delay   = blk and tonumber(blk.Delay) or 0.20,
+                    Jumps   = blk and tonumber(blk.Jumps) or 0,
+                }
+            end
+            slotsCopy[s] = {
+                Name = slot and slot.Name or ("Combo " .. s),
+                Blocks = blocksCopy,
+            }
+        end
 
-    local function serializeState()
-        return HttpService:JSONEncode({
-            theme = CurrentThemeName,
-            font = CurrentFontName,
-            wallpaperIdx = currentBgIdx,
-            liveMode = LiveWallpaperMode,
-            liveSpeed = LiveWallpaperSpeed,
-            rain = RainEnabled,
-        })
+        return {
+            Theme = CurrentThemeName,
+            Font = CurrentFontName,
+            WallpaperIdx = currentBgIdx,
+            LiveWallpaperMode = LiveWallpaperMode,
+            LiveWallpaperSpeed = LiveWallpaperSpeed,
+            RainEnabled = RainEnabled,
+            MaxRainDrops = MaxRainDrops,
+            MacroActiveSlot = MacroEngine.ActiveSlot,
+            MacroLoop = MacroEngine.Loop,
+            MacroSlots = slotsCopy,
+        }
     end
 
-    local function applySerializedState(raw)
-        if not raw or type(raw) ~= "string" then return end
-        local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
-        if not ok or type(data) ~= "table" then return end
+    local function applyState(data)
+        if type(data) ~= "table" then return end
         suspendSave = true
-        if data.font and Enum.Font[data.font] then ApplyFont(data.font) end
-        if data.theme and THEMES[data.theme] then ApplyTheme(data.theme) end
-        if type(data.liveMode) == "string" then LiveWallpaperMode = data.liveMode end
-        if type(data.liveSpeed) == "number" then LiveWallpaperSpeed = data.liveSpeed end
-        if type(data.rain) == "boolean" then
-            RainEnabled = data.rain
-            if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
-        end
-        if type(data.wallpaperIdx) == "number" and WALLPAPERS[data.wallpaperIdx] then
-            currentBgIdx = data.wallpaperIdx
-            local wp = WALLPAPERS[currentBgIdx]
-            local asset = ResolveWallpaperAsset(wp)
-            if asset == "" then
-                WallpaperImage.Image = ""
-                WallpaperImage.ImageTransparency = 1
-            else
-                WallpaperImage.Image = asset
-                WallpaperImage.ImageTransparency = 0.25
+        pcall(function()
+            if data.Font then ApplyFont(data.Font) end
+            if data.Theme then ApplyTheme(data.Theme) end
+            if type(data.RainEnabled) == "boolean" then RainEnabled = data.RainEnabled end
+            if type(data.MaxRainDrops) == "number" then MaxRainDrops = math.clamp(data.MaxRainDrops, 1, RainPoolCapacity) end
+            if type(data.LiveWallpaperMode) == "string" then LiveWallpaperMode = data.LiveWallpaperMode end
+            if type(data.LiveWallpaperSpeed) == "number" then LiveWallpaperSpeed = data.LiveWallpaperSpeed end
+
+            if type(data.MacroSlots) == "table" then
+                for s = 1, 5 do
+                    local savedSlot = data.MacroSlots[s]
+                    if type(savedSlot) == "table" and type(savedSlot.Blocks) == "table" then
+                        MacroEngine.Slots[s] = MacroEngine.Slots[s] or { Name = "Combo " .. s, Blocks = {} }
+                        for b = 1, 10 do
+                            local sb = savedSlot.Blocks[b]
+                            if type(sb) == "table" then
+                                MacroEngine.Slots[s].Blocks[b] = {
+                                    Enabled = (sb.Enabled == true),
+                                    Weapon  = tostring(sb.Weapon or "Melee"),
+                                    Skill   = tostring(sb.Skill or "Z"),
+                                    Mode    = (tostring(sb.Mode) == "Hold") and "Hold" or "Tap",
+                                    Hold    = math.clamp(tonumber(sb.Hold) or 0.05, 0, 5),
+                                    Delay   = math.clamp(tonumber(sb.Delay) or 0.20, 0, 5),
+                                    Jumps   = math.clamp(math.floor(tonumber(sb.Jumps) or 0), 0, 10),
+                                }
+                            end
+                        end
+                    end
+                end
             end
-        end
+
+            if type(data.MacroActiveSlot) == "number" then
+                MacroEngine.ActiveSlot = math.clamp(math.floor(data.MacroActiveSlot), 1, 5)
+                MacroEngine.Blocks = MacroEngine.Slots[MacroEngine.ActiveSlot].Blocks
+            end
+            if type(data.MacroLoop) == "boolean" then
+                MacroEngine.Loop = data.MacroLoop
+                MacroEngine.LoopMode = data.MacroLoop
+                SetSyncedToggleState("MacroLoop", data.MacroLoop, false)
+            end
+            if RefreshMacroUI then RefreshMacroUI() end
+        end)
         suspendSave = false
     end
 
-    local FILE_NAME = "MMHub_Settings.json"
-    TriggerAutoSave = function()
+    SaveSettingsToFile = function()
         if not autoSaveEnabled or suspendSave or not exWriteFile then return end
-        pcall(exWriteFile, FILE_NAME, serializeState())
+        pcall(function()
+            exWriteFile("MMHub_Config_v4.json", HttpService:JSONEncode(collectState()))
+        end)
     end
 
+    LoadSettingsFromFile = function()
+        if not exIsFile or not exReadFile then return false end
+        local okEx, exists = pcall(exIsFile, "MMHub_Config_v4.json")
+        if not okEx or not exists then return false end
+        local okRead, raw = pcall(exReadFile, "MMHub_Config_v4.json")
+        if not okRead or type(raw) ~= "string" or #raw < 2 then return false end
+        local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+        if okDec and type(decoded) == "table" then
+            applyState(decoded)
+            return true
+        end
+        return false
+    end
+
+    TriggerAutoSave = function()
+        if autoSaveEnabled and not suspendSave then
+            task.defer(SaveSettingsToFile)
+        end
+    end
+
+    AddToggle(saveCard, "Auto Save Settings", "Save changes automatically", true, function(s)
+        autoSaveEnabled = s
+        if s and SaveSettingsToFile then SaveSettingsToFile() end
+    end, "AutoSaveEnabled")
+
     AddButton(saveCard, "Save Now", function()
-        if exWriteFile then
-            pcall(exWriteFile, FILE_NAME, serializeState())
-            Notify("Auto Save", "Settings saved.", 2, true)
-        else
-            Notify("Auto Save", "File write unavailable in this executor.", 2, true)
+        if SaveSettingsToFile then
+            SaveSettingsToFile()
+            Notify("Auto Save", "Configuration saved.")
         end
     end)
 
-    AddButton(saveCard, "Load Saved Settings", function()
-        if exIsFile and exReadFile and pcall(exIsFile, FILE_NAME) then
-            local raw = nil
-            pcall(function() raw = exReadFile(FILE_NAME) end)
-            applySerializedState(raw)
-            Notify("Auto Save", "Settings loaded.", 2, true)
+    AddButton(saveCard, "Load Saved Config", function()
+        if LoadSettingsFromFile and LoadSettingsFromFile() then
+            Notify("Auto Save", "Configuration loaded.")
         else
-            Notify("Auto Save", "No saved file found.", 2, true)
+            Notify("Auto Save", "No saved config found.")
         end
     end)
 end
 
--- 10. THEMES TAB
+-- 10. THEMES & WALLPAPERS TAB
 do
     local page = Pages.Themes
-    local accentCard = CreateCard(page, "Accent Theme & Typography")
-    AddChoice(accentCard, "Accent Theme", THEME_ORDER, 8, function(val)
-        ApplyTheme(val)
+    local themeCard = CreateCard(page, "Accent & Typography")
+    AddDropdown(themeCard, "Accent Theme", THEME_ORDER, CurrentThemeName, function(v)
+        ApplyTheme(v)
     end)
-
-    AddChoice(accentCard, "UI Font", FONT_ORDER, 1, function(val)
-        ApplyFont(val)
-    end)
-
-    AddSlider(accentCard, "Rainbow Cycle Speed", 0.1, 2.0, 0.4, function(v)
+    AddSlider(themeCard, "Rainbow Speed", 0.1, 2.0, RainbowSpeed, 1, function(v)
         RainbowSpeed = v
     end)
-
-    AddButton(accentCard, "Reset Theme to Cyan", function()
+    AddDropdown(themeCard, "Font Family", FONT_ORDER, CurrentFontName, function(v)
+        ApplyFont(v)
+    end)
+    AddButton(themeCard, "Reset Theme to Cyan", function()
         ResetTheme()
-        Notify("Themes", "Reset to Cyan.")
     end)
 
-    local wpCard = CreateCard(page, "Wallpaper & Live Motion")
+    local wpCard = CreateCard(page, "Wallpapers & Motion")
     local wpNames = {}
     for _, wp in ipairs(WALLPAPERS) do table.insert(wpNames, wp.name) end
 
-    AddChoice(wpCard, "Wallpaper", wpNames, 1, function(_, idx)
-        currentBgIdx = idx
+    local function applyWallpaperByIndex(idx)
+        currentBgIdx = math.clamp(idx or 1, 1, #WALLPAPERS)
         local wp = WALLPAPERS[currentBgIdx]
         local asset = ResolveWallpaperAsset(wp)
-        if asset == "" then
+        if asset and asset ~= "" then
+            WallpaperImage.Image = asset
+            WallpaperImage.ImageTransparency = 0
+        else
             WallpaperImage.Image = ""
             WallpaperImage.ImageTransparency = 1
-        else
-            WallpaperImage.Image = asset
-            WallpaperImage.ImageTransparency = 0.25
+        end
+        if TriggerAutoSave then TriggerAutoSave() end
+    end
+
+    AddDropdown(wpCard, "Wallpaper", wpNames, WALLPAPERS[currentBgIdx].name, function(v)
+        for i, wp in ipairs(WALLPAPERS) do
+            if wp.name == v then
+                applyWallpaperByIndex(i)
+                break
+            end
         end
     end)
-
-    AddChoice(wpCard, "Motion Mode", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
-        LiveWallpaperMode = val
+    AddInput(wpCard, "Custom rbxassetid:// or number", "", function(txt)
+        local digits = tostring(txt or ""):match("%d+")
+        if digits and #digits > 0 then
+            WallpaperImage.Image = "rbxassetid://" .. digits
+            WallpaperImage.ImageTransparency = 0
+        end
     end)
-
-    AddSlider(wpCard, "Motion Speed", 0.2, 3.0, 1.0, function(v)
+    AddDropdown(wpCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(v)
+        LiveWallpaperMode = v
+    end)
+    AddSlider(wpCard, "Motion Speed", 0.2, 3.0, LiveWallpaperSpeed, 1, function(v)
         LiveWallpaperSpeed = v
     end)
-
-    AddToggle(wpCard, "Glass Rain Particles", "Animated accent rain streaks inside window", true, function(s)
+    AddToggle(wpCard, "Rain Effect", "Animated glass rain drops", RainEnabled, function(s)
         RainEnabled = s
-        if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+        if s and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+    end, "RainEnabled")
+    AddSlider(wpCard, "Rain Drops", 1, RainPoolCapacity, MaxRainDrops, 0, function(v)
+        MaxRainDrops = v
     end)
 end
 
 -- ============================================================
--- INITIALIZE DEFAULT TAB & OPEN WINDOW
+-- INITIALIZE & OPEN
 -- ============================================================
+pcall(function()
+    if LoadSettingsFromFile then LoadSettingsFromFile() end
+end)
+
+if RefreshMacroUI then
+    pcall(RefreshMacroUI)
+end
+
 SelectTabById("Home")
 uiReadyToOpen = true
 triggerUIOpen()
