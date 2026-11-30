@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.7"
+local APP_VERSION = "v4.8"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -54,9 +54,9 @@ local State = {
 	BgIdx = 1,
 	LiveWallpaperMode = "Drift",
 	LiveWallpaperSpeed = 1.0,
-	RainEnabled = true,
-	MaxRainDrops = 12,
-	RainPoolCapacity = 24,
+	RainEnabled = false,
+	MaxRainDrops = 8,
+	RainPoolCapacity = 16,
 	IntroCompleted = false,
 	UiReady = false,
 	UiOpened = false,
@@ -282,7 +282,7 @@ local MovementEngine = (function()
 							pcall(function() char:SetAttribute("DashLength", tLen); char:SetAttribute("DashLengthAir", tLen) end)
 						end
 					end
-					task.wait(0.2)
+					task.wait(0.25)
 				end
 				Engine.DashThread = nil
 			end)
@@ -750,7 +750,8 @@ local HakiController = (function()
 end)()
 
 local SoruController = (function()
-	local Mouse = lp and lp:GetMouse()
+	local Mouse = nil
+	pcall(function() Mouse = lp and lp:GetMouse() end)
 	local Ctrl = {
 		MasterEnabled = false, InfiniteEnabled = false, AimbotEnabled = false,
 		TargetMode = "Nearest Player", SelectedPlayer = nil, MaxDistance = 2000,
@@ -788,7 +789,7 @@ local SoruController = (function()
 	end
 
 	local function setupHook()
-		if Ctrl.Hooked or _G.MMHub_MouseIndexHooked or not hookmetamethod or not newcclosure then return end
+		if Ctrl.Hooked or _G.MMHub_MouseIndexHooked or type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
 		local ok = pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
@@ -1287,14 +1288,14 @@ local AimbotCore = (function()
 	end
 
 	local function installHooks()
-		if Core.Hooked or not hookmetamethod or not newcclosure then return end
-		local mouse = lp and lp:GetMouse()
-		pcall(function()
+		if Core.Hooked or _G.EtherealHub_AimHooked or type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
+		local mouse = nil
+		pcall(function() mouse = lp and lp:GetMouse() end)
+		local ok = pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
 				if State.Running and not (checkcaller and checkcaller()) and shouldRedirectAim() then
 					local part, pos = Core.CurrentTargetPart, Core.CurrentTargetPosition
-					if not part then part, pos = Core.RefreshTargetNow() end
 					if part and pos and mouse and self == mouse then
 						if key == "Hit" then return CFrame.new(pos)
 						elseif key == "Target" then return part
@@ -1310,9 +1311,8 @@ local AimbotCore = (function()
 			local oldNamecall
 			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 				if State.Running and not (checkcaller and checkcaller()) and shouldRedirectAim() then
-					local method = getnamecallmethod and getnamecallmethod() or ""
+					local method = (type(getnamecallmethod) == "function" and getnamecallmethod()) or ""
 					local part, pos = Core.CurrentTargetPart, Core.CurrentTargetPosition
-					if not part then part, pos = Core.RefreshTargetNow() end
 					if part and pos and (method == "FireServer" or method == "InvokeServer") then
 						local args = { ... }
 						local changed = false
@@ -1338,26 +1338,28 @@ local AimbotCore = (function()
 				return oldNamecall(self, ...)
 			end))
 
+			_G.EtherealHub_AimHooked = true
 			Core.Hooked = true
 		end)
+		if not ok then Core.Hooked = false end
 	end
 
 	function Core.startLoop()
 		if Core.Conn or not State.Running then return end
-		installHooks()
+		pcall(installHooks)
 		Core.Conn = RunService.RenderStepped:Connect(function()
 			if not State.Running then return end
 			if not (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled) then
 				Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 				return
 			end
-			Core.RefreshTargetNow()
+			pcall(Core.RefreshTargetNow)
 		end)
 	end
 
 	function Core.stopLoop()
 		if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled then return end
-		if Core.Conn then Core.Conn:Disconnect(); Core.Conn = nil end
+		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
 		Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 	end
 
@@ -1474,7 +1476,7 @@ local FOVModule = (function()
 		Mod.Enabled = true; AimbotCore.FOV.Visible = true
 		cleanup()
 		if not gui then
-			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_FOV"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 1000000
+			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_FOV"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
 			pcall(function() gui.Parent = parentGui end)
 			ring = Instance.new("Frame", gui)
 			ring.AnchorPoint = Vector2.new(0.5, 0.5); ring.BackgroundTransparency = 1
@@ -1503,7 +1505,7 @@ local TracersModule = (function()
 		if not State.Running then return end
 		Mod.Enabled = true; AimbotCore.Tracers.Visible = true
 		if not gui then
-			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_Tracers"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 1000000
+			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_Tracers"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
 			pcall(function() gui.Parent = parentGui end)
 			line = Instance.new("Frame", gui); line.AnchorPoint = Vector2.new(0.5, 0.5); line.BorderSizePixel = 0; line.Visible = false
 			RegisterThemeFill(line)
@@ -1553,7 +1555,7 @@ local ESPModule = (function()
 
 	local function makeEntry(p)
 		if not gui then
-			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_ESP"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 900000
+			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_ESP"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 40000
 			pcall(function() gui.Parent = parentGui end)
 		end
 		local c = Instance.new("Frame", gui); c.BackgroundTransparency = 1; c.Visible = false
@@ -1645,7 +1647,7 @@ local WidgetsModule = (function()
 	local Mod = { Locked = false }
 	local guis = {}
 	local function makePill(name, label, pos, onTap)
-		local g = Instance.new("ScreenGui"); g.Name = name; g.ResetOnSpawn = false; g.DisplayOrder = 99999; g.IgnoreGuiInset = true; g.Enabled = false
+		local g = Instance.new("ScreenGui"); g.Name = name; g.ResetOnSpawn = false; g.DisplayOrder = 30000; g.IgnoreGuiInset = true; g.Enabled = false
 		pcall(function() g.Parent = parentGui end)
 		local f = Instance.new("Frame", g); f.Size = UDim2.fromOffset(102, 42); f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(16, 18, 28); f.BackgroundTransparency = 0.22
 		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
@@ -1809,7 +1811,7 @@ local MainScale = Instance.new("UIScale", Main)
 if camera then
 	local function updateScale()
 		local vp = camera.ViewportSize
-		MainScale.Scale = math.clamp(math.min((vp.X - 20) / 468, (vp.Y - 20) / 326), 0.62, 1.05)
+		MainScale.Scale = math.clamp(math.min((vp.X - 20) / 468, (vp.Y - 20) / 326), 0.55, 0.95)
 	end
 	updateScale()
 	trackConn(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
@@ -1841,7 +1843,7 @@ local function stepRainDrop(idx)
 	local tw = TweenService:Create(d, TweenInfo.new(math.random(5, 9) / 10, Enum.EasingStyle.Linear), { Position = UDim2.new(sx - 0.05, 0, 1.15, 0), BackgroundTransparency = 1 })
 	tw.Completed:Connect(function()
 		if State.Running and Main.Visible and State.RainEnabled and idx <= State.MaxRainDrops then
-			task.delay(0.06, function() stepRainDrop(idx) end)
+			task.delay(0.08, function() stepRainDrop(idx) end)
 		else
 			d.Visible = false
 		end
@@ -1852,7 +1854,7 @@ end
 local function refreshRain()
 	for i, d in ipairs(rainDrops) do
 		if State.Running and Main.Visible and State.RainEnabled and i <= State.MaxRainDrops then
-			task.delay((i - 1) * 0.06, function() stepRainDrop(i) end)
+			task.delay((i - 1) * 0.08, function() stepRainDrop(i) end)
 		else
 			d.Visible = false
 		end
@@ -1877,8 +1879,8 @@ SubTitle.Text = "by " .. APP_AUTHOR .. " • Mobile Glass UI"; SubTitle.Font = E
 RegisterThemeText(SubTitle)
 
 local function minimizeUI()
-	TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.In), { Size = UDim2.fromOffset(0, 0), Position = UDim2.fromScale(0.5, 0.5) }):Play()
-	task.wait(0.2)
+	TweenService:Create(Main, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.In), { Size = UDim2.fromOffset(0, 0), Position = UDim2.fromScale(0.5, 0.5) }):Play()
+	task.wait(0.18)
 	Main.Visible = false; FloatingOpen.Visible = true
 end
 
@@ -1886,8 +1888,8 @@ local function maximizeUI()
 	if not State.Running then return end
 	ScreenGui.Enabled = true
 	FloatingOpen.Visible = false; Main.Visible = true; Main.Size = UDim2.fromOffset(0, 0); Main.Position = UDim2.fromScale(0.5, 0.5)
-	TweenService:Create(Main, TweenInfo.new(0.28, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(468, 326), Position = UDim2.new(0.5, -234, 0.5, -163) }):Play()
-	refreshRain()
+	TweenService:Create(Main, TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(468, 326), Position = UDim2.new(0.5, -234, 0.5, -163) }):Play()
+	if State.RainEnabled then refreshRain() end
 end
 
 -- Safe exit: stops all loops & hides UI without crashing Roblox
@@ -2150,6 +2152,8 @@ local function ApplyWallpaperByIndex(idx, silent)
 	if not silent then Notify("Wallpaper", "Applied: " .. (wp and wp.name or "Default"), 2, false) end
 end
 
+local loadSaved = nil
+
 -- Build all 10 tabs in isolated blocks
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
@@ -2296,7 +2300,7 @@ do
 		end)
 	end
 
-	local function loadSaved()
+	loadSaved = function()
 		if not (exIsFile and exRead) then return false end
 		local ok, raw = pcall(function() return exIsFile(CONFIG_FILE) and exRead(CONFIG_FILE) or nil end)
 		if not ok or type(raw) ~= "string" or #raw < 3 then return false end
@@ -2398,8 +2402,6 @@ do
 	end)
 	CreateToggle(themeSec, "RainEn", "Rain Particles", State.RainEnabled, function(v) State.RainEnabled = v; refreshRain() end)
 	CreateSlider(themeSec, "RainCnt", "Rain Drops", 1, State.RainPoolCapacity, State.MaxRainDrops, function(v) State.MaxRainDrops = v; refreshRain() end)
-
-	pcall(loadSaved)
 end
 
 -- Rainbow theme loop
@@ -2408,7 +2410,7 @@ do
 	trackConn(RunService.RenderStepped:Connect(function()
 		if not State.Running or not State.Rainbow then return end
 		local now = os.clock()
-		if now - last < 0.04 then return end
+		if now - last < 0.05 then return end
 		last = now
 		State.Accent = Color3.fromHSV((now * State.RainbowSpeed) % 1, 0.85, 1)
 		UpdateThemeColors()
@@ -2431,6 +2433,12 @@ _G.EtherealHub = {
 	WidgetsModule = WidgetsModule,
 }
 
-SelectTab("Home")
-maximizeUI()
-Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.")
+task.defer(function()
+	if not State.Running then return end
+	pcall(function() SelectTab("Home") end)
+	pcall(maximizeUI)
+	task.delay(0.15, function()
+		if State.Running and loadSaved then pcall(loadSaved) end
+		if State.Running then Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.") end
+	end)
+end)
