@@ -1,8 +1,7 @@
--- M_M HUB | Mobile-Tailored UI + Aimbot + ESP + Tweaks + Mobility (No Fly) + Combat
+-- M_M HUB | Mobile-Tailored UI + Safe Aimbot + PvP ESP + Fixed Client Tweaks
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local Lighting = game:GetService("Lighting")
 local CoreGui = game:GetService("CoreGui")
@@ -11,7 +10,7 @@ local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
 -- ============================================================================
--- M_M HUB NAMESPACE & DEFAULTS
+-- M_M HUB NAMESPACE & MOBILE DEFAULTS
 -- ============================================================================
 local env = (getgenv and getgenv()) or _G
 local MMHub = rawget(_G, "MMHub") or (env and rawget(env, "MMHub")) or {}
@@ -68,27 +67,6 @@ MMHub.Settings = MMHub.Settings or {
 	Tweaks = {
 		FFlags1 = false,
 		NoAnim = false,
-	},
-	Mobility = {
-		WalkSpeedEnabled = false,
-		WalkSpeedValue = 150,
-		DashLengthEnabled = false,
-		DashLengthValue = 30,
-		SuperJumpEnabled = false,
-		SuperJumpPower = 120,
-		InfiniteJumpEnabled = false,
-		NoclipEnabled = false,
-		WalkOnWaterEnabled = false,
-		AntiLavaEnabled = false,
-	},
-	Combat = {
-		AutoBuso = false,
-		AutoV3 = false,
-		AutoV4 = false,
-		FastAttack = false,
-		DragonGunM1 = false,
-		SanguineBoost = false,
-		Camlock = false,
 	},
 	Blacklist = {
 		Melee = { Z = false, X = false, C = false },
@@ -150,208 +128,12 @@ end
 pcall(function()
 	local existing = (gethui and gethui()) or (LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")) or CoreGui
 	if existing then
-		for _, name in ipairs({ "MMHub_UI", "DarlingPvPESPOverlay", "DarlingFloatingWidgets" }) do
-			local old = existing:FindFirstChild(name)
-			if old then old:Destroy() end
-		end
+		local old = existing:FindFirstChild("MMHub_UI")
+		if old then old:Destroy() end
+		local oldEsp = existing:FindFirstChild("DarlingPvPESPOverlay")
+		if oldEsp then oldEsp:Destroy() end
 	end
 end)
-
--- ============================================================================
--- UNIFIED FLOATING WIDGET FRAMEWORK
--- ============================================================================
-local FloatingWidget = {
-	Locked = false,
-	AllWidgets = {},
-}
-FloatingWidget.__index = FloatingWidget
-
-local SharedWidgetGui = nil
-local function getSharedWidgetGui()
-	if SharedWidgetGui and SharedWidgetGui.Parent then
-		return SharedWidgetGui
-	end
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "DarlingFloatingWidgets"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
-	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.DisplayOrder = 2147482000
-	if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
-	parentGuiSafely(gui)
-	SharedWidgetGui = gui
-	return SharedWidgetGui
-end
-
-function FloatingWidget.create(config)
-	config = config or {}
-	local id = config.Id or ("Widget_" .. tostring(os.clock()))
-	local label = config.Label or "ACT"
-	local widgetType = config.Type or "Toggle"
-	local enabled = config.Default == true
-	local accentColor = config.AccentColor or Color3.fromRGB(130, 175, 255)
-	local defaultPos = config.Position or UDim2.new(0.84, 0, 0.45, 0)
-	local callback = config.Callback or function() end
-
-	local screenGui = getSharedWidgetGui()
-	if screenGui then
-		local old = screenGui:FindFirstChild(id)
-		if old then pcall(function() old:Destroy() end) end
-	end
-
-	local pill = Instance.new("TextButton")
-	pill.Name = id
-	pill.Size = UDim2.fromOffset(92, 36)
-	pill.Position = defaultPos
-	pill.BackgroundColor3 = Color3.fromRGB(18, 16, 28)
-	pill.BackgroundTransparency = 0.22
-	pill.BorderSizePixel = 0
-	pill.AutoButtonColor = false
-	pill.Text = ""
-	pill.Active = true
-	pill.Visible = (config.Visible == true)
-	if screenGui then pcall(function() pill.Parent = screenGui end) end
-
-	Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 10)
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Name = "Stroke"
-	stroke.Color = enabled and accentColor or Color3.fromRGB(60, 55, 80)
-	stroke.Thickness = 1.2
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = pill
-
-	local textLabel = Instance.new("TextLabel")
-	textLabel.Name = "Label"
-	textLabel.BackgroundTransparency = 1
-	textLabel.Size = UDim2.new(1, (widgetType == "Toggle" and -18 or -8), 1, 0)
-	textLabel.Position = UDim2.fromOffset(4, 0)
-	textLabel.Font = Enum.Font.GothamBold
-	textLabel.TextSize = 11
-	textLabel.TextColor3 = enabled and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(190, 188, 210)
-	textLabel.Text = label
-	textLabel.Parent = pill
-
-	local dot = nil
-	if widgetType == "Toggle" then
-		dot = Instance.new("Frame")
-		dot.Name = "StatusDot"
-		dot.Size = UDim2.fromOffset(7, 7)
-		dot.Position = UDim2.new(1, -12, 0.5, -3.5)
-		dot.BackgroundColor3 = enabled and accentColor or Color3.fromRGB(85, 80, 100)
-		dot.BorderSizePixel = 0
-		Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-		dot.Parent = pill
-	end
-
-	local self = setmetatable({
-		Id = id,
-		Pill = pill,
-		Stroke = stroke,
-		TextLabel = textLabel,
-		Dot = dot,
-		Type = widgetType,
-		Enabled = enabled,
-		AccentColor = accentColor,
-		Callback = callback,
-		Connections = {},
-	}, FloatingWidget)
-
-	FloatingWidget.AllWidgets[id] = self
-
-	local function updateVisuals()
-		local isAct = self.Enabled
-		local col = isAct and self.AccentColor or Color3.fromRGB(60, 55, 80)
-		TweenService:Create(self.Stroke, TweenInfo.new(0.15), { Color = col }):Play()
-		if self.Dot then
-			local dotCol = isAct and self.AccentColor or Color3.fromRGB(85, 80, 100)
-			TweenService:Create(self.Dot, TweenInfo.new(0.15), { BackgroundColor3 = dotCol }):Play()
-		end
-		local txtCol = isAct and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(190, 188, 210)
-		TweenService:Create(self.TextLabel, TweenInfo.new(0.15), { TextColor3 = txtCol }):Play()
-	end
-	self.UpdateVisuals = updateVisuals
-
-	local dragging = false
-	local moved = false
-	local dragStart = nil
-	local startPos = nil
-
-	table.insert(self.Connections, pill.InputBegan:Connect(function(input)
-		if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and not FloatingWidget.Locked then
-			dragging = true
-			moved = false
-			dragStart = input.Position
-			startPos = pill.Position
-		end
-	end))
-
-	table.insert(self.Connections, UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			if delta.Magnitude > 10 then
-				moved = true
-				pill.Position = UDim2.new(
-					startPos.X.Scale,
-					startPos.X.Offset + delta.X,
-					startPos.Y.Scale,
-					startPos.Y.Offset + delta.Y
-				)
-			end
-		end
-	end))
-
-	table.insert(self.Connections, UserInputService.InputEnded:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-			dragging = false
-			if not moved then
-				if self.Type == "Action" then
-					if self.Callback then pcall(self.Callback) end
-				else
-					self:Toggle()
-				end
-			end
-		end
-	end))
-
-	return self
-end
-
-function FloatingWidget:Set(state, suppressCallback)
-	self.Enabled = (state == true)
-	self.UpdateVisuals()
-	if not suppressCallback and self.Callback then
-		pcall(self.Callback, self.Enabled)
-	end
-end
-
-function FloatingWidget:SetState(state)
-	self.Enabled = (state == true)
-	self.UpdateVisuals()
-end
-
-function FloatingWidget:Toggle()
-	self:Set(not self.Enabled)
-end
-
-function FloatingWidget:SetVisible(visible)
-	if self.Pill and self.Pill.Parent then
-		self.Pill.Visible = (visible == true)
-	end
-end
-
-function FloatingWidget:SetLabel(lbl)
-	if self.TextLabel then self.TextLabel.Text = lbl end
-end
-
-function FloatingWidget.GetWidget(id)
-	return FloatingWidget.AllWidgets[id]
-end
-
-function FloatingWidget.SetWidgetVisible(id, visible)
-	local w = FloatingWidget.GetWidget(id)
-	if w then w:SetVisible(visible) end
-end
 
 -- ============================================================================
 -- COMBAT CORE (MOBILE-SAFE + GODHUMAN Z & BUDDY SWORD X)
@@ -360,21 +142,26 @@ local Core = {
 	PlayerAimEnabled = false,
 	NPCAimEnabled = false,
 	TeamCheck = false,
+
 	AimMode = "360",
 	TargetPriority = "Nearest",
+	TargetPart = "Head",
 	TargetHitbox = "Head",
 	MaxRange = 1000,
 	PredictionEnabled = true,
 	PredictionAmount = 0.12,
+
 	CurrentTargetPart = nil,
 	CurrentTargetRawPosition = nil,
 	CurrentTargetPosition = nil,
 	CurrentTargetCharacter = nil,
 	CurrentTargetIsPlayer = false,
+
 	CurrentTool = nil,
 	CurrentToolCategory = "Melee",
 	CurrentSkillKey = nil,
 	LastSkillTime = 0,
+
 	BlacklistedKeys = MMHub.Settings.Blacklist,
 	IsHooked = false,
 	RenderConnection = nil,
@@ -450,12 +237,17 @@ function Core.predictPosition(part)
 	if not part or not part.Parent then return nil end
 	local char = part.Parent
 	if not isAlive(char) then return part.Position end
-	if (Core.CurrentToolCategory == "Sword") or Core.isBuddySword() then return part.Position end
+
+	local isSword = (Core.CurrentToolCategory == "Sword") or Core.isBuddySword()
+	if isSword then return part.Position end
+
 	local aimCfg = MMHub.Settings.Aim
 	if not aimCfg or aimCfg.Prediction == false then return part.Position end
+
 	local hrp = char:FindFirstChild("HumanoidRootPart") or part
 	local vel = hrp.AssemblyLinearVelocity or hrp.Velocity
 	if not vel or vel.Magnitude < 4 then return part.Position end
+
 	local amt = math.clamp(tonumber(aimCfg.PredictionAmount) or 0.12, 0, 0.3)
 	return part.Position + (vel * amt)
 end
@@ -477,6 +269,7 @@ local function getScreenCenter()
 end
 
 local function resolvePlayer(lpHRP)
+	local lp = Players.LocalPlayer or LocalPlayer
 	local cam = Workspace.CurrentCamera
 	local cfg = MMHub.Settings.Aim
 	local maxRange = tonumber(cfg.MaxRange) or 1000
@@ -485,6 +278,7 @@ local function resolvePlayer(lpHRP)
 	local fovRad = tonumber(MMHub.Settings.FOV and MMHub.Settings.FOV.Radius) or 170
 	local center = getScreenCenter()
 	local myPos = lpHRP.Position
+
 	local bestPart, bestChar = nil, nil
 	local bestScore = math.huge
 
@@ -509,6 +303,7 @@ local function resolvePlayer(lpHRP)
 						local dir = (part.Position - myPos).Unit
 						ok = (lpHRP.CFrame.LookVector:Dot(dir) >= 0)
 					end
+
 					if ok then
 						if prio == "Low HP" then
 							local hum = pl.Character:FindFirstChildOfClass("Humanoid")
@@ -525,7 +320,9 @@ local function resolvePlayer(lpHRP)
 		end
 	end
 
-	if bestPart then return bestPart, Core.predictPosition(bestPart), bestChar end
+	if bestPart then
+		return bestPart, Core.predictPosition(bestPart), bestChar
+	end
 	return nil, nil, nil
 end
 
@@ -537,6 +334,7 @@ local function resolveNPC(lpHRP)
 	local fovRad = tonumber(MMHub.Settings.FOV and MMHub.Settings.FOV.Radius) or 170
 	local center = getScreenCenter()
 	local myPos = lpHRP.Position
+
 	local enemiesFolder = Workspace:FindFirstChild("Enemies")
 	if not enemiesFolder then return nil, nil, nil end
 
@@ -564,6 +362,7 @@ local function resolveNPC(lpHRP)
 						local dir = (part.Position - myPos).Unit
 						ok = (lpHRP.CFrame.LookVector:Dot(dir) >= 0)
 					end
+
 					if ok and score < bestScore then
 						bestScore = score
 						bestPart = part
@@ -574,27 +373,37 @@ local function resolveNPC(lpHRP)
 		end
 	end
 
-	if bestPart then return bestPart, Core.predictPosition(bestPart), bestChar end
+	if bestPart then
+		return bestPart, Core.predictPosition(bestPart), bestChar
+	end
 	return nil, nil, nil
 end
 
 local function getSkillAimPos(target)
 	if not target then return nil end
 	local k = Core.CurrentSkillKey
-	if Core.isBuddySword() and k == "X" then return target.Position end
-	if Core.isGodhuman() and k == "Z" then return Core.CurrentTargetPosition or target.Position end
-	if Core.CurrentToolCategory == "Sword" then return target.Position end
+	if Core.isBuddySword() and k == "X" then
+		return target.Position
+	end
+	if Core.isGodhuman() and k == "Z" then
+		return Core.CurrentTargetPosition or target.Position
+	end
+	if Core.CurrentToolCategory == "Sword" then
+		return target.Position
+	end
 	return Core.CurrentTargetPosition or target.Position
 end
 
 function Core.setCurrentSkillKey(key)
-	Core.CurrentSkillKey = normalizeKey(key) or key
+	local k = normalizeKey(key) or key
+	Core.CurrentSkillKey = k
 	Core.LastSkillTime = os.clock()
 end
 
 function Core.installHooks()
 	if Core.IsHooked then return end
 	Core.IsHooked = true
+
 	local lp = Players.LocalPlayer or LocalPlayer
 	local mouse = lp and lp:GetMouse()
 
@@ -606,7 +415,9 @@ function Core.installHooks()
 					if Core.CurrentSkillKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey) then
 						return oldFn(self, key)
 					end
-					if (os.clock() - Core.LastSkillTime) > 2.0 then Core.CurrentSkillKey = nil end
+					if (os.clock() - Core.LastSkillTime) > 2.0 then
+						Core.CurrentSkillKey = nil
+					end
 					local tp = getSkillAimPos(target)
 					if tp then
 						local cam = Workspace.CurrentCamera
@@ -629,7 +440,10 @@ function Core.installHooks()
 			local args = { ... }
 			for _, a in ipairs(args) do
 				local k = normalizeKey(a)
-				if k then Core.setCurrentSkillKey(k); break end
+				if k then
+					Core.setCurrentSkillKey(k)
+					break
+				end
 			end
 			local target = Core.CurrentTargetPart
 			if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and target and target.Parent then
@@ -637,8 +451,11 @@ function Core.installHooks()
 					local tp = getSkillAimPos(target)
 					if tp then
 						for i, v in ipairs(args) do
-							if typeof(v) == "Vector3" then args[i] = tp
-							elseif typeof(v) == "CFrame" then args[i] = CFrame.new(tp) end
+							if typeof(v) == "Vector3" then
+								args[i] = tp
+							elseif typeof(v) == "CFrame" then
+								args[i] = CFrame.new(tp)
+							end
 						end
 						return oldFn(self, unpack(args))
 					end
@@ -648,19 +465,42 @@ function Core.installHooks()
 		return oldFn(self, ...)
 	end
 
+	local hookedIndex = false
 	if hookmetamethod and newcclosure then
-		pcall(function()
+		hookedIndex = pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
 				return handleIndex(oldIndex, self, key)
 			end))
 		end)
-		pcall(function()
+	end
+	if not hookedIndex and getrawmetatable then
+		local mt = getrawmetatable(game)
+		if mt then
+			local oldIndex = mt.__index
+			pcall(setreadonly, mt, false)
+			mt.__index = newcclosure and newcclosure(function(t, k) return handleIndex(oldIndex, t, k) end) or function(t, k) return handleIndex(oldIndex, t, k) end
+			pcall(setreadonly, mt, true)
+		end
+	end
+
+	local hookedNc = false
+	if hookmetamethod and newcclosure then
+		hookedNc = pcall(function()
 			local oldNc
 			oldNc = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 				return handleNamecall(oldNc, self, ...)
 			end))
 		end)
+	end
+	if not hookedNc and getrawmetatable then
+		local mt = getrawmetatable(game)
+		if mt then
+			local oldNc = mt.__namecall
+			pcall(setreadonly, mt, false)
+			mt.__namecall = newcclosure and newcclosure(function(self, ...) return handleNamecall(oldNc, self, ...) end) or function(self, ...) return handleNamecall(oldNc, self, ...) end
+			pcall(setreadonly, mt, true)
+		end
 	end
 end
 
@@ -669,6 +509,7 @@ local function stepTargets()
 	local now = os.clock()
 	if (now - lastScan) < 0.1 then return end
 	lastScan = now
+
 	local lp = Players.LocalPlayer or LocalPlayer
 	local lpHRP = lp and lp.Character and getHRP(lp.Character)
 	if not lpHRP or (not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
@@ -679,6 +520,7 @@ local function stepTargets()
 		_G.currentSilentAimTarget = nil
 		return
 	end
+
 	local part, pred, tChar = nil, nil, nil
 	if Core.PlayerAimEnabled then
 		part, pred, tChar = resolvePlayer(lpHRP)
@@ -688,6 +530,7 @@ local function stepTargets()
 		part, pred, tChar = resolveNPC(lpHRP)
 		if part then Core.CurrentTargetIsPlayer = false end
 	end
+
 	Core.CurrentTargetPart = part
 	Core.CurrentTargetRawPosition = part and part.Position or nil
 	Core.CurrentTargetPosition = pred
@@ -745,11 +588,15 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		[Enum.KeyCode.V] = "V",
 		[Enum.KeyCode.F] = "F",
 	}
-	if kMap[input.KeyCode] then Core.setCurrentSkillKey(kMap[input.KeyCode]) end
+	if kMap[input.KeyCode] then
+		Core.setCurrentSkillKey(kMap[input.KeyCode])
+	end
 end)
 
+_G.DarlingCombatCore = Core
+
 -- ============================================================================
--- PVP ESP MODULE
+-- PVP ESP MODULE (MOBILE-SAFE)
 -- ============================================================================
 local ESP = {
 	Enabled = false,
@@ -777,6 +624,12 @@ local ESP = {
 local OverlayGui = nil
 local function getOverlayGui()
 	if OverlayGui and OverlayGui.Parent then return OverlayGui end
+	local parent = (gethui and gethui()) or (LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")) or CoreGui
+	local existing = parent and parent:FindFirstChild("DarlingPvPESPOverlay")
+	if existing then
+		OverlayGui = existing
+		return OverlayGui
+	end
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "DarlingPvPESPOverlay"
 	gui.ResetOnSpawn = false
@@ -791,13 +644,18 @@ end
 local function getTeamInfo(player)
 	local team = player.Team and player.Team.Name or "Neutral"
 	local color = Color3.fromRGB(255, 255, 255)
-	if string.find(team, "Pirate") then color = Color3.fromRGB(245, 60, 60)
-	elseif string.find(team, "Marine") then color = Color3.fromRGB(60, 140, 255) end
+	if string.find(team, "Pirate") then
+		color = Color3.fromRGB(245, 60, 60)
+	elseif string.find(team, "Marine") then
+		color = Color3.fromRGB(60, 140, 255)
+	end
 	return team, color
 end
 
 local function getPlayerData(player)
-	local level, fruit, bounty = "--", "None", 0
+	local level = "--"
+	local fruit = "None"
+	local bounty = 0
 	pcall(function()
 		local data = player:FindFirstChild("Data")
 		if data then
@@ -827,22 +685,27 @@ end
 
 local function cleanupEntry(entry)
 	if not entry then return end
-	for _, k in ipairs({ "Highlight", "Container", "BoxOutline", "Billboard", "TracerLine" }) do
-		if entry[k] then pcall(function() entry[k]:Destroy() end) end
-	end
+	if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
+	if entry.Container then pcall(function() entry.Container:Destroy() end) end
+	if entry.BoxOutline then pcall(function() entry.BoxOutline:Destroy() end) end
+	if entry.Billboard then pcall(function() entry.Billboard:Destroy() end) end
+	if entry.TracerLine then pcall(function() entry.TracerLine:Destroy() end) end
 end
 
 local function createPlayerEntry(player)
 	local overlay = getOverlayGui()
 	if not overlay then return nil end
+
 	local entry = { Player = player }
 
 	local container = Instance.new("Frame", overlay)
+	container.Name = "PlayerESPContainer"
 	container.BackgroundTransparency = 1
 	container.BorderSizePixel = 0
 	container.Visible = false
 
 	local boxOutline = Instance.new("Frame", container)
+	boxOutline.Name = "BoxOutline"
 	boxOutline.BackgroundTransparency = 1
 	boxOutline.BorderSizePixel = 0
 	boxOutline.Size = UDim2.fromScale(1, 1)
@@ -854,6 +717,7 @@ local function createPlayerEntry(player)
 	strokeOut.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
 	local box = Instance.new("Frame", boxOutline)
+	box.Name = "Box"
 	box.BackgroundTransparency = 1
 	box.BorderSizePixel = 0
 	box.Size = UDim2.fromScale(1, 1)
@@ -864,12 +728,14 @@ local function createPlayerEntry(player)
 	strokeIn.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
 	local hpBg = Instance.new("Frame", container)
+	hpBg.Name = "HPBg"
 	hpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	hpBg.BorderSizePixel = 0
 	hpBg.Size = UDim2.new(0, 3, 1, 0)
 	hpBg.Position = UDim2.new(0, -6, 0, 0)
 
 	local hpFill = Instance.new("Frame", hpBg)
+	hpFill.Name = "HPFill"
 	hpFill.BackgroundColor3 = Color3.fromRGB(16, 215, 135)
 	hpFill.BorderSizePixel = 0
 	hpFill.Size = UDim2.new(1, 0, 1, 0)
@@ -877,6 +743,7 @@ local function createPlayerEntry(player)
 	hpFill.Position = UDim2.new(0, 0, 1, 0)
 
 	local nameLbl = Instance.new("TextLabel", container)
+	nameLbl.Name = "NameLabel"
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Size = UDim2.new(1, 0, 0, 14)
 	nameLbl.Position = UDim2.new(0, 0, 0, -16)
@@ -888,6 +755,7 @@ local function createPlayerEntry(player)
 	nameLbl.Text = player.DisplayName
 
 	local infoLbl = Instance.new("TextLabel", container)
+	infoLbl.Name = "InfoLabel"
 	infoLbl.BackgroundTransparency = 1
 	infoLbl.Size = UDim2.new(1, 0, 0, 13)
 	infoLbl.Position = UDim2.new(0, 0, 1, 2)
@@ -898,6 +766,7 @@ local function createPlayerEntry(player)
 	infoLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 
 	local bbg = Instance.new("BillboardGui")
+	bbg.Name = "DarlingOverheadESP"
 	bbg.Size = UDim2.new(0, 240, 0, 70)
 	bbg.StudsOffset = Vector3.new(0, 3.2, 0)
 	bbg.AlwaysOnTop = true
@@ -918,6 +787,7 @@ local function createPlayerEntry(player)
 	bLbl.TextYAlignment = Enum.TextYAlignment.Bottom
 
 	local tracer = Instance.new("Frame", overlay)
+	tracer.Name = "Tracer"
 	tracer.BorderSizePixel = 0
 	tracer.BackgroundColor3 = ESP.TracerColor
 	tracer.BackgroundTransparency = 0.2
@@ -934,6 +804,7 @@ local function createPlayerEntry(player)
 	entry.Billboard = bbg
 	entry.BillLabel = bLbl
 	entry.TracerLine = tracer
+
 	return entry
 end
 
@@ -943,10 +814,12 @@ local function updateEntry(entry)
 		cleanupEntry(entry)
 		return false
 	end
+
 	local char = player.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local head = char and char:FindFirstChild("Head")
+
 	if not char or not hrp or not hum or hum.Health <= 0 then
 		hideEntryVisuals(entry)
 		return true
@@ -965,6 +838,7 @@ local function updateEntry(entry)
 			if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
 			pcall(function()
 				local hl = Instance.new("Highlight")
+				hl.Name = "DarlingChams"
 				hl.FillColor = ESP.ChamsColor
 				hl.FillTransparency = 0.4
 				hl.OutlineColor = Color3.fromRGB(255, 255, 255)
@@ -989,6 +863,7 @@ local function updateEntry(entry)
 	if ESP.Style == "Overhead Billboard" then
 		if entry.Container then entry.Container.Visible = false end
 		if entry.BoxOutline then entry.BoxOutline.Visible = false end
+
 		local parentTarget = head or hrp
 		pcall(function()
 			if entry.Billboard.Adornee ~= parentTarget or entry.Billboard.Parent ~= parentTarget then
@@ -996,6 +871,7 @@ local function updateEntry(entry)
 				entry.Billboard.Parent = parentTarget
 			end
 		end)
+
 		local pvpState = (player:GetAttribute("PvpDisabled") == true) and "[PVP OFF]" or "[PVP ON]"
 		local textParts = {}
 		if ESP.Names then
@@ -1017,6 +893,7 @@ local function updateEntry(entry)
 			if ESP.Health then sub = sub .. "HP " .. math.floor(hpPct * 100) .. "%" end
 			table.insert(textParts, sub)
 		end
+
 		entry.BillLabel.Text = table.concat(textParts, "\n")
 		entry.BillLabel.TextColor3 = teamCol
 		entry.BillLabel.TextSize = ESP.TextSize
@@ -1025,23 +902,30 @@ local function updateEntry(entry)
 		if entry.Billboard then entry.Billboard.Enabled = false end
 		local cam = Workspace.CurrentCamera
 		if not cam then return true end
+
 		local hrpPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
 		if not onScreen or hrpPos.Z <= 0 then
 			hideEntryVisuals(entry)
 			return true
 		end
+
 		local headPos = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.8, 0))
 		local footPos = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
 		local height = math.clamp(math.abs(headPos.Y - footPos.Y), 14, 2000)
 		local width = math.clamp(height * 0.65, 10, 1400)
+		local boxX = hrpPos.X - width / 2
+		local boxY = hrpPos.Y - height / 2
+
 		if entry.Container then
-			entry.Container.Position = UDim2.fromOffset(hrpPos.X - width / 2, hrpPos.Y - height / 2)
+			entry.Container.Position = UDim2.fromOffset(boxX, boxY)
 			entry.Container.Size = UDim2.fromOffset(width, height)
 			entry.Container.Visible = (ESP.Boxes or ESP.Health or ESP.Names or ESP.Distance or ESP.Fruit or ESP.Tool or ESP.Bounty)
 		end
+
 		entry.BoxOutline.Visible = ESP.Boxes
 		local inStroke = entry.Box:FindFirstChildOfClass("UIStroke")
 		if inStroke then inStroke.Color = ESP.BoxColor end
+
 		entry.HealthBarBg.Visible = ESP.Health
 		if ESP.Health then
 			entry.HealthBar.Size = UDim2.new(1, 0, hpPct, 0)
@@ -1049,6 +933,7 @@ local function updateEntry(entry)
 				or (hpPct > 0.25) and Color3.fromRGB(245, 180, 20)
 				or Color3.fromRGB(245, 60, 60)
 		end
+
 		entry.NameLabel.Visible = ESP.Names
 		if ESP.Names then
 			local nStr = player.DisplayName
@@ -1057,6 +942,7 @@ local function updateEntry(entry)
 			entry.NameLabel.TextColor3 = ESP.NameColor
 			entry.NameLabel.TextSize = ESP.TextSize
 		end
+
 		entry.InfoLabel.Visible = (ESP.Distance or ESP.Fruit or ESP.Tool or ESP.Bounty)
 		if entry.InfoLabel.Visible then
 			local infoParts = {}
@@ -1089,6 +975,7 @@ local function updateEntry(entry)
 	elseif entry.TracerLine then
 		entry.TracerLine.Visible = false
 	end
+
 	return true
 end
 
@@ -1098,6 +985,7 @@ local function onEspRender()
 	local now = os.clock()
 	if (now - lastEspStep) < 0.08 then return end
 	lastEspStep = now
+
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= LocalPlayer then
 			local entry = ESP.Cache[p]
@@ -1128,9 +1016,14 @@ function ESP.disable()
 		pcall(function() ESP.RenderConnection:Disconnect() end)
 		ESP.RenderConnection = nil
 	end
-	for _, entry in pairs(ESP.Cache) do cleanupEntry(entry) end
+	for _, entry in pairs(ESP.Cache) do
+		cleanupEntry(entry)
+	end
 	table.clear(ESP.Cache)
-	if OverlayGui then pcall(function() OverlayGui:Destroy() end); OverlayGui = nil end
+	if OverlayGui then
+		pcall(function() OverlayGui:Destroy() end)
+		OverlayGui = nil
+	end
 end
 
 function ESP.toggle(state)
@@ -1139,11 +1032,16 @@ function ESP.toggle(state)
 end
 
 Players.PlayerRemoving:Connect(function(p)
-	if ESP.Cache[p] then cleanupEntry(ESP.Cache[p]); ESP.Cache[p] = nil end
+	if ESP.Cache[p] then
+		cleanupEntry(ESP.Cache[p])
+		ESP.Cache[p] = nil
+	end
 end)
 
+_G.DarlingESP = ESP
+
 -- ============================================================================
--- CLIENT TWEAKS & FFLAGS SUITE
+-- CLIENT TWEAKS & FFLAGS SUITE (MOBILE-SAFE, FIXED)
 -- ============================================================================
 local ClientTweaks = {
 	FFlags1Enabled = false,
@@ -1162,12 +1060,16 @@ end
 
 local function callFpsCap(fps)
 	local fn = (type(setfpscap) == "function" and setfpscap) or getEnvFn("setfpscap")
-	if fn then pcall(fn, fps) end
+	if fn then
+		pcall(fn, fps)
+	end
 end
 
 local function callSetFFlag(name, val)
 	local fn = (type(setfflag) == "function" and setfflag) or getEnvFn("setfflag")
-	if fn then pcall(fn, tostring(name), tostring(val)) end
+	if fn then
+		pcall(fn, tostring(name), tostring(val))
+	end
 end
 
 local function isCharacterPart(obj)
@@ -1175,7 +1077,8 @@ local function isCharacterPart(obj)
 	local char = lp and lp.Character
 	if char and obj:IsDescendantOf(char) then return true end
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p.Character and obj:IsDescendantOf(p.Character) then return true end
+		local c = p.Character
+		if c and obj:IsDescendantOf(c) then return true end
 	end
 	return false
 end
@@ -1183,40 +1086,71 @@ end
 local function optimizePart(obj)
 	if isCharacterPart(obj) then return end
 	if obj:IsA("BasePart") then
-		pcall(function() obj.Material = Enum.Material.SmoothPlastic; obj.Reflectance = 0; obj.CastShadow = false end)
+		pcall(function()
+			obj.Material = Enum.Material.SmoothPlastic
+			obj.Reflectance = 0
+			obj.CastShadow = false
+		end)
 	elseif obj:IsA("Decal") or obj:IsA("Texture") then
 		pcall(function() obj.Transparency = 1 end)
 	elseif obj:IsA("ParticleEmitter") then
-		pcall(function() obj.Rate = math.min(obj.Rate, 1); obj.Speed = NumberRange.new(0) end)
-	elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Trail") or obj:IsA("Beam") then
+		pcall(function()
+			obj.Rate = math.min(obj.Rate, 1)
+			obj.Speed = NumberRange.new(0)
+		end)
+	elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+		pcall(function() obj.Enabled = false end)
+	elseif obj:IsA("Trail") or obj:IsA("Beam") then
 		pcall(function() obj.Enabled = false end)
 	end
 end
 
 local function clearAtmosphere()
 	pcall(function()
-		Lighting.FogStart = 0; Lighting.FogEnd = 1e5; Lighting.Brightness = 1; Lighting.GlobalShadows = false
+		Lighting.FogStart = 0
+		Lighting.FogEnd = 1e5
+		Lighting.Brightness = 1
+		Lighting.GlobalShadows = false
 	end)
 	for _, effect in ipairs(Lighting:GetDescendants()) do
 		if effect:IsA("Atmosphere") then
-			pcall(function() effect.Density = 0; effect.Haze = 0; effect.Glare = 0; effect.Offset = 0 end)
-		elseif effect:IsA("BlurEffect") or effect:IsA("SunRaysEffect") then
-			pcall(function() effect.Size = 0; effect.Intensity = 0 end)
+			pcall(function()
+				effect.Density = 0
+				effect.Haze = 0
+				effect.Glare = 0
+				effect.Offset = 0
+			end)
+		elseif effect:IsA("BlurEffect") then
+			pcall(function() effect.Size = 0 end)
 		elseif effect:IsA("BloomEffect") then
-			pcall(function() effect.Intensity = 0; effect.Size = 0; effect.Threshold = 1 end)
+			pcall(function()
+				effect.Intensity = 0
+				effect.Size = 0
+				effect.Threshold = 1
+			end)
 		elseif effect:IsA("DepthOfFieldEffect") then
 			pcall(function() effect.InFocusRadius = 1e5 end)
+		elseif effect:IsA("SunRaysEffect") then
+			pcall(function() effect.Intensity = 0 end)
 		elseif effect:IsA("ColorCorrectionEffect") then
-			pcall(function() effect.Brightness = 0; effect.Contrast = 0; effect.Saturation = 0 end)
+			pcall(function()
+				effect.Brightness = 0
+				effect.Contrast = 0
+				effect.Saturation = 0
+			end)
 		end
 	end
 end
 
+local DEBRIS_SIZE = 2
 local function handleDebris(obj)
 	if not obj:IsA("BasePart") or obj.Anchored or isCharacterPart(obj) then return end
-	local s = obj.Size
-	if s.X < 2 and s.Y < 2 and s.Z < 2 then
-		pcall(function() obj.Transparency = 1; obj.CanCollide = false end)
+	local size = obj.Size
+	if size.X < DEBRIS_SIZE and size.Y < DEBRIS_SIZE and size.Z < DEBRIS_SIZE then
+		pcall(function()
+			obj.Transparency = 1
+			obj.CanCollide = false
+		end)
 	end
 end
 
@@ -1224,65 +1158,140 @@ function ClientTweaks.SetFFlags1(state)
 	local target = (state == true)
 	ClientTweaks.FFlags1Enabled = target
 	MMHub.Settings.Tweaks.FFlags1 = target
+
 	if target then
 		callFpsCap(120)
 		callSetFFlag("DFIntTaskSchedulerTargetFps", "120")
 		callSetFFlag("FIntRenderShadowIntensity", "0")
 		callSetFFlag("FFlagGlobalWindRendering", "False")
+		callSetFFlag("FIntFRMMinGrassDistance", "0")
+		callSetFFlag("FIntFRMMaxGrassDistance", "0")
+		callSetFFlag("FFlagDebugGraphicsDisableDirect3D11", "False")
+
 		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
-		clearAtmosphere()
-		for _, v in ipairs(Workspace:GetDescendants()) do optimizePart(v); handleDebris(v) end
-		if not ClientTweaks.FFlagsAddedConn then
-			ClientTweaks.FFlagsAddedConn = Workspace.DescendantAdded:Connect(function(v)
-				if ClientTweaks.FFlags1Enabled then optimizePart(v); handleDebris(v) end
+		pcall(function() settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Disabled end)
+		pcall(function()
+			local userSettings = UserSettings():GetService("UserGameSettings")
+			if userSettings then
+				userSettings.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+			end
+		end)
+
+		local terrain = Workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			pcall(function()
+				terrain.WaterWaveSize = 0
+				terrain.WaterWaveSpeed = 0
+				terrain.WaterReflectance = 0
+				terrain.WaterTransparency = 0
 			end)
 		end
-		local lastAtmo = 0
+
+		clearAtmosphere()
+
+		for _, v in ipairs(Workspace:GetDescendants()) do
+			optimizePart(v)
+			handleDebris(v)
+		end
+
+		if not ClientTweaks.FFlagsAddedConn then
+			ClientTweaks.FFlagsAddedConn = Workspace.DescendantAdded:Connect(function(v)
+				if not ClientTweaks.FFlags1Enabled then return end
+				optimizePart(v)
+				handleDebris(v)
+			end)
+		end
+
+		local lastAtmoCheck = 0
 		if not ClientTweaks.FFlagsAtmoConn then
 			ClientTweaks.FFlagsAtmoConn = RunService.Stepped:Connect(function()
-				if ClientTweaks.FFlags1Enabled and (os.clock() - lastAtmo) >= 2.5 then
-					lastAtmo = os.clock()
+				if not ClientTweaks.FFlags1Enabled then return end
+				local now = os.clock()
+				if (now - lastAtmoCheck) >= 2.5 then
+					lastAtmoCheck = now
 					clearAtmosphere()
 				end
 			end)
 		end
 	else
-		for _, conn in ipairs({ ClientTweaks.FFlagsAddedConn, ClientTweaks.FFlagsAtmoConn }) do
-			if conn then pcall(function() conn:Disconnect() end) end
+		if ClientTweaks.FFlagsAddedConn then
+			pcall(function() ClientTweaks.FFlagsAddedConn:Disconnect() end)
+			ClientTweaks.FFlagsAddedConn = nil
 		end
-		ClientTweaks.FFlagsAddedConn, ClientTweaks.FFlagsAtmoConn = nil, nil
-		pcall(function() Lighting.GlobalShadows = true; Lighting.Brightness = 2 end)
+		if ClientTweaks.FFlagsAtmoConn then
+			pcall(function() ClientTweaks.FFlagsAtmoConn:Disconnect() end)
+			ClientTweaks.FFlagsAtmoConn = nil
+		end
+
+		pcall(function()
+			Lighting.GlobalShadows = true
+			Lighting.FogStart = 0
+			Lighting.FogEnd = 100000
+			Lighting.Brightness = 2
+		end)
+
+		local terrain = Workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			pcall(function()
+				terrain.WaterWaveSize = 0.15
+				terrain.WaterWaveSpeed = 10
+				terrain.WaterReflectance = 0.05
+				terrain.WaterTransparency = 1
+			end)
+		end
+
 		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic end)
+		pcall(function() settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default end)
+		pcall(function()
+			local userSettings = UserSettings():GetService("UserGameSettings")
+			if userSettings then
+				userSettings.SavedQualityLevel = Enum.SavedQualitySetting.Automatic
+			end
+		end)
+
 		callFpsCap(60)
 		callSetFFlag("DFIntTaskSchedulerTargetFps", "60")
+		callSetFFlag("FIntRenderShadowIntensity", "100")
+		callSetFFlag("FFlagGlobalWindRendering", "True")
 	end
+
 	notifyTweaksChanged()
 end
 
-local ATTACK_KEYWORDS = { "attack", "slash", "punch", "m1", "combo", "hit", "tool", "ability", "skill", "bullet", "gun", "sword", "melee", "fruit" }
+local ATTACK_KEYWORDS = { "attack", "slash", "punch", "m1", "combo", "hit", "tool", "ability", "skill", "kamehameha", "bullet", "gun", "sword", "melee", "fruit" }
+
 local function isAttackAnim(track)
 	local name = string.lower(tostring(track.Name or ""))
 	for _, kw in ipairs(ATTACK_KEYWORDS) do
 		if string.find(name, kw) then return true end
 	end
-	return track.Priority == Enum.AnimationPriority.Action or track.Priority == Enum.AnimationPriority.Action2 or track.Priority == Enum.AnimationPriority.Action3 or track.Priority == Enum.AnimationPriority.Action4
+	if track.Priority == Enum.AnimationPriority.Action or track.Priority == Enum.AnimationPriority.Action2 or track.Priority == Enum.AnimationPriority.Action3 or track.Priority == Enum.AnimationPriority.Action4 then
+		return true
+	end
+	return false
 end
 
 function ClientTweaks.SetNoAnimations(state)
 	local target = (state == true)
 	ClientTweaks.NoAnimEnabled = target
 	MMHub.Settings.Tweaks.NoAnim = target
+
 	if target and not ClientTweaks.NoAnimConn then
 		ClientTweaks.NoAnimConn = RunService.Stepped:Connect(function()
 			if not ClientTweaks.NoAnimEnabled then return end
 			local lp = Players.LocalPlayer or LocalPlayer
-			local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+			local char = lp and lp.Character
+			if not char then return end
+			local hum = char:FindFirstChildOfClass("Humanoid")
 			if not hum then return end
 			hum.AutoRotate = true
+
 			local animator = hum:FindFirstChildOfClass("Animator")
-			if animator then
-				for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-					if not isAttackAnim(track) then pcall(function() track:Stop(0) end) end
+			if not animator then return end
+
+			for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+				if not isAttackAnim(track) then
+					pcall(function() track:Stop(0) end)
 				end
 			end
 		end)
@@ -1290,1015 +1299,17 @@ function ClientTweaks.SetNoAnimations(state)
 		pcall(function() ClientTweaks.NoAnimConn:Disconnect() end)
 		ClientTweaks.NoAnimConn = nil
 	end
+
 	notifyTweaksChanged()
 end
 
 function ClientTweaks.ResetAll()
 	ClientTweaks.SetFFlags1(false)
 	ClientTweaks.SetNoAnimations(false)
+	notifyTweaksChanged()
 end
 
--- ============================================================================
--- MOVEMENT ENGINE (NO FLY • WALKSPEED, DASH DISTANCE, JUMP POWER, INF JUMP)
--- ============================================================================
-local MovementEngine = {
-	WalkSpeedEnabled = false,
-	WalkSpeedValue = 150,
-	DashLengthEnabled = false,
-	DashLengthValue = 30,
-	SuperJumpEnabled = false,
-	SuperJumpPower = 120,
-	InfiniteJumpEnabled = false,
-	NoclipEnabled = false,
-	WalkOnWaterEnabled = false,
-	AntiLavaEnabled = false,
-	SteppedConn = nil,
-	HeartbeatConn = nil,
-	JumpRequestConn = nil,
-	WaterConn = nil,
-	AntiLavaConn = nil,
-	WaterPlatform = nil,
-	SuperJumpCleanupConn = nil,
-	LastDashBoostTime = 0,
-	OnStateChanged = nil,
-}
-
-local function notifyMobilityChanged()
-	if type(MovementEngine.OnStateChanged) == "function" then
-		pcall(MovementEngine.OnStateChanged, MovementEngine)
-	end
-end
-
-local function getMobilityCharacter()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local char = lp and lp.Character
-	if char then
-		return char, char:FindFirstChildOfClass("Humanoid"), char:FindFirstChild("HumanoidRootPart")
-	end
-	return nil, nil, nil
-end
-
-local function applyMobilityFrame(char, hum, hrp)
-	if not char or not hum or not hrp or hum.Health <= 0 then return end
-	if MovementEngine.WalkSpeedEnabled then
-		local spd = tonumber(MovementEngine.WalkSpeedValue) or 150
-		pcall(function() hum.WalkSpeed = spd end)
-		local dir = hum.MoveDirection
-		if dir and dir.Magnitude > 0.01 then
-			local flat = Vector3.new(dir.X, 0, dir.Z).Unit * spd
-			local curVel = hrp.AssemblyLinearVelocity or Vector3.zero
-			pcall(function() hrp.AssemblyLinearVelocity = Vector3.new(flat.X, curVel.Y, flat.Z) end)
-		end
-	end
-	if MovementEngine.DashLengthEnabled then
-		local dashDist = tonumber(MovementEngine.DashLengthValue) or 30
-		pcall(function() char:SetAttribute("DashLength", dashDist); char:SetAttribute("DashLengthAir", dashDist) end)
-		local dir = hum.MoveDirection
-		local now = os.clock()
-		if dir and dir.Magnitude > 0.05 and (now - MovementEngine.LastDashBoostTime) >= 0.35 then
-			local curVel = hrp.AssemblyLinearVelocity or Vector3.zero
-			if Vector3.new(curVel.X, 0, curVel.Z).Magnitude > 18 then
-				MovementEngine.LastDashBoostTime = now
-				local boost = Vector3.new(dir.X, 0, dir.Z).Unit * math.clamp(dashDist * 1.4, 24, 180)
-				pcall(function() hrp.AssemblyLinearVelocity = Vector3.new(boost.X, curVel.Y, boost.Z) end)
-			end
-		end
-	end
-	if MovementEngine.SuperJumpEnabled then
-		local jp = tonumber(MovementEngine.SuperJumpPower) or 120
-		pcall(function() hum.UseJumpPower = true; hum.JumpPower = jp end)
-	end
-	if MovementEngine.NoclipEnabled then
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") and part.CanCollide then
-				pcall(function() part.CanCollide = false end)
-			end
-		end
-	end
-end
-
-local function checkPhysicsGating()
-	local needStepped = MovementEngine.NoclipEnabled or MovementEngine.WalkSpeedEnabled
-	local needHeartbeat = MovementEngine.WalkSpeedEnabled or MovementEngine.DashLengthEnabled or MovementEngine.SuperJumpEnabled or MovementEngine.NoclipEnabled
-
-	if needStepped and not MovementEngine.SteppedConn then
-		MovementEngine.SteppedConn = RunService.Stepped:Connect(function()
-			local char, hum, hrp = getMobilityCharacter()
-			if not char or not hum or not hrp or hum.Health <= 0 then return end
-			if MovementEngine.WalkSpeedEnabled then pcall(function() hum.WalkSpeed = tonumber(MovementEngine.WalkSpeedValue) or 150 end) end
-			if MovementEngine.NoclipEnabled then
-				for _, part in ipairs(char:GetDescendants()) do
-					if part:IsA("BasePart") and part.CanCollide then pcall(function() part.CanCollide = false end) end
-				end
-			end
-		end)
-	elseif not needStepped and MovementEngine.SteppedConn then
-		pcall(function() MovementEngine.SteppedConn:Disconnect() end)
-		MovementEngine.SteppedConn = nil
-	end
-
-	if needHeartbeat and not MovementEngine.HeartbeatConn then
-		MovementEngine.HeartbeatConn = RunService.Heartbeat:Connect(function()
-			local char, hum, hrp = getMobilityCharacter()
-			if not char or not hum or not hrp or hum.Health <= 0 then return end
-			applyMobilityFrame(char, hum, hrp)
-		end)
-	elseif not needHeartbeat and MovementEngine.HeartbeatConn then
-		pcall(function() MovementEngine.HeartbeatConn:Disconnect() end)
-		MovementEngine.HeartbeatConn = nil
-	end
-end
-
-function MovementEngine.SetWalkSpeed(enabled, value)
-	MovementEngine.WalkSpeedEnabled = (enabled == true)
-	if value ~= nil then MovementEngine.WalkSpeedValue = tonumber(value) or 150 end
-	MMHub.Settings.Mobility.WalkSpeedEnabled = MovementEngine.WalkSpeedEnabled
-	MMHub.Settings.Mobility.WalkSpeedValue = MovementEngine.WalkSpeedValue
-	local char, hum, hrp = getMobilityCharacter()
-	if MovementEngine.WalkSpeedEnabled then applyMobilityFrame(char, hum, hrp)
-	elseif hum then pcall(function() hum.WalkSpeed = 16 end) end
-	checkPhysicsGating()
-	notifyMobilityChanged()
-end
-
-function MovementEngine.SetWalkSpeedValue(val)
-	MovementEngine.WalkSpeedValue = tonumber(val) or 150
-	MMHub.Settings.Mobility.WalkSpeedValue = MovementEngine.WalkSpeedValue
-	if MovementEngine.WalkSpeedEnabled then
-		local char, hum, hrp = getMobilityCharacter()
-		applyMobilityFrame(char, hum, hrp)
-	end
-end
-
-function MovementEngine.SetDashLength(enabled, value)
-	MovementEngine.DashLengthEnabled = (enabled == true)
-	if value ~= nil then MovementEngine.DashLengthValue = tonumber(value) or 30 end
-	MMHub.Settings.Mobility.DashLengthEnabled = MovementEngine.DashLengthEnabled
-	MMHub.Settings.Mobility.DashLengthValue = MovementEngine.DashLengthValue
-	local char, hum, hrp = getMobilityCharacter()
-	if MovementEngine.DashLengthEnabled then applyMobilityFrame(char, hum, hrp)
-	elseif char then pcall(function() char:SetAttribute("DashLength", 1); char:SetAttribute("DashLengthAir", 1) end) end
-	checkPhysicsGating()
-	notifyMobilityChanged()
-end
-
-function MovementEngine.SetDashDistance(val)
-	MovementEngine.DashLengthValue = tonumber(val) or 30
-	MMHub.Settings.Mobility.DashLengthValue = MovementEngine.DashLengthValue
-	if MovementEngine.DashLengthEnabled then
-		local char, hum, hrp = getMobilityCharacter()
-		applyMobilityFrame(char, hum, hrp)
-	end
-end
-
-function MovementEngine.DoSuperJump()
-	local char, hum, hrp = getMobilityCharacter()
-	if not char or not hum or not hrp or hum.Health <= 0 then return end
-	pcall(function()
-		hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		hum.Jump = true
-		local existing = hrp:FindFirstChild("DarlingSuperJump")
-		if existing then existing:Destroy() end
-		local power = tonumber(MovementEngine.SuperJumpPower) or 120
-		local bv = Instance.new("BodyVelocity")
-		bv.Name = "DarlingSuperJump"
-		bv.MaxForce = Vector3.new(0, 1e7, 0)
-		bv.Velocity = Vector3.new(0, power, 0)
-		bv.Parent = hrp
-		local vel = hrp.AssemblyLinearVelocity or Vector3.zero
-		hrp.AssemblyLinearVelocity = Vector3.new(vel.X, power, vel.Z)
-		if MovementEngine.SuperJumpCleanupConn then MovementEngine.SuperJumpCleanupConn:Disconnect() end
-		local startedAt = os.clock()
-		MovementEngine.SuperJumpCleanupConn = RunService.Heartbeat:Connect(function()
-			if (os.clock() - startedAt) >= 0.18 then
-				if MovementEngine.SuperJumpCleanupConn then MovementEngine.SuperJumpCleanupConn:Disconnect(); MovementEngine.SuperJumpCleanupConn = nil end
-				if bv and bv.Parent then pcall(function() bv:Destroy() end) end
-			end
-		end)
-	end)
-end
-
-function MovementEngine.SetSuperJump(enabled, power)
-	MovementEngine.SuperJumpEnabled = (enabled == true)
-	if power ~= nil then MovementEngine.SuperJumpPower = tonumber(power) or 120 end
-	MMHub.Settings.Mobility.SuperJumpEnabled = MovementEngine.SuperJumpEnabled
-	MMHub.Settings.Mobility.SuperJumpPower = MovementEngine.SuperJumpPower
-	local char, hum, hrp = getMobilityCharacter()
-	if MovementEngine.SuperJumpEnabled and hum then
-		pcall(function() hum.UseJumpPower = true; hum.JumpPower = MovementEngine.SuperJumpPower end)
-		applyMobilityFrame(char, hum, hrp)
-	elseif hum then
-		pcall(function() hum.JumpPower = 50 end)
-	end
-	checkPhysicsGating()
-	notifyMobilityChanged()
-end
-
-function MovementEngine.SetSuperJumpPower(power)
-	MovementEngine.SuperJumpPower = tonumber(power) or 120
-	MMHub.Settings.Mobility.SuperJumpPower = MovementEngine.SuperJumpPower
-	if MovementEngine.SuperJumpEnabled then
-		local _, hum = getMobilityCharacter()
-		if hum then pcall(function() hum.UseJumpPower = true; hum.JumpPower = MovementEngine.SuperJumpPower end) end
-	end
-end
-
-function MovementEngine.SetInfiniteJump(enabled)
-	MovementEngine.InfiniteJumpEnabled = (enabled == true)
-	MMHub.Settings.Mobility.InfiniteJumpEnabled = MovementEngine.InfiniteJumpEnabled
-	if MovementEngine.InfiniteJumpEnabled and not MovementEngine.JumpRequestConn then
-		MovementEngine.JumpRequestConn = UserInputService.JumpRequest:Connect(function()
-			if not MovementEngine.InfiniteJumpEnabled then return end
-			local _, hum, hrp = getMobilityCharacter()
-			if hum and hum.Health > 0 then
-				pcall(function()
-					hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-					hum:ChangeState(Enum.HumanoidStateType.Jumping)
-					hum.Jump = true
-					if hrp then
-						local cur = hrp.AssemblyLinearVelocity or Vector3.zero
-						local jumpVel = (hum.UseJumpPower and hum.JumpPower and hum.JumpPower > 0) and math.min(hum.JumpPower, 140) or 50
-						hrp.AssemblyLinearVelocity = Vector3.new(cur.X, math.max(cur.Y, jumpVel), cur.Z)
-					end
-				end)
-			end
-		end)
-	elseif not MovementEngine.InfiniteJumpEnabled and MovementEngine.JumpRequestConn then
-		pcall(function() MovementEngine.JumpRequestConn:Disconnect() end)
-		MovementEngine.JumpRequestConn = nil
-	end
-	notifyMobilityChanged()
-end
-
-function MovementEngine.SetNoclip(enabled)
-	MovementEngine.NoclipEnabled = (enabled == true)
-	MMHub.Settings.Mobility.NoclipEnabled = MovementEngine.NoclipEnabled
-	local char, hum, hrp = getMobilityCharacter()
-	if MovementEngine.NoclipEnabled then applyMobilityFrame(char, hum, hrp) end
-	checkPhysicsGating()
-	notifyMobilityChanged()
-end
-
-local function getWaterPlatform()
-	if MovementEngine.WaterPlatform and MovementEngine.WaterPlatform.Parent then return MovementEngine.WaterPlatform end
-	local plat = Instance.new("Part")
-	plat.Name = "DarlingWaterPlatform"
-	plat.Size = Vector3.new(220, 1, 220)
-	plat.Transparency = 1
-	plat.Anchored = true
-	plat.CanCollide = false
-	plat.CanTouch = false
-	plat.CanQuery = false
-	plat.CastShadow = false
-	plat.Parent = Workspace
-	MovementEngine.WaterPlatform = plat
-	return plat
-end
-
-function MovementEngine.SetWalkOnWater(enabled)
-	MovementEngine.WalkOnWaterEnabled = (enabled == true)
-	MMHub.Settings.Mobility.WalkOnWaterEnabled = MovementEngine.WalkOnWaterEnabled
-	if MovementEngine.WalkOnWaterEnabled and not MovementEngine.WaterConn then
-		MovementEngine.WaterConn = RunService.Heartbeat:Connect(function()
-			if not MovementEngine.WalkOnWaterEnabled then return end
-			local _, _, hrp = getMobilityCharacter()
-			local plat = getWaterPlatform()
-			if hrp and plat then
-				if hrp.Position.Y >= 6.5 then
-					plat.Position = Vector3.new(hrp.Position.X, 8.8, hrp.Position.Z)
-					plat.CanCollide = true
-				else
-					plat.CanCollide = false
-				end
-			elseif plat then
-				plat.CanCollide = false
-			end
-		end)
-	elseif not MovementEngine.WalkOnWaterEnabled and MovementEngine.WaterConn then
-		pcall(function() MovementEngine.WaterConn:Disconnect() end)
-		MovementEngine.WaterConn = nil
-		if MovementEngine.WaterPlatform then pcall(function() MovementEngine.WaterPlatform:Destroy() end); MovementEngine.WaterPlatform = nil end
-	end
-	notifyMobilityChanged()
-end
-
-function MovementEngine.SetAntiLava(enabled)
-	MovementEngine.AntiLavaEnabled = (enabled == true)
-	MMHub.Settings.Mobility.AntiLavaEnabled = MovementEngine.AntiLavaEnabled
-	if MovementEngine.AntiLavaEnabled then
-		if not MovementEngine.AntiLavaConn then
-			local timer = 0
-			MovementEngine.AntiLavaConn = RunService.Stepped:Connect(function(_, dt)
-				timer = timer + dt
-				if timer < 0.25 then return end
-				timer = 0
-				if not MovementEngine.AntiLavaEnabled then return end
-				pcall(function()
-					local char = getMobilityCharacter()
-					if char then
-						for _, part in ipairs(char:GetDescendants()) do
-							if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" and part.Name ~= "Torso" and part.Name ~= "UpperTorso" and part.Name ~= "LowerTorso" and part.Name ~= "Head" then
-								part.CanTouch = false
-							end
-						end
-					end
-				end)
-			end)
-		end
-		pcall(function()
-			for _, v in ipairs(Workspace:GetDescendants()) do
-				if v.Name == "Lava" or v.Name == "LavaParts" then pcall(function() v:Destroy() end) end
-			end
-		end)
-	else
-		if MovementEngine.AntiLavaConn then pcall(function() MovementEngine.AntiLavaConn:Disconnect() end); MovementEngine.AntiLavaConn = nil end
-		pcall(function()
-			local char = getMobilityCharacter()
-			if char then
-				for _, part in ipairs(char:GetDescendants()) do
-					if part:IsA("BasePart") then part.CanTouch = true end
-				end
-			end
-		end)
-	end
-	notifyMobilityChanged()
-end
-
-function MovementEngine.ResetAll()
-	MovementEngine.SetWalkSpeed(false, 150)
-	MovementEngine.SetDashLength(false, 30)
-	MovementEngine.SetSuperJump(false, 120)
-	MovementEngine.SetInfiniteJump(false)
-	MovementEngine.SetNoclip(false)
-	MovementEngine.SetWalkOnWater(false)
-	MovementEngine.SetAntiLava(false)
-	pcall(function()
-		local _, hum = getMobilityCharacter()
-		if hum then hum.WalkSpeed = 16; hum.JumpPower = 50 end
-	end)
-	notifyMobilityChanged()
-end
-
--- ============================================================================
--- COMBAT SUITE (SILENT FAST ATTACK + AUTO COMBAT + DRAGON M1 + SANGUINE + CAMLOCK)
--- ============================================================================
-local AutoCombat = {
-	AutoBusoEnabled = false,
-	AutoV3Enabled = false,
-	AutoV4Enabled = false,
-	CombatThread = nil,
-}
-
-local function findRemoteByNames(names, classFilter)
-	for _, name in ipairs(names) do
-		local direct = ReplicatedStorage:FindFirstChild(name, true)
-		if direct and (not classFilter or direct:IsA(classFilter)) then
-			return direct
-		end
-	end
-	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-		if (not classFilter or obj:IsA(classFilter)) then
-			for _, name in ipairs(names) do
-				if string.lower(obj.Name) == string.lower(name) then
-					return obj
-				end
-			end
-		end
-	end
-	return nil
-end
-
-local function checkAutoCombatLoop()
-	local needLoop = AutoCombat.AutoBusoEnabled or AutoCombat.AutoV3Enabled or AutoCombat.AutoV4Enabled
-	if needLoop and not AutoCombat.CombatThread then
-		AutoCombat.CombatThread = task.spawn(function()
-			while AutoCombat.AutoBusoEnabled or AutoCombat.AutoV3Enabled or AutoCombat.AutoV4Enabled do
-				local lp = Players.LocalPlayer or LocalPlayer
-				local char = lp and lp.Character
-
-				if AutoCombat.AutoBusoEnabled and char then
-					pcall(function()
-						local hasBuso = char:FindFirstChild("HasBuso")
-							or char:FindFirstChild("Buso")
-							or (char:GetAttribute("BusoActive") == true)
-							or (char:GetAttribute("HasBuso") == true)
-						if not hasBuso then
-							local commF = findRemoteByNames({ "CommF_", "CommF", "Buso" })
-							if commF then
-								if commF:IsA("RemoteFunction") then
-									pcall(function() commF:InvokeServer("Buso") end)
-									pcall(function() commF:InvokeServer("Buso", true) end)
-								elseif commF:IsA("RemoteEvent") then
-									pcall(function() commF:FireServer("Buso") end)
-									pcall(function() commF:FireServer("Buso", true) end)
-								end
-							end
-						end
-					end)
-				end
-
-				if AutoCombat.AutoV3Enabled then
-					pcall(function()
-						local commE = findRemoteByNames({ "CommE", "RaceV3", "V3", "ActivateAbility" })
-						if commE then
-							if commE:IsA("RemoteEvent") then
-								pcall(function() commE:FireServer("ActivateAbility") end)
-								pcall(function() commE:FireServer() end)
-							elseif commE:IsA("RemoteFunction") then
-								pcall(function() commE:InvokeServer("ActivateAbility") end)
-								pcall(function() commE:InvokeServer() end)
-							end
-						end
-					end)
-				end
-
-				if AutoCombat.AutoV4Enabled and lp then
-					pcall(function()
-						local awk = (lp.Backpack and lp.Backpack:FindFirstChild("Awakening"))
-							or (char and char:FindFirstChild("Awakening"))
-						local rf = (awk and (awk:FindFirstChild("RemoteFunction") or awk:FindFirstChildOfClass("RemoteFunction")))
-							or findRemoteByNames({ "Awakening", "RaceV4", "V4" })
-						if rf then
-							if rf:IsA("RemoteFunction") then
-								pcall(function() rf:InvokeServer(true) end)
-								pcall(function() rf:InvokeServer() end)
-							elseif rf:IsA("RemoteEvent") then
-								pcall(function() rf:FireServer(true) end)
-								pcall(function() rf:FireServer() end)
-							end
-						end
-					end)
-				end
-
-				task.wait(1.0)
-			end
-			AutoCombat.CombatThread = nil
-		end)
-	elseif not needLoop and AutoCombat.CombatThread then
-		pcall(task.cancel, AutoCombat.CombatThread)
-		AutoCombat.CombatThread = nil
-	end
-end
-
-function AutoCombat.SetAutoBuso(state)
-	AutoCombat.AutoBusoEnabled = (state == true)
-	MMHub.Settings.Combat.AutoBuso = AutoCombat.AutoBusoEnabled
-	checkAutoCombatLoop()
-end
-
-function AutoCombat.SetAutoV3(state)
-	AutoCombat.AutoV3Enabled = (state == true)
-	MMHub.Settings.Combat.AutoV3 = AutoCombat.AutoV3Enabled
-	checkAutoCombatLoop()
-end
-
-function AutoCombat.SetAutoV4(state)
-	AutoCombat.AutoV4Enabled = (state == true)
-	MMHub.Settings.Combat.AutoV4 = AutoCombat.AutoV4Enabled
-	checkAutoCombatLoop()
-end
-
--- Silent Fast Attack Engine (No Animations • Sword, Fruit, Melee • Players & NPCs)
-local FastAttack = {
-	Enabled = false,
-	Distance = 95,
-	ClickDelay = 0,
-	Interval = 0.03,
-	SteppedConn = nil,
-	LastFire = 0,
-}
-
-local RegisterAttack, RegisterHit = nil, nil
-local function resolveAttackRemotes()
-	if RegisterAttack and RegisterHit then
-		return true
-	end
-	pcall(function()
-		local net = ReplicatedStorage:FindFirstChild("Modules")
-			and ReplicatedStorage.Modules:FindFirstChild("Net")
-		if net then
-			RegisterAttack = RegisterAttack or net:FindFirstChild("RE/RegisterAttack") or net:FindFirstChild("RegisterAttack")
-			RegisterHit = RegisterHit or net:FindFirstChild("RE/RegisterHit") or net:FindFirstChild("RegisterHit")
-		end
-		if not (RegisterAttack and RegisterHit) then
-			for _, v in ipairs(ReplicatedStorage:GetDescendants()) do
-				if v:IsA("RemoteEvent") then
-					local lower = string.lower(v.Name)
-					if not RegisterHit and (lower == "re/registerhit" or lower == "registerhit") then
-						RegisterHit = v
-					elseif not RegisterAttack and (lower == "re/registerattack" or lower == "registerattack") then
-						RegisterAttack = v
-					end
-				end
-				if RegisterAttack and RegisterHit then
-					break
-				end
-			end
-		end
-	end)
-	return (RegisterAttack ~= nil and RegisterHit ~= nil)
-end
-
-resolveAttackRemotes()
-
-local function isSupportedFastTool(tool)
-	if not tool or not tool:IsA("Tool") then
-		return false
-	end
-	if tool.ToolTip == "Gun" then
-		return false
-	end
-	return true
-end
-
-local function getFastHitPart(char)
-	if not char then
-		return nil
-	end
-	return char:FindFirstChild("HumanoidRootPart")
-		or char:FindFirstChild("UpperTorso")
-		or char:FindFirstChild("Torso")
-		or char:FindFirstChild("Head")
-end
-
-local function collectFastAttackTargets()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local char = lp and lp.Character
-	local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-	if not root then
-		return nil, {}
-	end
-
-	local myPos = root.Position
-	local maxDist = tonumber(FastAttack.Distance) or 95
-	local enemiesList = {}
-	local seen = {}
-	local basePart = nil
-	local shortestDist = math.huge
-
-	local function addTarget(model)
-		if not model or model == char or seen[model] or not isAlive(model) then
-			return
-		end
-		local part = getFastHitPart(model)
-		if not part then
-			return
-		end
-		local dist = (part.Position - myPos).Magnitude
-		if dist <= maxDist then
-			seen[model] = true
-			table.insert(enemiesList, { model, part })
-			if dist < shortestDist then
-				shortestDist = dist
-				basePart = part
-			end
-		end
-	end
-
-	local enemiesFolder = Workspace:FindFirstChild("Enemies")
-	if enemiesFolder then
-		for _, enemy in ipairs(enemiesFolder:GetChildren()) do
-			addTarget(enemy)
-		end
-	end
-
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= lp and p.Character then
-			addTarget(p.Character)
-		end
-	end
-
-	return basePart, enemiesList
-end
-
-local function performSilentFastAttack(basePart, enemiesList)
-	if not basePart or #enemiesList == 0 then
-		return
-	end
-	resolveAttackRemotes()
-	if RegisterAttack then
-		pcall(function()
-			RegisterAttack:FireServer(FastAttack.ClickDelay)
-		end)
-	end
-	if RegisterHit then
-		pcall(function()
-			RegisterHit:FireServer(basePart, enemiesList)
-		end)
-	end
-end
-
-local function onFastAttackStepped()
-	if not FastAttack.Enabled then
-		return
-	end
-	local now = os.clock()
-	if (now - FastAttack.LastFire) < (FastAttack.Interval or 0.03) then
-		return
-	end
-
-	local lp = Players.LocalPlayer or LocalPlayer
-	local char = lp and lp.Character
-	if not char or not isAlive(char) then
-		return
-	end
-
-	local tool = char:FindFirstChildOfClass("Tool")
-	if not isSupportedFastTool(tool) then
-		return
-	end
-
-	local basePart, enemiesList = collectFastAttackTargets()
-	if basePart and #enemiesList > 0 then
-		FastAttack.LastFire = now
-		performSilentFastAttack(basePart, enemiesList)
-	end
-end
-
-function FastAttack.SetEnabled(state)
-	local active = (state == true)
-	FastAttack.Enabled = active
-	MMHub.Settings.Combat.FastAttack = active
-	if active then
-		resolveAttackRemotes()
-		if not FastAttack.SteppedConn then
-			FastAttack.SteppedConn = RunService.Stepped:Connect(onFastAttackStepped)
-		end
-	elseif FastAttack.SteppedConn then
-		pcall(function()
-			FastAttack.SteppedConn:Disconnect()
-		end)
-		FastAttack.SteppedConn = nil
-	end
-end
-
-_G.DarlingX_DragonM1Enabled = false
-_G.G_DragonGunM1 = false
-_G.G_AttackMobs = true
-_G.G_AttackPlayers = true
-_G.G_AttackSeaEvents = true
-_G.G_MaxDistance = 400
-_G.G_ShotsPerFrame = 2
-
-local getupval = debug.getupvalue or getupvalue
-local setupval = debug.setupvalue or setupvalue
-local getupvals = debug.getupvalues or getupvalues
-local ShootFunction = nil
-local V_Idx = { v26 = 12, v22 = 13, v25 = 14, v21 = 15, v23 = 16, v24 = 17, v27 = 18 }
-
-local function InitDragonGun()
-	if not getupval then return end
-	pcall(function()
-		local ctrlMod = ReplicatedStorage:FindFirstChild("Controllers") and ReplicatedStorage.Controllers:FindFirstChild("CombatController")
-		if ctrlMod then
-			local ok, result = pcall(require, ctrlMod)
-			if ok and type(result) == "table" and result.Attack then
-				ShootFunction = getupval(result.Attack, 9)
-			end
-		end
-	end)
-end
-
-local function GetNextValidator()
-	if not ShootFunction then InitDragonGun() end
-	if not ShootFunction or not getupvals or not setupval then return 0, 0 end
-	local upvals = getupvals(ShootFunction)
-	if not upvals then return 0, 0 end
-	if upvals[V_Idx.v21] ~= 727595 then
-		for i, v in pairs(upvals) do
-			if v == 727595 then
-				local offset = i - 15
-				V_Idx.v21 = i; V_Idx.v22 = 13 + offset; V_Idx.v23 = 16 + offset
-				V_Idx.v24 = 17 + offset; V_Idx.v26 = 12 + offset; V_Idx.v25 = 14 + offset; V_Idx.v27 = 18 + offset
-				break
-			end
-		end
-	end
-	local v1, v2, v3, v4, v5, v6, v7 =
-		getupval(ShootFunction, V_Idx.v21), getupval(ShootFunction, V_Idx.v22), getupval(ShootFunction, V_Idx.v23),
-		getupval(ShootFunction, V_Idx.v24), getupval(ShootFunction, V_Idx.v25), getupval(ShootFunction, V_Idx.v26),
-		getupval(ShootFunction, V_Idx.v27)
-	if not (type(v1) == "number" and type(v2) == "number" and type(v3) == "number" and type(v4) == "number" and type(v5) == "number" and type(v6) == "number" and type(v7) == "number") or v3 == 0 or v4 == 0 then
-		return 0, 0
-	end
-	local v8 = v6 * v2
-	local v9 = (v5 * v2 + v6 * v1) % v3
-	v9 = (v9 * v3 + v8) % v4
-	v5 = math.floor(v9 / v3)
-	v6 = v9 - v5 * v3
-	v7 = v7 + 1
-	setupval(ShootFunction, V_Idx.v25, v5)
-	setupval(ShootFunction, V_Idx.v26, v6)
-	setupval(ShootFunction, V_Idx.v27, v7)
-	return math.floor(v9 / v4 * 16777215), v7
-end
-
-local function GetEntityPart(entity)
-	if not entity then return nil end
-	return entity:FindFirstChild("HumanoidRootPart") or entity:FindFirstChild("Engine") or entity:FindFirstChild("Head") or entity:FindFirstChild("Base") or entity.PrimaryPart
-end
-
-local function GetClosestGunTarget()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local root = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-	if not root then return nil end
-	local closest, dist = nil, tonumber(_G.G_MaxDistance) or 400
-	local myPos = root.Position
-
-	if _G.G_AttackMobs then
-		local enemies = Workspace:FindFirstChild("Enemies")
-		if enemies then
-			for _, enemy in ipairs(enemies:GetChildren()) do
-				local hum = enemy:FindFirstChildOfClass("Humanoid")
-				local r = GetEntityPart(enemy)
-				if hum and hum.Health > 0 and r then
-					local d = (r.Position - myPos).Magnitude
-					if d < dist then dist = d; closest = r end
-				end
-			end
-		end
-	end
-
-	if _G.G_AttackSeaEvents then
-		for _, name in ipairs({ "SeaBeasts", "SeaEvents" }) do
-			local folder = Workspace:FindFirstChild(name)
-			if folder then
-				for _, seaMob in ipairs(folder:GetChildren()) do
-					local hum = seaMob:FindFirstChildOfClass("Humanoid")
-					local r = GetEntityPart(seaMob)
-					if r and (not hum or hum.Health > 0) then
-						local d = (r.Position - myPos).Magnitude
-						if d < dist then dist = d; closest = r end
-					end
-				end
-			end
-		end
-	end
-
-	if _G.G_AttackPlayers then
-		for _, player in ipairs(Players:GetPlayers()) do
-			if player ~= lp and player.Character then
-				local hum = player.Character:FindFirstChildOfClass("Humanoid")
-				local r = player.Character:FindFirstChild("HumanoidRootPart")
-				if hum and hum.Health > 0 and r then
-					local d = (r.Position - myPos).Magnitude
-					if d < dist then dist = d; closest = r end
-				end
-			end
-		end
-	end
-
-	return closest
-end
-
-local lastGunShot = 0
-RunService.Heartbeat:Connect(function()
-	if not _G.G_DragonGunM1 or not _G.DarlingX_DragonM1Enabled then return end
-	if (os.clock() - lastGunShot) < 0.08 then return end
-	lastGunShot = os.clock()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local tool = lp and lp.Character and lp.Character:FindFirstChildOfClass("Tool")
-	if not tool or tool.ToolTip ~= "Gun" then return end
-	local target = GetClosestGunTarget()
-	if not target then return end
-	local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-	local shootEvent = net and (net:FindFirstChild("RE/ShootGunEvent") or net:FindFirstChild("ShootGunEvent"))
-	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-	local validator2 = remotes and remotes:FindFirstChild("Validator2")
-	local shots = math.clamp(tonumber(_G.G_ShotsPerFrame) or 2, 1, 5)
-	for _ = 1, shots do
-		pcall(function()
-			local code, count = GetNextValidator()
-			if code ~= 0 and validator2 then validator2:FireServer(code, count) end
-			tool:SetAttribute("LocalOverheat", 0)
-			if shootEvent then shootEvent:FireServer(target.Position, { target }) end
-		end)
-	end
-end)
-
-local DragonGunModule = {}
-function DragonGunModule.UpdateVisual(state)
-	local active = (state == true)
-	local w = FloatingWidget.GetWidget("DragonM1Widget")
-	if w then w:SetState(active); w:SetLabel(active and "M1: ON" or "M1: OFF") end
-end
-function DragonGunModule.SetEnabled(state)
-	local active = (state == true)
-	_G.DarlingX_DragonM1Enabled = active
-	_G.G_DragonGunM1 = active
-	MMHub.Settings.Combat.DragonGunM1 = active
-	DragonGunModule.UpdateVisual(active)
-end
-function DragonGunModule.SetWidgetVisible(state)
-	FloatingWidget.SetWidgetVisible("DragonM1Widget", state == true)
-end
-
-_G.DarlingX_SanguineBoost = false
-local SanguineCooldown = false
-local function doSanguineImpulse()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-	if not hrp then return end
-	local cam = Workspace.CurrentCamera
-	local dir = (cam and cam.CFrame.LookVector) or hrp.CFrame.LookVector
-	local boostVec = Vector3.new(dir.X * 180, math.max(dir.Y * 120, 28), dir.Z * 180)
-	pcall(function()
-		local curVel = hrp.AssemblyLinearVelocity or Vector3.zero
-		hrp.AssemblyLinearVelocity = Vector3.new(boostVec.X, math.max(curVel.Y, boostVec.Y), boostVec.Z)
-
-		local att = Instance.new("Attachment")
-		att.Parent = hrp
-		local lv = Instance.new("LinearVelocity")
-		lv.MaxForce = 5e6
-		lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-		lv.VectorVelocity = boostVec
-		lv.Attachment0 = att
-		lv.Parent = hrp
-		task.delay(0.28, function()
-			if lv and lv.Parent then lv:Destroy() end
-			if att and att.Parent then att:Destroy() end
-		end)
-	end)
-end
-
-local SanguineModule = {}
-function SanguineModule.Trigger()
-	if not _G.DarlingX_SanguineBoost or SanguineCooldown then return end
-	SanguineCooldown = true
-	doSanguineImpulse()
-	local w = FloatingWidget.GetWidget("SanguineWidget")
-	if w then w:SetLabel("BOOST!") end
-	task.delay(0.35, function()
-		if w then w:SetLabel("BOOST Z") end
-		SanguineCooldown = false
-	end)
-end
-function SanguineModule.SetEnabled(state)
-	_G.DarlingX_SanguineBoost = (state == true)
-	MMHub.Settings.Combat.SanguineBoost = _G.DarlingX_SanguineBoost
-	FloatingWidget.SetWidgetVisible("SanguineWidget", _G.DarlingX_SanguineBoost)
-end
-
-local Camlock = {
-	Enabled = false,
-	Active = false,
-	Keybind = "C",
-	Smoothness = 0.75,
-	MaxDistance = 1200,
-	Target = nil,
-	RenderConn = nil,
-}
-
-local function findCamlockTarget()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local myHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-	if not myHRP then return nil, nil end
-	local cam = Workspace.CurrentCamera
-	local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
-	local cx, cy = vp.X * 0.5, vp.Y * 0.5
-	local bestP, bestPart = nil, nil
-	local bestDist = math.huge
-
-	for _, p in ipairs(Players:GetPlayers()) do
-		if isEnemyPlayer(p) and isAlive(p.Character) then
-			local part = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Head")
-			if part then
-				local wDist = (part.Position - myHRP.Position).Magnitude
-				if wDist <= (Camlock.MaxDistance or 1200) then
-					local sDist = wDist
-					if cam then
-						local sp, onScreen = cam:WorldToViewportPoint(part.Position)
-						if onScreen and sp.Z > 0 then
-							local dx, dy = sp.X - cx, sp.Y - cy
-							sDist = math.sqrt(dx * dx + dy * dy)
-						else
-							sDist = wDist + 2000
-						end
-					end
-					if sDist < bestDist then
-						bestDist = sDist; bestP = p; bestPart = part
-					end
-				end
-			end
-		end
-	end
-	return bestP, bestPart
-end
-
-function Camlock.Unlock()
-	if Camlock.RenderConn then pcall(function() Camlock.RenderConn:Disconnect() end); Camlock.RenderConn = nil end
-	Camlock.Active = false
-	Camlock.Target = nil
-	_G.DarlingX_Camlock = false
-	local w = FloatingWidget.GetWidget("CamlockWidget")
-	if w then w:SetState(false); w:SetLabel("LOCK: OFF") end
-	return false
-end
-
-function Camlock.Lock(tPlayer, tPart)
-	if not tPlayer or not tPart then tPlayer, tPart = findCamlockTarget() end
-	if not tPlayer or not tPart then return Camlock.Unlock() end
-	Camlock.Target = tPlayer
-	Camlock.Active = true
-	_G.DarlingX_Camlock = true
-	local w = FloatingWidget.GetWidget("CamlockWidget")
-	if w then
-		w:SetState(true)
-		local n = tostring(tPlayer.DisplayName or tPlayer.Name)
-		if #n > 7 then n = string.sub(n, 1, 6) .. ".." end
-		w:SetLabel("LOCK: " .. n)
-	end
-	if Camlock.RenderConn then pcall(function() Camlock.RenderConn:Disconnect() end); Camlock.RenderConn = nil end
-	Camlock.RenderConn = RunService.RenderStepped:Connect(function()
-		if not Camlock.Active or not _G.DarlingX_Camlock then Camlock.Unlock(); return end
-		local curP = Camlock.Target
-		if not curP or not curP.Character or not isAlive(curP.Character) then Camlock.Unlock(); return end
-		local lp = Players.LocalPlayer or LocalPlayer
-		local myHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-		local ePart = curP.Character:FindFirstChild("HumanoidRootPart") or curP.Character:FindFirstChild("Head")
-		if not myHRP or not ePart or (ePart.Position - myHRP.Position).Magnitude > (Camlock.MaxDistance or 1200) then
-			Camlock.Unlock(); return
-		end
-		local cam = Workspace.CurrentCamera
-		if cam then
-			pcall(function()
-				if cam.CameraType ~= Enum.CameraType.Custom then
-					cam.CameraType = Enum.CameraType.Custom
-				end
-				local camPos = cam.CFrame.Position
-				local aimPos = ePart.Position + Vector3.new(0, 1.5, 0)
-				if (aimPos - camPos).Magnitude > 0.5 then
-					local targetCF = CFrame.new(camPos, aimPos)
-					local sm = tonumber(Camlock.Smoothness) or 0.75
-					cam.CFrame = (sm > 0 and sm < 1) and cam.CFrame:Lerp(targetCF, sm) or targetCF
-				end
-			end)
-		end
-	end)
-	return true
-end
-
-function Camlock.Toggle()
-	return (Camlock.Active or _G.DarlingX_Camlock) and Camlock.Unlock() or Camlock.Lock()
-end
-
-function Camlock.SetEnabled(state)
-	Camlock.Enabled = (state == true)
-	MMHub.Settings.Combat.Camlock = Camlock.Enabled
-	FloatingWidget.SetWidgetVisible("CamlockWidget", Camlock.Enabled)
-	Camlock.Unlock()
-end
-
-UserInputService.InputBegan:Connect(function(input, gpe)
-	if gpe then return end
-	if input.KeyCode == Enum.KeyCode.G and _G.DarlingX_DragonM1Enabled then
-		DragonGunModule.SetEnabled(not _G.G_DragonGunM1)
-	elseif input.KeyCode == Enum.KeyCode.Z and _G.DarlingX_SanguineBoost then
-		SanguineModule.Trigger()
-	elseif input.KeyCode == Enum.KeyCode.C and Camlock.Enabled then
-		Camlock.Toggle()
-	end
-end)
-
-FloatingWidget.create({
-	Id = "CamlockWidget",
-	Label = "LOCK: OFF",
-	Type = "Toggle",
-	Default = false,
-	Visible = false,
-	Position = UDim2.new(0.84, 0, 0.44, 0),
-	AccentColor = Color3.fromRGB(45, 210, 115),
-	Callback = function(state)
-		if state then Camlock.Lock() else Camlock.Unlock() end
-	end,
-})
-
-FloatingWidget.create({
-	Id = "DragonM1Widget",
-	Label = "M1: OFF",
-	Type = "Toggle",
-	Default = false,
-	Visible = false,
-	Position = UDim2.new(0.84, 0, 0.52, 0),
-	AccentColor = Color3.fromRGB(130, 175, 255),
-	Callback = function(state)
-		DragonGunModule.SetEnabled(state)
-	end,
-})
-
-FloatingWidget.create({
-	Id = "SanguineWidget",
-	Label = "BOOST Z",
-	Type = "Action",
-	Default = false,
-	Visible = false,
-	Position = UDim2.new(0.84, 0, 0.60, 0),
-	AccentColor = Color3.fromRGB(165, 95, 255),
-	Callback = function()
-		SanguineModule.Trigger()
-	end,
-})
+_G.DarlingClientTweaks = ClientTweaks
 
 -- ============================================================================
 -- MOBILE FOV & TRACERS
@@ -2355,7 +1366,9 @@ local function setFOVVisible(state)
 				fovStroke.Thickness = tonumber(cfg.Thickness) or 2
 				fovStroke.Color = cfg.Rainbow and Color3.fromHSV((os.clock() * 0.25) % 1, 0.85, 1) or cfg.Color
 			end
-			if fovGrad then fovGrad.Rotation = (os.clock() * 90) % 360 end
+			if fovGrad then
+				fovGrad.Rotation = (os.clock() * 90) % 360
+			end
 		end)
 	end
 end
@@ -2394,11 +1407,16 @@ local function setTracersVisible(state)
 				return
 			end
 			local sPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
-			if not onScreen or sPos.Z <= 0 then tracerFrame.Visible = false; return end
+			if not onScreen or sPos.Z <= 0 then
+				tracerFrame.Visible = false
+				return
+			end
 			local vp = cam.ViewportSize
 			local fromPos = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-			if cfg.Origin == "Bottom" then fromPos = Vector2.new(vp.X * 0.5, vp.Y - 12)
-			elseif cfg.Origin == "Mouse" and not UserInputService.TouchEnabled then fromPos = UserInputService:GetMouseLocation()
+			if cfg.Origin == "Bottom" then
+				fromPos = Vector2.new(vp.X * 0.5, vp.Y - 12)
+			elseif cfg.Origin == "Mouse" and not UserInputService.TouchEnabled then
+				fromPos = UserInputService:GetMouseLocation()
 			elseif cfg.Origin == "Player" then
 				local lpHRP = LocalPlayer and LocalPlayer.Character and getHRP(LocalPlayer.Character)
 				if lpHRP then
@@ -2408,9 +1426,10 @@ local function setTracersVisible(state)
 			end
 			local toPos = Vector2.new(sPos.X, sPos.Y)
 			local delta = toPos - fromPos
+			local angle = math.atan2(delta.Y, delta.X)
 			tracerFrame.Size = UDim2.fromOffset(delta.Magnitude, tonumber(cfg.Thickness) or 2)
 			tracerFrame.Position = UDim2.fromOffset((fromPos.X + toPos.X) * 0.5, (fromPos.Y + toPos.Y) * 0.5)
-			tracerFrame.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+			tracerFrame.Rotation = math.deg(angle)
 			tracerFrame.BackgroundColor3 = cfg.Rainbow and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or cfg.Color
 			tracerFrame.Visible = true
 		end)
@@ -2418,7 +1437,7 @@ local function setTracersVisible(state)
 end
 
 -- ============================================================================
--- M_M HUB UI (TOUCH-FRIENDLY + FLOATING REOPEN PILL)
+-- M_M HUB MOBILE UI (TOUCH-FRIENDLY + FLOATING REOPEN PILL)
 -- ============================================================================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "MMHub_UI"
@@ -2504,7 +1523,9 @@ do
 	local dragging, dragStart, startPos = false, nil, nil
 	header.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true; dragStart = input.Position; startPos = mainFrame.Position
+			dragging = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
@@ -2514,7 +1535,9 @@ do
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
 	end)
 end
 
@@ -2528,8 +1551,15 @@ minBtn.Activated:Connect(function()
 	}):Play()
 end)
 
-hideBtn.Activated:Connect(function() mainFrame.Visible = false; reopenPill.Visible = true end)
-reopenPill.Activated:Connect(function() mainFrame.Visible = true; reopenPill.Visible = false end)
+hideBtn.Activated:Connect(function()
+	mainFrame.Visible = false
+	reopenPill.Visible = true
+end)
+
+reopenPill.Activated:Connect(function()
+	mainFrame.Visible = true
+	reopenPill.Visible = false
+end)
 
 local body = Instance.new("Frame")
 body.Name = "Body"
@@ -2538,20 +1568,19 @@ body.Position = UDim2.fromOffset(0, 44)
 body.BackgroundTransparency = 1
 body.Parent = mainFrame
 
-local dock = Instance.new("ScrollingFrame")
+local dock = Instance.new("Frame")
 dock.Size = UDim2.fromOffset(104, 236)
 dock.Position = UDim2.fromOffset(8, 2)
 dock.BackgroundColor3 = Color3.fromRGB(20, 24, 36)
 dock.BackgroundTransparency = 0.35
 dock.BorderSizePixel = 0
-dock.ScrollBarThickness = 2
-dock.CanvasSize = UDim2.fromOffset(0, 0)
-dock.AutomaticCanvasSize = Enum.AutomaticSize.Y
 dock.Parent = body
 Instance.new("UICorner", dock).CornerRadius = UDim.new(0, 10)
 Instance.new("UIListLayout", dock).Padding = UDim.new(0, 6)
 local dPad = Instance.new("UIPadding", dock)
-dPad.PaddingTop = UDim.new(0, 8); dPad.PaddingBottom = UDim.new(0, 8); dPad.PaddingLeft = UDim.new(0, 6); dPad.PaddingRight = UDim.new(0, 6)
+dPad.PaddingTop = UDim.new(0, 8)
+dPad.PaddingLeft = UDim.new(0, 6)
+dPad.PaddingRight = UDim.new(0, 6)
 
 local contentHolder = Instance.new("Frame")
 contentHolder.Size = UDim2.new(1, -124, 1, -6)
@@ -2589,7 +1618,10 @@ local function createCard(parent, titleText)
 	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
 	Instance.new("UIListLayout", card).Padding = UDim.new(0, 6)
 	local p = Instance.new("UIPadding", card)
-	p.PaddingTop = UDim.new(0, 8); p.PaddingBottom = UDim.new(0, 8); p.PaddingLeft = UDim.new(0, 8); p.PaddingRight = UDim.new(0, 8)
+	p.PaddingTop = UDim.new(0, 8)
+	p.PaddingBottom = UDim.new(0, 8)
+	p.PaddingLeft = UDim.new(0, 8)
+	p.PaddingRight = UDim.new(0, 8)
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.new(1, 0, 0, 18)
@@ -2649,6 +1681,7 @@ local function addToggle(card, text, default, callback)
 		setVisual(not state)
 		if callback then callback(state) end
 	end)
+
 	return { setState = setVisual }
 end
 
@@ -2663,12 +1696,16 @@ local function addButton(card, text, callback)
 	btn.Font = Enum.Font.GothamBold
 	btn.Parent = card
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-	btn.Activated:Connect(function() if callback then callback() end end)
+	btn.Activated:Connect(function()
+		if callback then callback() end
+	end)
 end
 
 local function addChoice(card, labelText, options, default, callback)
 	local idx = 1
-	for i, opt in ipairs(options) do if opt == default then idx = i; break end end
+	for i, opt in ipairs(options) do
+		if opt == default then idx = i; break end
+	end
 	local btn = Instance.new("TextButton")
 	btn.Size = UDim2.new(1, 0, 0, 32)
 	btn.BackgroundColor3 = Color3.fromRGB(32, 39, 58)
@@ -2679,6 +1716,7 @@ local function addChoice(card, labelText, options, default, callback)
 	btn.Font = Enum.Font.GothamMedium
 	btn.Parent = card
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
 	btn.Activated:Connect(function()
 		idx = (idx % #options) + 1
 		local val = options[idx]
@@ -2730,16 +1768,10 @@ local function addSlider(card, labelText, minVal, maxVal, defaultVal, callback)
 		if callback then callback(val) end
 	end
 
-	local function setValue(newVal)
-		val = math.clamp(tonumber(newVal) or minVal, minVal, maxVal)
-		local rel = (maxVal > minVal) and ((val - minVal) / (maxVal - minVal)) or 0
-		fill.Size = UDim2.new(rel, 0, 1, 0)
-		lbl.Text = string.format("%s: %s", labelText, tostring(math.floor(val)))
-	end
-
 	bar.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true; updateFromX(input.Position.X)
+			dragging = true
+			updateFromX(input.Position.X)
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
@@ -2748,9 +1780,10 @@ local function addSlider(card, labelText, minVal, maxVal, defaultVal, callback)
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
 	end)
-	return { setValue = setValue }
 end
 
 local function selectTab(name)
@@ -2779,37 +1812,65 @@ end
 local aimPage = addTab("Aimbot")
 local visPage = addTab("Visuals")
 local espPage = addTab("ESP")
-local combatPage = addTab("Combat")
 local tweaksPage = addTab("Tweaks")
-local mobPage = addTab("Mobility")
 
 local cAim = createCard(aimPage, "M_M HUB Aimbot")
 addToggle(cAim, "Player Aimbot", false, function(v)
-	MMHub.Settings.Aim.EnabledPlayer = v; Core.PlayerAimEnabled = v
+	MMHub.Settings.Aim.EnabledPlayer = v
+	Core.PlayerAimEnabled = v
 	if v then Core.startLoop() else Core.stopLoop() end
 end)
 addToggle(cAim, "NPC Aimbot", false, function(v)
-	MMHub.Settings.Aim.EnabledNPC = v; Core.NPCAimEnabled = v
+	MMHub.Settings.Aim.EnabledNPC = v
+	Core.NPCAimEnabled = v
 	if v then Core.startLoop() else Core.stopLoop() end
 end)
 addToggle(cAim, "Team Check", false, function(v)
-	MMHub.Settings.Aim.TeamCheck = v; Core.TeamCheck = v
+	MMHub.Settings.Aim.TeamCheck = v
+	Core.TeamCheck = v
 end)
-addChoice(cAim, "Aim Mode", { "360", "FOV", "180" }, "360", function(v) MMHub.Settings.Aim.Mode = v end)
-addChoice(cAim, "Hitbox", { "Head", "HumanoidRootPart" }, "Head", function(v) MMHub.Settings.Aim.Hitbox = v; Core.TargetHitbox = v end)
-addSlider(cAim, "Max Range", 50, 2500, 1000, function(v) MMHub.Settings.Aim.MaxRange = v; Core.MaxRange = v end)
+addChoice(cAim, "Aim Mode", { "360", "FOV", "180" }, "360", function(v)
+	MMHub.Settings.Aim.Mode = v
+end)
+addChoice(cAim, "Hitbox", { "Head", "HumanoidRootPart" }, "Head", function(v)
+	MMHub.Settings.Aim.Hitbox = v
+	Core.TargetHitbox = v
+end)
+addSlider(cAim, "Max Range", 50, 2500, 1000, function(v)
+	MMHub.Settings.Aim.MaxRange = v
+	Core.MaxRange = v
+end)
 
 local cVis = createCard(visPage, "Mobile FOV & Tracers")
-addToggle(cVis, "FOV Circle", false, function(v) setFOVVisible(v) end)
-addSlider(cVis, "FOV Radius", 40, 450, 170, function(v) MMHub.Settings.FOV.Radius = v end)
-addToggle(cVis, "2D Tracers", false, function(v) setTracersVisible(v) end)
-addChoice(cVis, "Tracer Origin", { "Center", "Bottom", "Player" }, "Center", function(v) MMHub.Settings.Tracers.Origin = v end)
+addToggle(cVis, "FOV Circle", false, function(v)
+	setFOVVisible(v)
+end)
+addSlider(cVis, "FOV Radius", 40, 450, 170, function(v)
+	MMHub.Settings.FOV.Radius = v
+end)
+addToggle(cVis, "2D Tracers", false, function(v)
+	setTracersVisible(v)
+end)
+addChoice(cVis, "Tracer Origin", { "Center", "Bottom", "Player" }, "Center", function(v)
+	MMHub.Settings.Tracers.Origin = v
+end)
 
 local cEspMain = createCard(espPage, "PvP ESP")
-addToggle(cEspMain, "Enable ESP", false, function(v) ESP.toggle(v) end)
-addChoice(cEspMain, "ESP Style", { "2D Boxes", "Overhead Billboard" }, ESP.Style, function(v) ESP.Style = v; MMHub.Settings.ESP.Style = v end)
-addToggle(cEspMain, "Chams Highlight", ESP.Chams, function(v) ESP.Chams = v; MMHub.Settings.ESP.Chams = v end)
-addToggle(cEspMain, "ESP Tracers", ESP.Tracers, function(v) ESP.Tracers = v; MMHub.Settings.ESP.Tracers = v end)
+addToggle(cEspMain, "Enable ESP", false, function(v)
+	ESP.toggle(v)
+end)
+addChoice(cEspMain, "ESP Style", { "2D Boxes", "Overhead Billboard" }, ESP.Style, function(v)
+	ESP.Style = v
+	MMHub.Settings.ESP.Style = v
+end)
+addToggle(cEspMain, "Chams Highlight", ESP.Chams, function(v)
+	ESP.Chams = v
+	MMHub.Settings.ESP.Chams = v
+end)
+addToggle(cEspMain, "ESP Tracers", ESP.Tracers, function(v)
+	ESP.Tracers = v
+	MMHub.Settings.ESP.Tracers = v
+end)
 
 local cEspInfo = createCard(espPage, "ESP Details")
 addToggle(cEspInfo, "Boxes", ESP.Boxes, function(v) ESP.Boxes = v; MMHub.Settings.ESP.Boxes = v end)
@@ -2820,63 +1881,19 @@ addToggle(cEspInfo, "Fruit & Bounty", ESP.Fruit, function(v) ESP.Fruit = v; ESP.
 addToggle(cEspInfo, "Held Tool", ESP.Tool, function(v) ESP.Tool = v; MMHub.Settings.ESP.Tool = v end)
 addToggle(cEspInfo, "PvP Status", ESP.PvPStatus, function(v) ESP.PvPStatus = v; MMHub.Settings.ESP.PvPStatus = v end)
 
-local cCombatPassives = createCard(combatPage, "Auto Combat Passives")
-addToggle(cCombatPassives, "Auto Buso Haki", false, function(v) AutoCombat.SetAutoBuso(v) end)
-addToggle(cCombatPassives, "Auto Race V3", false, function(v) AutoCombat.SetAutoV3(v) end)
-addToggle(cCombatPassives, "Auto Race V4", false, function(v) AutoCombat.SetAutoV4(v) end)
-
-local cCombatActions = createCard(combatPage, "Combat Actions & Widgets")
-addToggle(cCombatActions, "Fast Attack", false, function(v) FastAttack.SetEnabled(v) end)
-addToggle(cCombatActions, "Dragon Gun M1 [G]", false, function(v)
-	DragonGunModule.SetWidgetVisible(v)
-	DragonGunModule.SetEnabled(v)
-end)
-addToggle(cCombatActions, "Sanguine Boost [Z]", false, function(v)
-	SanguineModule.SetEnabled(v)
-end)
-addToggle(cCombatActions, "Camlock Widget [C]", false, function(v)
-	Camlock.SetEnabled(v)
-end)
-addSlider(cCombatActions, "Camlock Smoothness", 1, 100, 75, function(v)
-	Camlock.Smoothness = math.clamp(v / 100, 0.05, 1)
-end)
-
 local cTweaks = createCard(tweaksPage, "Client Tweaks & FFlags")
-local fflagsToggleUi = addToggle(cTweaks, "FFlags FPS Boost", false, function(v) ClientTweaks.SetFFlags1(v) end)
-local noAnimToggleUi = addToggle(cTweaks, "No Animations", false, function(v) ClientTweaks.SetNoAnimations(v) end)
+local fflagsToggleUi = addToggle(cTweaks, "FFlags FPS Boost", false, function(v)
+	ClientTweaks.SetFFlags1(v)
+end)
+local noAnimToggleUi = addToggle(cTweaks, "No Animations", false, function(v)
+	ClientTweaks.SetNoAnimations(v)
+end)
 ClientTweaks.OnStateChanged = function(ffState, animState)
 	if fflagsToggleUi and fflagsToggleUi.setState then fflagsToggleUi.setState(ffState) end
 	if noAnimToggleUi and noAnimToggleUi.setState then noAnimToggleUi.setState(animState) end
 end
-addButton(cTweaks, "Reset All Tweaks", function() ClientTweaks.ResetAll() end)
-
-local cMobSpeed = createCard(mobPage, "WalkSpeed & Dash Distance")
-local wsToggleUi = addToggle(cMobSpeed, "WalkSpeed", false, function(v) MovementEngine.SetWalkSpeed(v, MovementEngine.WalkSpeedValue) end)
-local wsSliderUi = addSlider(cMobSpeed, "WalkSpeed Value", 16, 400, MovementEngine.WalkSpeedValue, function(v) MovementEngine.SetWalkSpeedValue(v) end)
-local dashToggleUi = addToggle(cMobSpeed, "Dash Distance", false, function(v) MovementEngine.SetDashLength(v, MovementEngine.DashLengthValue) end)
-local dashSliderUi = addSlider(cMobSpeed, "Dash Distance Value", 1, 150, MovementEngine.DashLengthValue, function(v) MovementEngine.SetDashDistance(v) end)
-
-local cMobJump = createCard(mobPage, "Jump Power & Infinite Jump")
-local sjToggleUi = addToggle(cMobJump, "Jump Power", false, function(v) MovementEngine.SetSuperJump(v, MovementEngine.SuperJumpPower) end)
-local sjSliderUi = addSlider(cMobJump, "Jump Power Value", 50, 350, MovementEngine.SuperJumpPower, function(v) MovementEngine.SetSuperJumpPower(v) end)
-addButton(cMobJump, "Do Super Jump", function() MovementEngine.DoSuperJump() end)
-local infJumpToggleUi = addToggle(cMobJump, "Infinite Jump", false, function(v) MovementEngine.SetInfiniteJump(v) end)
-local noclipToggleUi = addToggle(cMobJump, "Noclip", false, function(v) MovementEngine.SetNoclip(v) end)
-local waterToggleUi = addToggle(cMobJump, "Walk On Water", false, function(v) MovementEngine.SetWalkOnWater(v) end)
-local lavaToggleUi = addToggle(cMobJump, "Anti-Lava", false, function(v) MovementEngine.SetAntiLava(v) end)
-addButton(cMobJump, "Reset All Mobility", function() MovementEngine.ResetAll() end)
-
-MovementEngine.OnStateChanged = function(m)
-	if wsToggleUi and wsToggleUi.setState then wsToggleUi.setState(m.WalkSpeedEnabled) end
-	if wsSliderUi and wsSliderUi.setValue then wsSliderUi.setValue(m.WalkSpeedValue) end
-	if dashToggleUi and dashToggleUi.setState then dashToggleUi.setState(m.DashLengthEnabled) end
-	if dashSliderUi and dashSliderUi.setValue then dashSliderUi.setValue(m.DashLengthValue) end
-	if sjToggleUi and sjToggleUi.setState then sjToggleUi.setState(m.SuperJumpEnabled) end
-	if sjSliderUi and sjSliderUi.setValue then sjSliderUi.setValue(m.SuperJumpPower) end
-	if infJumpToggleUi and infJumpToggleUi.setState then infJumpToggleUi.setState(m.InfiniteJumpEnabled) end
-	if noclipToggleUi and noclipToggleUi.setState then noclipToggleUi.setState(m.NoclipEnabled) end
-	if waterToggleUi and waterToggleUi.setState then waterToggleUi.setState(m.WalkOnWaterEnabled) end
-	if lavaToggleUi and lavaToggleUi.setState then lavaToggleUi.setState(m.AntiLavaEnabled) end
-end
+addButton(cTweaks, "Reset All Tweaks", function()
+	ClientTweaks.ResetAll()
+end)
 
 selectTab("Aimbot")
