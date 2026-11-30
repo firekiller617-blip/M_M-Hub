@@ -1,6 +1,6 @@
 --[[
-    INFINITY SCRIPTS | Modular UI Foundation
-    Compact Liquid Glass Theme with Dynamic Themes, Wallpapers & Module Loader
+    INFINITY SCRIPTS | PvP UI Foundation
+    Compact Liquid Glass Theme with Dynamic Themes, Wallpapers & PvP Module Hooks
 ]]
 
 local Players = game:GetService("Players")
@@ -15,7 +15,7 @@ local Stats = game:GetService("Stats")
 local TeleportService = game:GetService("TeleportService")
 
 local APP_TITLE = "INFINITY SCRIPTS"
-local APP_VERSION = "v1.0"
+local APP_VERSION = "v1.0 PvP"
 local APP_AUTHOR = "Infinity Team"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -26,7 +26,6 @@ local CurrentFontName = "Gotham"
 local CurrentFont = Enum.Font.Gotham
 
 local TWEEN_FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-local TWEEN_MED = TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 local TWEEN_OPEN = TweenInfo.new(0.32, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 local TWEEN_CLOSE = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
 
@@ -68,14 +67,6 @@ local function TrackConn(conn)
     return conn
 end
 
-local function FormatNumber(n)
-    if type(n) ~= "number" then return tostring(n or "--") end
-    if n >= 1e9 then return string.format("%.2fB", n / 1e9)
-    elseif n >= 1e6 then return string.format("%.1fM", n / 1e6)
-    elseif n >= 1e3 then return string.format("%.1fK", n / 1e3)
-    else return tostring(math.floor(n)) end
-end
-
 local function ConnectButton(button, callback)
     if not button then return end
     pcall(function()
@@ -87,7 +78,7 @@ local function ConnectButton(button, callback)
     local function activate()
         if not IsScriptRunning or not callback then return end
         local now = os.clock()
-        if now - lastActivation < 0.22 then return end
+        if now - lastActivation < 0.2 then return end
         lastActivation = now
 
         task.spawn(function()
@@ -152,10 +143,8 @@ local RainbowSpeed = 0.4
 
 local ThemeStrokes = {}
 local ThemeTexts = {}
-local ThemeButtons = {}
 local ThemeFills = {}
 local ActiveToggles = {}
-local ToggleControls = {}
 local ChoiceRefresherList = {}
 local TriggerAutoSave = nil
 local suspendSave = false
@@ -240,12 +229,10 @@ TrackConn(RunService.Heartbeat:Connect(function()
 end))
 
 -- ============================================================
--- ASSET & MODULE LOADER
+-- ASSET & PVP MODULE LOADER
 -- ============================================================
 local exGetCustomAsset = getcustomasset or getsynasset or (syn and syn.get_custom_asset)
 local exIsFile = isfile or is_file or (syn and syn.isfile)
-local exWriteFile = writefile or (syn and syn.writefile)
-local exMakeFolder = makefolder or make_folder or (syn and syn.makefolder)
 local exRequest = request or http_request or (syn and syn.request) or (http and http.request)
 
 local function SafeHttpGet(url)
@@ -312,7 +299,7 @@ local function RequireModule(relPath)
 
     local readfileFn = readfile or (syn and syn.readfile)
     if exIsFile and readfileFn then
-        local localPaths = { relPath, "InfinityScripts/" .. relPath, "modules/" .. relPath:gsub("^modules/", "") }
+        local localPaths = { relPath, "InfinityScripts/" .. relPath, "pvp/" .. relPath:gsub("^pvp/", "") }
         for _, p in ipairs(localPaths) do
             local okE, exists = pcall(exIsFile, p)
             if okE and exists then
@@ -336,7 +323,22 @@ end
 
 _G.InfinityScripts = {
     Version = APP_VERSION,
-    Settings = {},
+    Mode = "PvP",
+    Target = nil,
+    PvP = {
+        CamLock = false,
+        SilentAim = false,
+        TargetPriority = "Closest",
+        FastAttack = false,
+        AutoV4 = false,
+        AutoBuso = false,
+        KenDodge = false,
+        InfiniteGeppo = false,
+        SoruBoost = false,
+        NoClip = false,
+        PlayerESP = false,
+        HealthTracers = false,
+    },
     Require = function(_, path) return RequireModule(path) end,
 }
 if getgenv then
@@ -364,7 +366,7 @@ end
 -- UI ROOT & COMPONENTS
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "InfinityScripts_UI"
+ScreenGui.Name = "InfinityScripts_PvP_UI"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.DisplayOrder = 10000
 ScreenGui.IgnoreGuiInset = true
@@ -391,7 +393,7 @@ local activeToastTimer = nil
 
 local function Notify(titleText, msgText, duration, force)
     if suspendSave and not force then return end
-    duration = duration or 2.2
+    duration = duration or 2.0
 
     if activeToastTimer then
         pcall(task.cancel, activeToastTimer)
@@ -651,7 +653,7 @@ local SubLabel = Instance.new("TextLabel", Header)
 SubLabel.Position = UDim2.new(0, 45, 0, 22)
 SubLabel.Size = UDim2.new(0, 180, 0, 12)
 SubLabel.BackgroundTransparency = 1
-SubLabel.Text = "Blox Fruits Suite  •  by " .. APP_AUTHOR
+SubLabel.Text = "PvP Suite  •  by " .. APP_AUTHOR
 SubLabel.Font = Enum.Font.GothamMedium
 SubLabel.TextSize = 8.5
 SubLabel.TextColor3 = Color3.fromRGB(190, 185, 210)
@@ -721,7 +723,7 @@ TrackConn(Header.InputBegan:Connect(function(input)
 end))
 
 TrackConn(UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
         local delta = input.Position - dragStart
         Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
     end
@@ -969,7 +971,6 @@ local function AddToggle(card, title, desc, defaultState, callback)
     end
 
     ConnectButton(row, function() setState(not state, true) end)
-    table.insert(ToggleControls, setState)
     return { SetState = setState, GetState = function() return state end }
 end
 
@@ -1029,45 +1030,46 @@ local function AddChoice(card, label, values, defaultIdx, callback)
 end
 
 -- ============================================================
--- BUILD TABS
+-- BUILD PVP TABS
 -- ============================================================
 local HomePage = CreateTab("Home", "Home", 1)
-local FarmPage = CreateTab("Farm", "Auto Farm", 2)
+local AimPage = CreateTab("Aim", "Aim / Lock", 2)
 local CombatPage = CreateTab("Combat", "Combat", 3)
-local VisualsPage = CreateTab("Visuals", "Visuals", 4)
-local ThemesPage = CreateTab("Themes", "Themes", 5)
+local MovePage = CreateTab("Mobility", "Mobility", 4)
+local VisualsPage = CreateTab("Visuals", "Visuals", 5)
+local ThemesPage = CreateTab("Themes", "Themes", 6)
 
 -- Home Tab
 do
-    local infoCard = CreateCard(HomePage, "Player & Server")
-    local playerLbl = Instance.new("TextLabel", infoCard)
-    playerLbl.Size = UDim2.new(1, 0, 0, 16)
-    playerLbl.BackgroundTransparency = 1
-    playerLbl.Text = "User: " .. (LocalPlayer and LocalPlayer.Name or "Unknown") .. "  |  Place: " .. tostring(game.PlaceId)
-    playerLbl.Font = Enum.Font.GothamSemibold
-    playerLbl.TextSize = 8.5
-    playerLbl.TextColor3 = Color3.fromRGB(220, 215, 235)
-    playerLbl.TextXAlignment = Enum.TextXAlignment.Left
-    playerLbl.ZIndex = 12
+    local card = CreateCard(HomePage, "Match & Telemetry")
+    local infoLbl = Instance.new("TextLabel", card)
+    infoLbl.Size = UDim2.new(1, 0, 0, 16)
+    infoLbl.BackgroundTransparency = 1
+    infoLbl.Text = "Player: " .. (LocalPlayer and LocalPlayer.Name or "Unknown") .. "  |  Mode: PvP"
+    infoLbl.Font = Enum.Font.GothamSemibold
+    infoLbl.TextSize = 8.5
+    infoLbl.TextColor3 = Color3.fromRGB(220, 215, 235)
+    infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+    infoLbl.ZIndex = 12
 
-    local statusLbl = Instance.new("TextLabel", infoCard)
-    statusLbl.Size = UDim2.new(1, 0, 0, 16)
-    statusLbl.BackgroundTransparency = 1
-    statusLbl.Text = "FPS: --  |  Ping: --ms  |  Players: " .. tostring(#Players:GetPlayers())
-    statusLbl.Font = Enum.Font.GothamBold
-    statusLbl.TextSize = 8.5
-    statusLbl.TextXAlignment = Enum.TextXAlignment.Left
-    statusLbl.ZIndex = 12
-    RegisterThemeText(statusLbl)
+    local perfLbl = Instance.new("TextLabel", card)
+    perfLbl.Size = UDim2.new(1, 0, 0, 16)
+    perfLbl.BackgroundTransparency = 1
+    perfLbl.Text = "FPS: --  |  Ping: --ms  |  Enemies: " .. tostring(math.max(#Players:GetPlayers() - 1, 0))
+    perfLbl.Font = Enum.Font.GothamBold
+    perfLbl.TextSize = 8.5
+    perfLbl.TextXAlignment = Enum.TextXAlignment.Left
+    perfLbl.ZIndex = 12
+    RegisterThemeText(perfLbl)
 
-    AddButton(infoCard, "Copy Server JobId", function()
+    AddButton(card, "Copy JobId", function()
         if setclipboard then
             pcall(setclipboard, tostring(game.JobId))
-            Notify("Server", "JobId copied.")
+            Notify("PvP", "Server JobId copied.")
         end
     end)
 
-    AddButton(infoCard, "Rejoin Server", function()
+    AddButton(card, "Hop / Rejoin Server", function()
         pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer) end)
     end)
 
@@ -1088,84 +1090,110 @@ do
                 local pItem = Stats.Network.ServerStatsItem["Data Ping"]
                 if pItem then ping = math.floor(pItem:GetValue()) end
             end)
-            if statusLbl and statusLbl.Parent then
-                statusLbl.Text = string.format("FPS: %d  |  Ping: %dms  |  Players: %d", fps, ping, #Players:GetPlayers())
+            if perfLbl and perfLbl.Parent then
+                local enemies = math.max(#Players:GetPlayers() - 1, 0)
+                perfLbl.Text = string.format("FPS: %d  |  Ping: %dms  |  Enemies: %d", fps, ping, enemies)
             end
             task.wait(1)
         end
     end)
 end
 
--- Farm Tab (Ready for Blox Fruits quest/mob/fruit modules)
+-- Aim / Lock Tab
 do
-    local farmCard = CreateCard(FarmPage, "Farming Controls")
-    AddToggle(farmCard, "Auto Farm Level", "Module hook ready for quest & mob loop", false, function(state)
-        _G.InfinityScripts.Settings.AutoFarm = state
-        Notify("Auto Farm", state and "Enabled" or "Disabled")
+    local card = CreateCard(AimPage, "Target Lock & Aim")
+    AddToggle(card, "CamLock", "Lock camera onto selected PvP target", false, function(state)
+        _G.InfinityScripts.PvP.CamLock = state
+        Notify("Aim", "CamLock " .. (state and "Enabled" or "Disabled"))
     end)
-    AddToggle(farmCard, "Fast Attack", "Module hook ready for combat strike loop", false, function(state)
-        _G.InfinityScripts.Settings.FastAttack = state
-        Notify("Fast Attack", state and "Enabled" or "Disabled")
+    AddToggle(card, "Silent Aim", "Redirect ranged/skill aim toward target", false, function(state)
+        _G.InfinityScripts.PvP.SilentAim = state
+        Notify("Aim", "Silent Aim " .. (state and "Enabled" or "Disabled"))
     end)
-    AddToggle(farmCard, "Auto Buso Haki", "Module hook ready for armament haki", false, function(state)
-        _G.InfinityScripts.Settings.AutoBuso = state
-        Notify("Auto Buso", state and "Enabled" or "Disabled")
+    AddChoice(card, "Priority", { "Closest", "Lowest HP", "Highest Bounty" }, 1, function(val)
+        _G.InfinityScripts.PvP.TargetPriority = val
+        Notify("Aim", "Priority: " .. val)
     end)
 end
 
 -- Combat Tab
 do
-    local pvpCard = CreateCard(CombatPage, "PvP & Movement")
-    AddToggle(pvpCard, "Aimbot / Lock", "Module hook ready for target selection", false, function(state)
-        _G.InfinityScripts.Settings.Aimbot = state
-        Notify("Combat", state and "Enabled" or "Disabled")
+    local card = CreateCard(CombatPage, "Duel & Burst")
+    AddToggle(card, "Fast Attack", "Reduce melee/skill cooldown delay", false, function(state)
+        _G.InfinityScripts.PvP.FastAttack = state
+        Notify("Combat", "Fast Attack " .. (state and "Enabled" or "Disabled"))
     end)
-    AddToggle(pvpCard, "Infinite Geppo / Soru", "Module hook ready for mobility engine", false, function(state)
-        _G.InfinityScripts.Settings.Mobility = state
-        Notify("Mobility", state and "Enabled" or "Disabled")
+    AddToggle(card, "Auto Buso", "Keep armament haki active in fights", false, function(state)
+        _G.InfinityScripts.PvP.AutoBuso = state
+        Notify("Combat", "Auto Buso " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddToggle(card, "Auto Ken Dodge", "Toggle observation dodge during pressure", false, function(state)
+        _G.InfinityScripts.PvP.KenDodge = state
+        Notify("Combat", "Auto Ken " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddToggle(card, "Auto V4 Awakening", "Trigger race awakening when meter is full", false, function(state)
+        _G.InfinityScripts.PvP.AutoV4 = state
+        Notify("Combat", "Auto V4 " .. (state and "Enabled" or "Disabled"))
+    end)
+end
+
+-- Mobility Tab
+do
+    local card = CreateCard(MovePage, "Air & Dash Mobility")
+    AddToggle(card, "Infinite Geppo", "Unlimited mid-air jumps for chasing/kiting", false, function(state)
+        _G.InfinityScripts.PvP.InfiniteGeppo = state
+        Notify("Mobility", "Infinite Geppo " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddToggle(card, "Soru Dash Boost", "Enhance dash burst speed & recovery", false, function(state)
+        _G.InfinityScripts.PvP.SoruBoost = state
+        Notify("Mobility", "Soru Boost " .. (state and "Enabled" or "Disabled"))
+    end)
+    AddToggle(card, "NoClip", "Pass through obstacles while repositioning", false, function(state)
+        _G.InfinityScripts.PvP.NoClip = state
+        Notify("Mobility", "NoClip " .. (state and "Enabled" or "Disabled"))
     end)
 end
 
 -- Visuals Tab
 do
-    local visCard = CreateCard(VisualsPage, "ESP & Radar")
-    AddToggle(visCard, "Player ESP", "Module hook ready for player highlights", false, function(state)
-        _G.InfinityScripts.Settings.PlayerESP = state
-        Notify("Visuals", state and "Player ESP: " .. (state and "On" or "Off") or "Off")
+    local card = CreateCard(VisualsPage, "Enemy Awareness")
+    AddToggle(card, "Player ESP", "Highlight enemy players & distance", false, function(state)
+        _G.InfinityScripts.PvP.PlayerESP = state
+        Notify("Visuals", "Player ESP " .. (state and "Enabled" or "Disabled"))
     end)
-    AddToggle(visCard, "Fruit & Chest ESP", "Module hook ready for fruit & chest tracking", false, function(state)
-        _G.InfinityScripts.Settings.FruitESP = state
-        Notify("Visuals", state and "Fruit/Chest ESP: " .. (state and "On" or "Off") or "Off")
+    AddToggle(card, "HP / Target Tracers", "Show health state & directional indicators", false, function(state)
+        _G.InfinityScripts.PvP.HealthTracers = state
+        Notify("Visuals", "Tracers " .. (state and "Enabled" or "Disabled"))
     end)
 end
 
 -- Themes Tab
 do
-    local tCard = CreateCard(ThemesPage, "Theme & Appearance")
-    AddChoice(tCard, "Accent Theme", THEME_ORDER, 8, function(val)
+    local card = CreateCard(ThemesPage, "Theme & Appearance")
+    AddChoice(card, "Accent Theme", THEME_ORDER, 8, function(val)
         ApplyTheme(val)
         Notify("Theme", "Switched to " .. val)
     end)
 
     local wpNames = {}
     for _, wp in ipairs(WALLPAPERS) do table.insert(wpNames, wp.name) end
-    AddChoice(tCard, "Wallpaper", wpNames, 1, function(_, idx)
+    AddChoice(card, "Wallpaper", wpNames, 1, function(_, idx)
         SetWallpaper(idx)
         Notify("Wallpaper", "Wallpaper updated")
     end)
 
-    AddToggle(tCard, "Rain Effect", "Toggle background rain pool", RainEnabled, function(state)
+    AddToggle(card, "Rain Effect", "Toggle background rain pool", RainEnabled, function(state)
         RainEnabled = state
         if state and Main.Visible then StartRain() else StopRain() end
     end)
 
-    AddChoice(tCard, "Font", FONT_ORDER, 1, function(val)
+    AddChoice(card, "Font", FONT_ORDER, 1, function(val)
         ApplyFont(val)
     end)
 end
 
 -- Config Persistence
-local CONFIG_FILE = "InfinityScripts_Config.json"
+local CONFIG_FILE = "InfinityScripts_PvP_Config.json"
 local function SaveConfig()
     local writeFn = writefile or (syn and syn.writefile)
     if not writeFn then return end
@@ -1175,7 +1203,7 @@ local function SaveConfig()
             WallpaperIdx = currentBgIdx,
             Font = CurrentFontName,
             RainEnabled = RainEnabled,
-            Settings = _G.InfinityScripts.Settings
+            PvP = _G.InfinityScripts.PvP
         }))
     end)
 end
@@ -1197,8 +1225,8 @@ local function LoadConfig()
                 if data.WallpaperIdx then SetWallpaper(data.WallpaperIdx) end
                 if data.Font then ApplyFont(data.Font) end
                 if type(data.RainEnabled) == "boolean" then RainEnabled = data.RainEnabled end
-                if type(data.Settings) == "table" then
-                    for k, v in pairs(data.Settings) do _G.InfinityScripts.Settings[k] = v end
+                if type(data.PvP) == "table" then
+                    for k, v in pairs(data.PvP) do _G.InfinityScripts.PvP[k] = v end
                 end
             end
         end
@@ -1211,4 +1239,4 @@ SelectTab("Home")
 LoadConfig()
 Main.Visible = true
 if RainEnabled then StartRain() end
-Notify(APP_TITLE, APP_VERSION .. " ready.")
+Notify(APP_TITLE, APP_VERSION .. " loaded.")
