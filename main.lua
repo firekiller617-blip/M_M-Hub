@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.8"
+local APP_VERSION = "v4.9"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -390,7 +390,7 @@ local MovementEngine = (function()
 				local timer = 0
 				Engine.AntiLavaConn = RunService.Stepped:Connect(function(_, dt)
 					timer += dt
-					if timer < 0.25 then return end
+					if timer < 0.35 then return end
 					timer = 0
 					if not State.Running or not Engine.AntiLavaEnabled then return end
 					pcall(function()
@@ -405,11 +405,6 @@ local MovementEngine = (function()
 					end)
 				end)
 			end
-			pcall(function()
-				for _, v in ipairs(Workspace:GetDescendants()) do
-					if v.Name == "Lava" or v.Name == "LavaParts" then pcall(function() v:Destroy() end) end
-				end
-			end)
 		else
 			if Engine.AntiLavaConn then pcall(function() Engine.AntiLavaConn:Disconnect() end); Engine.AntiLavaConn = nil end
 			pcall(function()
@@ -583,7 +578,7 @@ local ClientTweaks = (function()
 			if not Tweaks.FFlagsAddedConn then
 				Tweaks.FFlagsAddedConn = Workspace.DescendantAdded:Connect(function(v)
 					if not Tweaks.FFlags1Enabled or not State.Running then return end
-					task.delay(0.05, function()
+					task.delay(0.08, function()
 						if Tweaks.FFlags1Enabled and State.Running and v and v.Parent then optimizePart(v); handleDebris(v) end
 					end)
 				end)
@@ -1053,7 +1048,7 @@ local MacroEngine = (function()
 		if Eng.ShowMobileButton then
 			if not macroGui then
 				macroGui = Instance.new("ScreenGui")
-				macroGui.Name = "EtherealMacroWidget"; macroGui.ResetOnSpawn = false; macroGui.DisplayOrder = 99999; macroGui.IgnoreGuiInset = true
+				macroGui.Name = "EtherealMacroWidget"; macroGui.ResetOnSpawn = false; macroGui.DisplayOrder = 35000; macroGui.IgnoreGuiInset = true
 				pcall(function() macroGui.Parent = parentGui end)
 				local frame = Instance.new("Frame", macroGui)
 				frame.Size = UDim2.fromOffset(64, 64); frame.Position = UDim2.new(0.84, 0, 0.45, 0)
@@ -1152,7 +1147,7 @@ local FastAttackEngine = (function()
 		Eng._thread = task.spawn(function()
 			while State.Running and Eng.Enabled do
 				pcall(burst)
-				task.wait(math.max(tonumber(Eng.Cooldown) or 0.045, 0.02))
+				task.wait(math.max(tonumber(Eng.Cooldown) or 0.045, 0.03))
 			end
 			Eng._thread = nil
 		end)
@@ -1177,11 +1172,12 @@ local AimbotCore = (function()
 		Tracers = { Visible = false, Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		CurrentTargetPart = nil, CurrentTargetPosition = nil, CurrentTargetCharacter = nil,
 		BlacklistedKeys = { Melee = { Z = false, X = false, C = false } },
-		Hooked = false, Conn = nil,
+		Hooked = false, Conn = nil, _lastScan = 0, _scanInterval = 0.12,
 	}
 
 	local function alive(char)
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not char or not char.Parent then return false end
+		local hum = char:FindFirstChildOfClass("Humanoid")
 		return hum and hum.Health > 0
 	end
 
@@ -1196,12 +1192,7 @@ local AimbotCore = (function()
 		local hrp = part.Parent and (part.Parent:FindFirstChild("HumanoidRootPart") or part)
 		local vel = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
 		if vel.Magnitude < 2 then return part.Position end
-		local ping = 0
-		pcall(function()
-			local item = Stats.Network:FindFirstChild("ServerStatsItem") and Stats.Network.ServerStatsItem:FindFirstChild("Data Ping")
-			if item then ping = math.clamp(item:GetValue() / 1000, 0, 0.25) end
-		end)
-		return part.Position + vel * math.min(Core.PredictionAmount + ping, 0.25)
+		return part.Position + vel * math.clamp(Core.PredictionAmount, 0, 0.25)
 	end
 
 	local function findPlayerTarget(lpHRP)
@@ -1227,7 +1218,8 @@ local AimbotCore = (function()
 						end
 						if ok then
 							if Core.TargetPriority == "Low HP" then
-								score = p.Character:FindFirstChildOfClass("Humanoid").Health
+								local h = p.Character:FindFirstChildOfClass("Humanoid")
+								if h then score = h.Health end
 							elseif Core.TargetPriority == "Looking At Me" then
 								local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
 								if eHRP then score = 1 - eHRP.CFrame.LookVector:Dot((lpHRP.Position - eHRP.Position).Unit) end
@@ -1245,7 +1237,9 @@ local AimbotCore = (function()
 		local bestPart, bestDist, bestChar = nil, Core.MaxRange, nil
 		local folder = Workspace:FindFirstChild("Enemies")
 		if folder then
-			for _, m in ipairs(folder:GetChildren()) do
+			local children = folder:GetChildren()
+			for i = 1, #children do
+				local m = children[i]
 				if m:IsA("Model") and alive(m) then
 					local part = getPart(m)
 					if part then
@@ -1258,32 +1252,43 @@ local AimbotCore = (function()
 		return bestPart, bestChar
 	end
 
-	function Core.RefreshTargetNow()
+	function Core.RefreshTargetNow(forceScan)
 		if not State.Running then return nil, nil, nil end
 		local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
 		if not lpHRP then
 			Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 			return nil, nil, nil
 		end
-		local part, char = nil, nil
-		if Core.PlayerAimEnabled or Core.BuddySwordXEnabled then part, char = findPlayerTarget(lpHRP) end
-		if not part and Core.NPCAimEnabled then part, char = findNPCTarget(lpHRP) end
-		Core.CurrentTargetPart = part
-		Core.CurrentTargetCharacter = char
-		Core.CurrentTargetPosition = part and predict(part) or nil
+
+		local now = os.clock()
+		local shouldScan = forceScan or (now - Core._lastScan >= Core._scanInterval) or not alive(Core.CurrentTargetCharacter) or not (Core.CurrentTargetPart and Core.CurrentTargetPart.Parent)
+
+		if shouldScan then
+			Core._lastScan = now
+			local part, char = nil, nil
+			if Core.PlayerAimEnabled or Core.BuddySwordXEnabled then part, char = findPlayerTarget(lpHRP) end
+			if not part and Core.NPCAimEnabled then part, char = findNPCTarget(lpHRP) end
+			Core.CurrentTargetPart = part
+			Core.CurrentTargetCharacter = char
+		end
+
+		Core.CurrentTargetPosition = (Core.CurrentTargetPart and Core.CurrentTargetPart.Parent) and predict(Core.CurrentTargetPart) or nil
 		return Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter
 	end
 
-	local function isBuddySwordEquipped()
+	local function isSwordOrBuddyEquipped()
 		local char = lp and lp.Character
 		local tool = char and char:FindFirstChildOfClass("Tool")
-		return tool and string.find(string.lower(tool.Name), "buddy", 1, true) ~= nil
+		if not tool then return false end
+		local n = string.lower(tool.Name)
+		local tt = string.lower(tool.ToolTip or "")
+		return string.find(n, "buddy", 1, true) ~= nil or string.find(n, "sword", 1, true) ~= nil or string.find(tt, "sword", 1, true) ~= nil
 	end
 
 	local function shouldRedirectAim()
 		if not State.Running then return false end
 		if Core.PlayerAimEnabled or Core.NPCAimEnabled then return true end
-		if Core.BuddySwordXEnabled and isBuddySwordEquipped() then return true end
+		if Core.BuddySwordXEnabled and isSwordOrBuddyEquipped() then return true end
 		return false
 	end
 
@@ -1347,13 +1352,14 @@ local AimbotCore = (function()
 	function Core.startLoop()
 		if Core.Conn or not State.Running then return end
 		pcall(installHooks)
+		Core._lastScan = 0
 		Core.Conn = RunService.RenderStepped:Connect(function()
 			if not State.Running then return end
 			if not (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled) then
 				Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 				return
 			end
-			pcall(Core.RefreshTargetNow)
+			pcall(function() Core.RefreshTargetNow(false) end)
 		end)
 	end
 
@@ -1373,46 +1379,30 @@ local AimbotCore = (function()
 end)()
 
 local BuddySwordXModule = (function()
-	local Mod = { Enabled = false, _conn = nil, _addedConn = nil, _activeBurst = false }
+	local Mod = { Enabled = false, _conn = nil, _addedConn = nil, _activeBurst = false, _lastTrigger = 0 }
 
 	local function snapToTarget()
 		if not State.Running or not Mod.Enabled or Mod._activeBurst then return end
+		local now = os.clock()
+		if now - Mod._lastTrigger < 0.35 then return end
+		Mod._lastTrigger = now
 		Mod._activeBurst = true
 		task.spawn(function()
-			local char = lp and lp.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			local tool = char and char:FindFirstChildOfClass("Tool")
-			if char and hum and hrp and hum.Health > 0 and tool and string.find(string.lower(tool.Name), "buddy", 1, true) then
-				AimbotCore.BuddySwordXEnabled = true
-				AimbotCore.startLoop()
-				local part, pos = AimbotCore.RefreshTargetNow()
-				if part and pos then
-					for _ = 1, 8 do
-						if not State.Running or not Mod.Enabled then break end
-						local p2, pos2 = AimbotCore.RefreshTargetNow()
-						local finalPos = pos2 or pos
-						local finalPart = p2 or part
-						if finalPos then
-							pcall(function()
-								hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(finalPos.X, hrp.Position.Y, finalPos.Z))
-							end)
-							pcall(function()
-								for _, d in ipairs(Workspace:GetDescendants()) do
-									if (d:IsA("BasePart") or d:IsA("Model")) and (string.find(string.lower(d.Name), "buddy", 1, true) or string.find(string.lower(d.Name), "slash", 1, true) or string.find(string.lower(d.Name), "crescent", 1, true)) then
-										local rootPart = d:IsA("BasePart") and d or d:FindFirstChildWhichIsA("BasePart")
-										if rootPart and not rootPart.Anchored and (rootPart.Position - hrp.Position).Magnitude < 300 then
-											rootPart.CFrame = CFrame.new(finalPos)
-											if finalPart then rootPart.Position = finalPart.Position end
-										end
-									end
-								end
-							end)
-						end
-						RunService.Heartbeat:Wait()
+			pcall(function()
+				local char = lp and lp.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local tool = char and char:FindFirstChildOfClass("Tool")
+				if char and hum and hrp and hum.Health > 0 and tool then
+					AimbotCore.BuddySwordXEnabled = true
+					AimbotCore.startLoop()
+					local part, pos = AimbotCore.RefreshTargetNow(true)
+					if part and pos then
+						hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(pos.X, hrp.Position.Y, pos.Z))
 					end
 				end
-			end
+			end)
+			task.wait(0.12)
 			Mod._activeBurst = false
 		end)
 	end
@@ -1425,7 +1415,7 @@ local BuddySwordXModule = (function()
 			Mod._conn = hum.AnimationPlayed:Connect(function(tr)
 				if not State.Running or not Mod.Enabled then return end
 				local tool = char:FindFirstChildOfClass("Tool")
-				if tool and string.find(string.lower(tool.Name), "buddy", 1, true) then
+				if tool then
 					local animName = string.lower(tr.Name or "")
 					if animName:find("x", 1, true) or animName:find("skill", 1, true) or animName:find("slash", 1, true) then
 						snapToTarget()
@@ -1516,7 +1506,7 @@ local TracersModule = (function()
 				if not Mod.Enabled or not State.Running or not line then return end
 				local cam = Workspace.CurrentCamera
 				local tPart = AimbotCore.CurrentTargetPart
-				if not cam or not tPart then line.Visible = false; return end
+				if not cam or not tPart or not tPart.Parent then line.Visible = false; return end
 				local sp, onScr = cam:WorldToViewportPoint(tPart.Position)
 				if not onScr or sp.Z <= 0 then line.Visible = false; return end
 				local fromPos = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
@@ -1542,7 +1532,7 @@ local ESPModule = (function()
 	local ESP = {
 		Enabled = false, Style = "2D Boxes", Boxes = true, Names = true, Health = true,
 		Distance = true, Fruit = true, Bounty = true, Level = true, Tool = true, Chams = false, Tracers = false,
-		Cache = {}, Conn = nil,
+		Cache = {}, Conn = nil, _lastUpdate = 0,
 	}
 	local gui = nil
 
@@ -1621,6 +1611,9 @@ local ESPModule = (function()
 		if gui then gui.Enabled = true end
 		ESP.Conn = RunService.RenderStepped:Connect(function()
 			if not ESP.Enabled or not State.Running then return end
+			local now = os.clock()
+			if now - ESP._lastUpdate < 0.04 then return end
+			ESP._lastUpdate = now
 			for _, p in ipairs(Players:GetPlayers()) do
 				if p ~= lp then
 					local e = ESP.Cache[p] or makeEntry(p)
@@ -1892,7 +1885,6 @@ local function maximizeUI()
 	if State.RainEnabled then refreshRain() end
 end
 
--- Safe exit: stops all loops & hides UI without crashing Roblox
 local function safeCloseUI()
 	State.Running = false
 	SetFPSPingVisible(false)
@@ -2193,7 +2185,7 @@ do
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
 	CreateToggle(pvpSec, "FastAtk", "Fast Attack Burst", false, function(v) if v then FastAttackEngine.enable() else FastAttackEngine.disable() end end)
-	CreateSlider(pvpSec, "AtkDelay", "Attack Delay (s)", 0.02, 0.25, 0.045, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
+	CreateSlider(pvpSec, "AtkDelay", "Attack Delay (s)", 0.03, 0.25, 0.045, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
 	CreateSlider(pvpSec, "AtkRange", "Attack Range", 20, 150, 65, function(v) FastAttackEngine.Distance = v end)
 	CreateToggle(pvpSec, "AutoBuso", "Auto Buso", false, function(v) HakiController.SetAutoBuso(v) end)
 	CreateToggle(pvpSec, "AutoKen", "Auto Ken", false, function(v) HakiController.SetAutoKen(v) end)
