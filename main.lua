@@ -23,6 +23,7 @@ local APP_AUTHOR = "M_M HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local GITHUB_REPO_RAW = "https://raw.githubusercontent.com/instagramusa/D/main"
+local CONFIG_FILE_PATH = "MMHub_Config_v4.json"
 
 local FONT_ORDER = { "Gotham", "GothamBold", "GothamBlack", "SourceSans", "Code" }
 local CurrentFontName = "Gotham"
@@ -4266,8 +4267,7 @@ local FOVModule = (function()
 end)()
 
 local TracersModule = (function()
-    local Tracers = {}
-    local isEnabled = false
+    local Tracers = { isEnabled = false }
     local renderConnection = nil
     local currentThickness = 2
     local currentColor = Color3.fromRGB(255, 255, 255)
@@ -4404,7 +4404,7 @@ local TracersModule = (function()
     end
 
     local function onRender()
-        if not isEnabled or not IsScriptRunning then
+        if not Tracers.isEnabled or not IsScriptRunning then
             if tracerBeam then tracerBeam.Enabled = false end
             if drawingLine then drawingLine.Visible = false end
             if guiLine then guiLine.Visible = false end
@@ -4484,7 +4484,7 @@ local TracersModule = (function()
     end
 
     function Tracers.enable()
-        isEnabled = true
+        Tracers.isEnabled = true
         createBeamTracer()
         if currentType == "2D Line" or currentType == "Both" then
             ensureDrawingLine()
@@ -4497,7 +4497,7 @@ local TracersModule = (function()
     end
 
     function Tracers.disable()
-        isEnabled = false
+        Tracers.isEnabled = false
         if renderConnection then
             renderConnection:Disconnect()
             renderConnection = nil
@@ -6095,11 +6095,26 @@ _G.MMHub.Pages = Pages
 _G.MMHub.SelectTab = SelectTabById
 
 -- ============================================================
--- UI CONTROLS
+-- UI CONTROLS (WITH FULL STATE SYNC)
 -- ============================================================
 local PageCardCounters = {}
 local CardElementCounters = {}
 local SyncedToggleRefs = {}
+local ControlRegistry = {}
+
+local function registerControl(key, setterFn)
+    if not key or not setterFn then return end
+    ControlRegistry[key] = ControlRegistry[key] or {}
+    table.insert(ControlRegistry[key], setterFn)
+end
+
+local function SetControlValue(key, value, fireCallback)
+    local list = ControlRegistry[key]
+    if not list then return end
+    for _, fn in ipairs(list) do
+        pcall(fn, value, fireCallback == true)
+    end
+end
 
 local function registerSyncedToggle(key, setterFn)
     if not key or not setterFn then return end
@@ -6290,13 +6305,14 @@ local function AddToggle(card, text, desc, defaultState, callback, syncKey)
 
     if syncKey then
         registerSyncedToggle(syncKey, applyState)
+        registerControl(syncKey, applyState)
     end
 
     UpdateCardGeometry(card)
-    return row, function(v) applyState(v, false) end, function() return state end
+    return row, function(v, fire) applyState(v, fire == true) end, function() return state end
 end
 
-local function AddSlider(card, text, minVal, maxVal, defaultVal, decimals, callback)
+local function AddSlider(card, text, minVal, maxVal, defaultVal, decimals, callback, saveKey)
     local eCount = (CardElementCounters[card] or 0) + 1
     CardElementCounters[card] = eCount
     local row = Instance.new("Frame", card)
@@ -6346,7 +6362,9 @@ local function AddSlider(card, text, minVal, maxVal, defaultVal, decimals, callb
     RegisterThemeFill(fill)
 
     local function setVal(v, fire)
-        local clamped = math.clamp(v, minVal, maxVal)
+        local num = tonumber(v)
+        if not num then return end
+        local clamped = math.clamp(num, minVal, maxVal)
         if decimals and decimals > 0 then
             local mult = 10 ^ decimals
             clamped = math.floor(clamped * mult + 0.5) / mult
@@ -6386,11 +6404,15 @@ local function AddSlider(card, text, minVal, maxVal, defaultVal, decimals, callb
         end
     end))
 
+    if saveKey then
+        registerControl(saveKey, setVal)
+    end
+
     UpdateCardGeometry(card)
-    return row, function(v) setVal(v, false) end
+    return row, function(v, fire) setVal(v, fire == true) end
 end
 
-local function AddDropdown(card, text, options, defaultOption, callback)
+local function AddDropdown(card, text, options, defaultOption, callback, saveKey)
     local eCount = (CardElementCounters[card] or 0) + 1
     CardElementCounters[card] = eCount
     local idx = 1
@@ -6431,11 +6453,15 @@ local function AddDropdown(card, text, options, defaultOption, callback)
         if TriggerAutoSave then TriggerAutoSave() end
     end)
 
+    if saveKey then
+        registerControl(saveKey, setOption)
+    end
+
     UpdateCardGeometry(card)
-    return btn, function(v) setOption(v, false) end
+    return btn, function(v, fire) setOption(v, fire == true) end
 end
 
-local function AddInput(card, placeholderText, defaultText, callback)
+local function AddInput(card, placeholderText, defaultText, callback, saveKey)
     local eCount = (CardElementCounters[card] or 0) + 1
     CardElementCounters[card] = eCount
     local box = Instance.new("TextBox", card)
@@ -6458,375 +6484,530 @@ local function AddInput(card, placeholderText, defaultText, callback)
     bStroke.Transparency = 0.5
     RegisterThemeStroke(bStroke)
 
+    local function setText(txt, fire)
+        box.Text = tostring(txt or "")
+        if fire and callback then callback(box.Text) end
+    end
+
     trackConn(box.FocusLost:Connect(function()
         if callback then callback(box.Text) end
         if TriggerAutoSave then TriggerAutoSave() end
     end))
 
+    if saveKey then
+        registerControl(saveKey, setText)
+    end
+
     UpdateCardGeometry(card)
-    return box
+    return box, setText
 end
 
 -- ============================================================
--- POPULATE TABS
+-- HOME TAB
 -- ============================================================
-
--- 1. HOME TAB
 do
     local page = Pages.Home
-    local welcomeCard = CreateCard(page, "Welcome & Quick Overview")
-    AddLabel(welcomeCard, "M_M HUB " .. APP_VERSION .. "  •  Modern Glass & Live UI")
-    AddLabel(welcomeCard, "Player: " .. (lp and lp.DisplayName or "Player") .. "  |  Executor Ready")
+    local welcomeCard = CreateCard(page, "Welcome & Session Info")
+    AddLabel(welcomeCard, "Welcome, " .. (lp and lp.DisplayName or "Player") .. "!")
+    AddLabel(welcomeCard, "Glass UI + Live Wallpapers + Combat, PvP, Macro, Soru, ESP & Tweaks.")
 
-    local statusCard = CreateCard(page, "Quick Actions")
-    AddButton(statusCard, "Reset All Movement & Tweaks", function()
-        MovementEngine.ResetAll()
-        ClientTweaks.ResetAll()
-        Notify("Reset", "Movement and client tweaks reset to defaults.")
+    local fpsPingRow, setFpsPingToggle = AddToggle(welcomeCard, "FPS & Ping Overlay", "Show live FPS & Ping top-left", false, function(state)
+        SetFPSPingVisible(state)
+    end, "FPSCounter")
+
+    AddButton(welcomeCard, "Rejoin Server", RejoinServer)
+    AddButton(welcomeCard, "Reset Theme to Default", function()
+        ResetTheme()
+        Notify("Themes", "Reset to default Cyan theme.")
     end)
-    AddButton(statusCard, "Open Themes & Live Wallpapers", function()
-        SelectTabById("Themes")
-    end)
+
+    local actionsCard = CreateCard(page, "Quick Actions")
+    AddToggle(actionsCard, "Player Aimbot", "Quick toggle Player Silent Aimbot", false, function(state)
+        if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
+        SetSyncedToggleState("PlayerAimbot", state, false)
+    end, "PlayerAimbot")
+    AddToggle(actionsCard, "NPC Aimbot", "Quick toggle NPC Silent Aimbot", false, function(state)
+        if state then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
+        SetSyncedToggleState("NPCAimbot", state, false)
+    end, "NPCAimbot")
+    AddToggle(actionsCard, "Fast Attack", "Quick toggle Fast Attack", false, function(state)
+        if state then FastAttackEngine.enable(); FastAttackModule.enable() else FastAttackEngine.disable(); FastAttackModule.disable() end
+        SetSyncedToggleState("FastAttack", state, false)
+    end, "FastAttack")
+    AddToggle(actionsCard, "PvP ESP", "Quick toggle PvP ESP", false, function(state)
+        ESPModule.toggle(state)
+        SetSyncedToggleState("PvPESP", state, false)
+    end, "PvPESP")
+    AddToggle(actionsCard, "WalkSpeed Override", "Quick toggle custom WalkSpeed", false, function(state)
+        MovementEngine.SetWalkSpeed(state, MovementEngine.WalkSpeedValue)
+        SetSyncedToggleState("WalkSpeed", state, false)
+    end, "WalkSpeed")
 end
 
--- 2. AIMBOT TAB
+-- ============================================================
+-- AIMBOT TAB
+-- ============================================================
 do
     local page = Pages.Aimbot
     local aimCard = CreateCard(page, "Silent Aimbot")
-    AddToggle(aimCard, "Player Aimbot", "Targets enemy players", false, function(s)
-        if s then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
+    AddToggle(aimCard, "Player Aimbot", "Silent aim onto enemy players", false, function(state)
+        if state then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
+        SetSyncedToggleState("PlayerAimbot", state, false)
     end, "PlayerAimbot")
-    AddToggle(aimCard, "NPC Aimbot", "Targets NPCs and enemies", false, function(s)
-        if s then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
+    AddToggle(aimCard, "NPC Aimbot", "Silent aim onto NPCs/Enemies", false, function(state)
+        if state then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
+        SetSyncedToggleState("NPCAimbot", state, false)
     end, "NPCAimbot")
-    AddToggle(aimCard, "Team Check", "Ignore same team", false, function(s)
-        PlayerAimbotModule.setTeamCheck(s)
+    AddToggle(aimCard, "Team Check", "Ignore teammates", false, function(state)
+        PlayerAimbotModule.setTeamCheck(state)
     end, "TeamCheck")
-
-    local cfgCard = CreateCard(page, "Targeting & Prediction")
-    AddDropdown(cfgCard, "Hitbox", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(v)
-        PlayerAimbotModule.setHitbox(v)
-    end)
-    AddDropdown(cfgCard, "Aim Mode", { "360", "FOV", "180" }, "360", function(v)
-        PlayerAimbotModule.setAimMode(v)
-    end)
-    AddDropdown(cfgCard, "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v)
-        PlayerAimbotModule.setPriority(v)
-    end)
-    AddSlider(cfgCard, "Max Range", 100, 3000, 1000, 0, function(v)
-        PlayerAimbotModule.setMaxRange(v)
-        NPCAimbotModule.setMaxRange(v)
-    end)
-    AddToggle(cfgCard, "Prediction", "Lead moving targets", true, function(s)
-        PlayerAimbotModule.setPrediction(s, AimbotCore.PredictionAmount)
+    AddDropdown(aimCard, "Target Hitbox", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(opt)
+        PlayerAimbotModule.setHitbox(opt)
+    end, "AimHitbox")
+    AddDropdown(aimCard, "Aim Mode", { "360", "FOV", "180" }, "360", function(opt)
+        PlayerAimbotModule.setAimMode(opt)
+    end, "AimMode")
+    AddDropdown(aimCard, "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(opt)
+        PlayerAimbotModule.setPriority(opt)
+    end, "AimPriority")
+    AddSlider(aimCard, "Max Range", 100, 3000, 1000, 0, function(val)
+        PlayerAimbotModule.setMaxRange(val)
+        NPCAimbotModule.setMaxRange(val)
+    end, "AimMaxRange")
+    AddToggle(aimCard, "Movement Prediction", "Lead moving targets", true, function(state)
+        PlayerAimbotModule.setPrediction(state, AimbotCore.PredictionAmount)
     end, "AimPrediction")
-    AddSlider(cfgCard, "Prediction Factor", 0, 0.5, 0.12, 2, function(v)
-        PlayerAimbotModule.setPrediction(AimbotCore.PredictionEnabled, v)
-    end)
+    AddSlider(aimCard, "Prediction Factor", 0, 0.5, 0.12, 2, function(val)
+        AimbotCore.PredictionAmount = val
+    end, "AimPredFactor")
 
     local fovCard = CreateCard(page, "FOV & Tracers")
-    AddToggle(fovCard, "FOV Ring", "Show FOV circle", false, function(s)
-        if s then FOVModule.enable() else FOVModule.disable() end
+    AddToggle(fovCard, "FOV Ring", "Display FOV circle overlay", false, function(state)
+        if state then FOVModule.enable() else FOVModule.disable() end
     end, "FOVRing")
-    AddSlider(fovCard, "FOV Radius", 20, 600, 100, 0, function(v)
-        FOVModule.setRadius(v)
-    end)
-    AddDropdown(fovCard, "FOV Mode", { "Center", "Mouse" }, "Center", function(v)
-        FOVModule.setMode(v)
-    end)
-    AddToggle(fovCard, "Target Tracers", "Draw line to locked target", false, function(s)
-        if s then TracersModule.enable() else TracersModule.disable() end
+    AddSlider(fovCard, "FOV Radius", 30, 600, 100, 0, function(val)
+        FOVModule.setRadius(val)
+    end, "FOVRadius")
+    AddDropdown(fovCard, "FOV Origin", { "Center", "Mouse" }, "Center", function(opt)
+        FOVModule.setMode(opt)
+    end, "FOVMode")
+    AddToggle(fovCard, "Target Tracers", "Draw line to active target", false, function(state)
+        if state then TracersModule.enable() else TracersModule.disable() end
     end, "TargetTracers")
 end
 
--- 3. PVP TAB
+-- ============================================================
+-- PVP TAB
+-- ============================================================
 do
     local page = Pages.PvP
-    local fastCard = CreateCard(page, "Fast Attack")
-    AddToggle(fastCard, "Fast Attack Loop", "Rapid weapon/hit loop", false, function(s)
-        if s then
-            FastAttackEngine.enable()
-            FastAttackModule.enable()
-        else
-            FastAttackEngine.disable()
-            FastAttackModule.disable()
-        end
+    local faCard = CreateCard(page, "Fast Attack")
+    AddToggle(faCard, "Fast Attack", "Rapid attack burst on targets", false, function(state)
+        if state then FastAttackEngine.enable(); FastAttackModule.enable() else FastAttackEngine.disable(); FastAttackModule.disable() end
+        SetSyncedToggleState("FastAttack", state, false)
     end, "FastAttack")
-    AddSlider(fastCard, "Attack Cooldown", 0.02, 0.25, 0.045, 3, function(v)
-        FastAttackEngine.Cooldown = v
-    end)
-    AddSlider(fastCard, "Attack Range", 20, 200, 85, 0, function(v)
-        FastAttackEngine.Range = v
-        FastAttackModule.Distance = v
-    end)
+    AddSlider(faCard, "Attack Cooldown", 0.02, 0.3, 0.045, 3, function(val)
+        FastAttackEngine.Cooldown = val
+    end, "FastAttackCooldown")
+    AddSlider(faCard, "Attack Range", 20, 200, 85, 0, function(val)
+        FastAttackEngine.Range = val
+        FastAttackModule.Distance = val
+    end, "FastAttackRange")
 
-    local dragonCard = CreateCard(page, "Dragon Gun M1")
-    AddToggle(dragonCard, "Dragon Gun M1", "Rapid gun shots on targets", false, function(s)
-        DragonGunModule.SetEnabled(s)
+    local dgCard = CreateCard(page, "Dragon Gun M1")
+    AddToggle(dgCard, "Dragon Gun M1 Loop", "Auto fire gun at nearest target", false, function(state)
+        DragonGunModule.SetEnabled(state)
     end, "DragonGunM1")
-    AddToggle(dragonCard, "Keybind [G] Toggle", "Toggle Dragon M1 with G", false, function(s)
-        DragonGunModule.SetKeybindEnabled(s)
+    AddToggle(dgCard, "G Keybind Toggle", "Press G to toggle Dragon Gun M1", false, function(state)
+        DragonGunModule.SetKeybindEnabled(state)
     end, "DragonGunKeybind")
-    AddSlider(dragonCard, "Shots Per Frame", 1, 15, 3, 0, function(v)
-        _G.G_ShotsPerFrame = v
-    end)
-    AddSlider(dragonCard, "Gun Max Range", 50, 1000, 400, 0, function(v)
-        _G.G_MaxDistance = v
-    end)
+    AddSlider(dgCard, "Shots Per Frame", 1, 15, 3, 0, function(val)
+        _G.G_ShotsPerFrame = val
+    end, "DragonShotsPerFrame")
+    AddSlider(dgCard, "Dragon Max Range", 50, 1000, 400, 0, function(val)
+        _G.G_MaxDistance = val
+    end, "DragonMaxRange")
 end
 
--- 4. MACRO TAB (10 BLOCKS + HOLD + DELAY + JUMP)
+-- ============================================================
+-- SMART MACRO TAB (10 BLOCKS + 5 COMBO SLOTS + HOLD + DELAY + JUMP)
+-- ============================================================
 local RefreshMacroUI = nil
+
 do
     local page = Pages.Macro
-    local ctrlCard = CreateCard(page, "Macro Controls")
-
-    local statusLbl = AddLabel(ctrlCard, "Status: " .. MacroEngine.Status)
+    local controlCard = CreateCard(page, "Smart Macro Engine")
+    local statusLbl = AddLabel(controlCard, "Status: " .. MacroEngine.Status)
     MacroEngine.setStatusCallback(function(st)
-        pcall(function() statusLbl.Text = "Status: " .. tostring(st) end)
+        if statusLbl and statusLbl.Parent then
+            statusLbl.Text = "Status: " .. tostring(st)
+        end
     end)
 
-    local setMacroEnabledUI, getMacroEnabledUI = nil, nil
-    _, setMacroEnabledUI, getMacroEnabledUI = AddToggle(ctrlCard, "Enable Macro [F]", "Allow F keybind / run trigger", false, function(s)
-        MacroEngine.toggle(s)
+    AddToggle(controlCard, "Enable Macro (Key: F)", "Allow starting/stopping macro with F", false, function(state)
+        MacroEngine.toggle(state)
     end, "MacroEnabled")
-
-    AddToggle(ctrlCard, "Loop Combo", "Repeat sequence continuously", false, function(s)
-        MacroEngine.Loop = s
-        MacroEngine.LoopMode = s
+    AddToggle(controlCard, "Loop Combo", "Repeat active 10-block combo", false, function(state)
+        MacroEngine.Loop = state
+        MacroEngine.LoopMode = state
     end, "MacroLoop")
-
-    AddToggle(ctrlCard, "Floating Macro Button", "Draggable on-screen macro button", false, function(s)
-        MacroEngine.ensureMobileButton(s)
+    AddToggle(controlCard, "Floating Macro Button", "Show draggable mobile/screen toggle", false, function(state)
+        MacroEngine.ensureMobileButton(state)
     end, "MacroMobileBtn")
 
-    local slotDropBtn, setSlotDropUI = AddDropdown(ctrlCard, "Combo Slot", { "Combo 1", "Combo 2", "Combo 3", "Combo 4", "Combo 5" }, "Combo 1", function(v)
-        local num = tonumber(tostring(v):match("%d+")) or 1
-        MacroEngine.ActiveSlot = math.clamp(num, 1, 5)
-        MacroEngine.Blocks = MacroEngine.Slots[MacroEngine.ActiveSlot].Blocks
-        if RefreshMacroUI then RefreshMacroUI() end
-    end)
-
-    AddButton(ctrlCard, "Run / Stop Combo Now", function()
-        if not MacroEngine.Enabled then
-            MacroEngine.toggle(true)
-            if setMacroEnabledUI then setMacroEnabledUI(true) end
+    AddButton(controlCard, "Run / Stop Combo Now", function()
+        if MacroEngine.Running then
+            MacroEngine.stopMacro()
+        else
+            MacroEngine.startMacro()
         end
-        MacroEngine.executeCombo()
     end)
 
-    local blockSetters = {}
+    local slotCard = CreateCard(page, "Combo Slot (1 - 5)")
+    local slotRow = Instance.new("Frame", slotCard)
+    slotRow.LayoutOrder = (CardElementCounters[slotCard] or 0) + 1
+    CardElementCounters[slotCard] = slotRow.LayoutOrder
+    slotRow.Size = UDim2.new(1, 0, 0, 26)
+    slotRow.BackgroundTransparency = 1
+    slotRow.ZIndex = 11
 
-    for bIdx = 1, 10 do
-        local bCard = CreateCard(page, "Block " .. bIdx .. " (1-10)")
-        local blk = MacroEngine.Slots[1].Blocks[bIdx]
+    local slotLayout = Instance.new("UIListLayout", slotRow)
+    slotLayout.FillDirection = Enum.FillDirection.Horizontal
+    slotLayout.Padding = UDim.new(0, 4)
 
-        local _, setBEn = AddToggle(bCard, "Active", "Execute Block " .. bIdx, blk.Enabled, function(s)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Enabled = s
+    local slotButtons = {}
+    local blockEditors = {}
+
+    local function updateSlotButtonVisuals()
+        for s = 1, 5 do
+            local sb = slotButtons[s]
+            if sb then
+                local isSel = (MacroEngine.ActiveSlot == s)
+                sb.BackgroundColor3 = isSel and CurrentAccent or Color3.fromRGB(26, 26, 42)
+                sb.TextColor3 = isSel and Color3.fromRGB(10, 10, 18) or Color3.fromRGB(235, 235, 250)
             end
+        end
+    end
+
+    local function refreshAllBlockEditors()
+        updateSlotButtonVisuals()
+        local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
+        if not slot or not slot.Blocks then return end
+        for b = 1, 10 do
+            local ed = blockEditors[b]
+            local blk = slot.Blocks[b]
+            if ed and blk then
+                ed.setEnabled(blk.Enabled == true, false)
+                ed.setWeapon(blk.Weapon, false)
+                ed.setSkill(blk.Skill, false)
+                ed.setMode(blk.Mode, false)
+                ed.setHold(blk.Hold, false)
+                ed.setDelay(blk.Delay, false)
+                ed.setJumps(blk.Jumps, false)
+            end
+        end
+    end
+
+    RefreshMacroUI = refreshAllBlockEditors
+
+    for s = 1, 5 do
+        local sBtn = Instance.new("TextButton", slotRow)
+        sBtn.Size = UDim2.new(0.2, -3.2, 1, 0)
+        sBtn.BackgroundColor3 = (s == 1) and CurrentAccent or Color3.fromRGB(26, 26, 42)
+        sBtn.BackgroundTransparency = 0.25
+        sBtn.Text = "S" .. s
+        sBtn.Font = Enum.Font.GothamBlack
+        sBtn.TextSize = 10
+        sBtn.TextColor3 = (s == 1) and Color3.fromRGB(10, 10, 18) or Color3.fromRGB(235, 235, 250)
+        sBtn.AutoButtonColor = false
+        sBtn.ZIndex = 12
+        Instance.new("UICorner", sBtn).CornerRadius = UDim.new(0, 7)
+        slotButtons[s] = sBtn
+
+        ConnectButton(sBtn, function()
+            MacroEngine.ActiveSlot = s
+            MacroEngine.Blocks = MacroEngine.Slots[s].Blocks
+            refreshAllBlockEditors()
+            Notify("Macro", "Switched to Slot " .. s)
+        end)
+    end
+    UpdateCardGeometry(slotCard)
+
+    local weapons = { "Melee", "Sword", "Fruit", "Gun", "None" }
+    local skills = { "Z", "X", "C", "V", "F", "Jump", "None" }
+    local modes = { "Tap", "Hold" }
+
+    for b = 1, 10 do
+        local bCard = CreateCard(page, "Block " .. b)
+        local initBlk = MacroEngine.Slots[1].Blocks[b]
+
+        local _, setEn = AddToggle(bCard, "Block " .. b .. " Active", nil, initBlk.Enabled, function(st)
+            MacroEngine.setSlot(b, nil, nil, st, nil, nil, nil, nil)
         end)
 
-        local _, setBWpn = AddDropdown(bCard, "Weapon", { "Melee", "Sword", "Fruit", "Gun", "None" }, blk.Weapon, function(v)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Weapon = v
-            end
+        local _, setWpn = AddDropdown(bCard, "Weapon", weapons, initBlk.Weapon, function(opt)
+            MacroEngine.setSlot(b, opt, nil, nil, nil, nil, nil, nil)
         end)
 
-        local _, setBSkl = AddDropdown(bCard, "Skill Key", { "Z", "X", "C", "V", "F", "Jump", "None" }, blk.Skill, function(v)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Skill = v
-            end
+        local _, setSkl = AddDropdown(bCard, "Skill", skills, initBlk.Skill, function(opt)
+            MacroEngine.setSlot(b, nil, opt, nil, nil, nil, nil, nil)
         end)
 
-        local _, setBMode = AddDropdown(bCard, "Cast Mode", { "Tap", "Hold" }, blk.Mode, function(v)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Mode = v
-            end
+        local _, setMd = AddDropdown(bCard, "Cast Mode", modes, initBlk.Mode, function(opt)
+            MacroEngine.setSlot(b, nil, nil, nil, opt, nil, nil, nil)
         end)
 
-        local _, setBHold = AddSlider(bCard, "Hold Time (s)", 0, 5, blk.Hold or 0.05, 2, function(v)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Hold = v
-            end
+        local _, setHld = AddSlider(bCard, "Hold (s)", 0, 2, initBlk.Hold, 2, function(val)
+            MacroEngine.setSlot(b, nil, nil, nil, nil, val, nil, nil)
         end)
 
-        local _, setBDelay = AddSlider(bCard, "Delay After (s)", 0, 5, blk.Delay or 0.20, 2, function(v)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Delay = v
-            end
+        local _, setDly = AddSlider(bCard, "Delay After (s)", 0, 2, initBlk.Delay, 2, function(val)
+            MacroEngine.setSlot(b, nil, nil, nil, nil, nil, nil, val)
         end)
 
-        local _, setBJumps = AddSlider(bCard, "Jumps After", 0, 5, blk.Jumps or 0, 0, function(v)
-            local slot = MacroEngine.Slots[MacroEngine.ActiveSlot]
-            if slot and slot.Blocks[bIdx] then
-                slot.Blocks[bIdx].Jumps = v
-            end
+        local _, setJmp = AddSlider(bCard, "Post Jumps", 0, 5, initBlk.Jumps, 0, function(val)
+            MacroEngine.setSlot(b, nil, nil, nil, nil, nil, val, nil)
         end)
 
-        blockSetters[bIdx] = {
-            setEn = setBEn,
-            setWpn = setBWpn,
-            setSkl = setBSkl,
-            setMode = setBMode,
-            setHold = setBHold,
-            setDelay = setBDelay,
-            setJumps = setBJumps,
+        blockEditors[b] = {
+            setEnabled = setEn,
+            setWeapon = setWpn,
+            setSkill = setSkl,
+            setMode = setMd,
+            setHold = setHld,
+            setDelay = setDly,
+            setJumps = setJmp,
         }
     end
-
-    RefreshMacroUI = function()
-        local sIdx = math.clamp(tonumber(MacroEngine.ActiveSlot) or 1, 1, 5)
-        local slot = MacroEngine.Slots[sIdx]
-        if not slot then return end
-        if setSlotDropUI then setSlotDropUI("Combo " .. sIdx) end
-        for i = 1, 10 do
-            local blk = slot.Blocks[i]
-            local st = blockSetters[i]
-            if blk and st then
-                if st.setEn then st.setEn(blk.Enabled == true) end
-                if st.setWpn then st.setWpn(blk.Weapon or "Melee") end
-                if st.setSkl then st.setSkl(blk.Skill or "Z") end
-                if st.setMode then st.setMode(blk.Mode or "Tap") end
-                if st.setHold then st.setHold(tonumber(blk.Hold) or 0.05) end
-                if st.setDelay then st.setDelay(tonumber(blk.Delay) or 0.20) end
-                if st.setJumps then st.setJumps(tonumber(blk.Jumps) or 0) end
-            end
-        end
-    end
 end
 
--- 5. SORU TAB
+-- ============================================================
+-- SORU TAB
+-- ============================================================
 do
     local page = Pages.Soru
-    local soruCard = CreateCard(page, "Soru / Flashstep")
-    AddToggle(soruCard, "Infinite Soru", "Zero flashstep cooldown", false, function(s)
-        SoruController.setInfinite(s)
+    local soruCard = CreateCard(page, "Flashstep / Soru")
+    AddToggle(soruCard, "Infinite Soru", "Zero flashstep cooldown", false, function(state)
+        SoruController.setInfinite(state)
     end, "SoruInfinite")
-    AddToggle(soruCard, "Soru Aimbot", "Aim mouse at target during Soru", false, function(s)
-        SoruController.setAimbot(s)
+    AddToggle(soruCard, "Soru Aimbot", "Snap mouse aim to nearest player on Soru", false, function(state)
+        SoruController.setAimbot(state)
     end, "SoruAimbot")
-    AddToggle(soruCard, "Post-Soru Skill [R]", "Trigger skill after flashstep or R", false, function(s)
-        SoruController.setSkillCombo(s)
+    AddToggle(soruCard, "Auto Skill After Soru", "Cast weapon skill after flashstep (or R)", false, function(state)
+        SoruController.setSkillCombo(state)
     end, "SoruCombo")
-    AddDropdown(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(v)
-        SoruController.SkillWeapon = v
-    end)
-    AddDropdown(soruCard, "Combo Key", { "Z", "X", "C", "V", "F" }, "Z", function(v)
-        SoruController.SkillKey = v
-    end)
-    AddSlider(soruCard, "Combo Delay", 0, 1.5, 0.25, 2, function(v)
-        SoruController.SkillDelay = v
-    end)
+    AddDropdown(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(opt)
+        SoruController.SkillWeapon = opt
+    end, "SoruWeapon")
+    AddDropdown(soruCard, "Combo Key", { "Z", "X", "C", "V", "F" }, "Z", function(opt)
+        SoruController.SkillKey = opt
+    end, "SoruKey")
+    AddSlider(soruCard, "Combo Delay (s)", 0.05, 1.0, 0.25, 2, function(val)
+        SoruController.SkillDelay = val
+    end, "SoruDelay")
 end
 
--- 6. VISUALS / ESP TAB
+-- ============================================================
+-- VISUALS / ESP TAB
+-- ============================================================
 do
     local page = Pages.Esp
     local espCard = CreateCard(page, "PvP ESP")
-    AddToggle(espCard, "Enable PvP ESP", "Show player ESP overlay", false, function(s)
-        ESPModule.toggle(s)
+    AddToggle(espCard, "Enable PvP ESP", "Toggle player ESP visuals", false, function(state)
+        ESPModule.toggle(state)
+        SetSyncedToggleState("PvPESP", state, false)
     end, "PvPESP")
-    AddDropdown(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, "2D Boxes", function(v)
-        ESPModule.Style = v
-    end)
-    AddToggle(espCard, "Boxes", "2D bounding box", true, function(s) ESPModule.Boxes = s end)
-    AddToggle(espCard, "Names & Level", "Display name and level", true, function(s) ESPModule.Names = s; ESPModule.Level = s end)
-    AddToggle(espCard, "Health Bar", "Show health percentage", true, function(s) ESPModule.Health = s end)
-    AddToggle(espCard, "Distance & Tool", "Show studs and held tool", true, function(s) ESPModule.Distance = s; ESPModule.Tool = s end)
-    AddToggle(espCard, "Chams", "Highlight player characters", false, function(s) ESPModule.Chams = s end)
-    AddToggle(espCard, "ESP Tracers", "Lines from bottom of screen", false, function(s) ESPModule.Tracers = s end)
+    AddDropdown(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, "2D Boxes", function(opt)
+        ESPModule.Style = opt
+    end, "ESPStyle")
+    AddToggle(espCard, "Boxes", "Show 2D bounding box", true, function(state) ESPModule.Boxes = state end, "ESPBoxes")
+    AddToggle(espCard, "Names & Level", "Show player name and level", true, function(state) ESPModule.Names = state; ESPModule.Level = state end, "ESPNames")
+    AddToggle(espCard, "Health Bar", "Show health indicator", true, function(state) ESPModule.Health = state end, "ESPHealth")
+    AddToggle(espCard, "Distance & Tool", "Show studs distance and held tool", true, function(state) ESPModule.Distance = state; ESPModule.Tool = state end, "ESPDistance")
+    AddToggle(espCard, "Chams Highlight", "Highlight characters through walls", false, function(state) ESPModule.Chams = state end, "ESPChams")
+    AddToggle(espCard, "Tracers", "Draw screen tracer lines", false, function(state) ESPModule.Tracers = state end, "ESPTracers")
 end
 
--- 7. WIDGETS & MOVEMENT TAB
+-- ============================================================
+-- MOVEMENT & WIDGETS TAB
+-- ============================================================
 do
     local page = Pages.Widgets
     local moveCard = CreateCard(page, "Movement")
-    AddToggle(moveCard, "Custom WalkSpeed", "Override movement speed", false, function(s)
-        MovementEngine.SetWalkSpeed(s, MovementEngine.WalkSpeedValue)
+    AddToggle(moveCard, "WalkSpeed Override", "Custom movement speed", false, function(state)
+        MovementEngine.SetWalkSpeed(state, MovementEngine.WalkSpeedValue)
+        SetSyncedToggleState("WalkSpeed", state, false)
     end, "WalkSpeed")
-    AddSlider(moveCard, "WalkSpeed Value", 16, 400, 150, 0, function(v)
-        MovementEngine.SetWalkSpeedValue(v)
-    end)
-    AddToggle(moveCard, "Dash Length", "Extend dash distance", false, function(s)
-        MovementEngine.SetDashLength(s, MovementEngine.DashLengthValue)
+    AddSlider(moveCard, "WalkSpeed Value", 16, 400, 150, 0, function(val)
+        MovementEngine.SetWalkSpeedValue(val)
+    end, "WalkSpeedVal")
+
+    AddToggle(moveCard, "Dash Length Boost", "Increase flashstep/dash distance", false, function(state)
+        MovementEngine.SetDashLength(state, MovementEngine.DashLengthValue)
     end, "DashLength")
-    AddSlider(moveCard, "Dash Distance", 1, 120, 30, 0, function(v)
-        MovementEngine.SetDashDistance(v)
-    end)
-    AddToggle(moveCard, "Super Jump Widget", "Show floating Super Jump button", false, function(s)
-        MovementEngine.SetSuperJump(s, MovementEngine.SuperJumpPower)
+    AddSlider(moveCard, "Dash Distance", 1, 150, 30, 0, function(val)
+        MovementEngine.SetDashDistance(val)
+    end, "DashDist")
+
+    AddToggle(moveCard, "Super Jump Widget", "Show floating Super Jump button", false, function(state)
+        MovementEngine.SetSuperJump(state, MovementEngine.SuperJumpPower)
     end, "SuperJumpWidget")
-    AddSlider(moveCard, "Super Jump Power", 50, 500, 216, 0, function(v)
-        MovementEngine.SetSuperJumpPower(v)
-    end)
-    AddToggle(moveCard, "Infinite Jump", "Jump mid-air freely", false, function(s)
-        MovementEngine.SetInfiniteJump(s)
+    AddSlider(moveCard, "Super Jump Power", 60, 450, 216, 0, function(val)
+        MovementEngine.SetSuperJumpPower(val)
+    end, "SuperJumpPower")
+
+    AddToggle(moveCard, "Infinite Jump", "Jump mid-air freely", false, function(state)
+        MovementEngine.SetInfiniteJump(state)
     end, "InfiniteJump")
-    AddToggle(moveCard, "Noclip", "Walk through solid parts", false, function(s)
-        MovementEngine.SetNoclip(s)
+    AddToggle(moveCard, "Noclip", "Walk through solid parts", false, function(state)
+        MovementEngine.SetNoclip(state)
     end, "Noclip")
-    AddToggle(moveCard, "Walk On Water", "Platform support on water", false, function(s)
-        MovementEngine.SetWalkOnWater(s)
+    AddToggle(moveCard, "Walk On Water", "Platform over water surface", false, function(state)
+        MovementEngine.SetWalkOnWater(state)
     end, "WalkOnWater")
-    AddToggle(moveCard, "Anti Lava", "Disable lava/hazard touch", false, function(s)
-        MovementEngine.SetAntiLava(s)
+    AddToggle(moveCard, "Anti Lava", "Prevent lava hazard damage/touch", false, function(state)
+        MovementEngine.SetAntiLava(state)
     end, "AntiLava")
-    AddToggle(moveCard, "Fly", "Camera-relative flight", false, function(s)
-        MovementEngine.SetFly(s, MovementEngine.FlySpeed)
+
+    AddToggle(moveCard, "Fly", "3D directional flight", false, function(state)
+        MovementEngine.SetFly(state, MovementEngine.FlySpeed)
     end, "Fly")
-    AddSlider(moveCard, "Fly Speed", 20, 250, 70, 0, function(v)
-        MovementEngine.SetFlySpeed(v)
-    end)
+    AddSlider(moveCard, "Fly Speed", 20, 250, 70, 0, function(val)
+        MovementEngine.SetFlySpeed(val)
+    end, "FlySpeed")
 
     local wCard = CreateCard(page, "Floating Widgets")
-    AddToggle(wCard, "Camlock Widget", "Floating Camlock button", false, function(s)
-        ExtraWidgetsModule.SetCamlockWidgetVisible(s)
+    AddToggle(wCard, "Camlock Widget", "Floating camera lock button", false, function(state)
+        _G.DarlingX_Camlock = state
+        if ExtraWidgetsModule.SetCamlockWidgetVisible then
+            ExtraWidgetsModule.SetCamlockWidgetVisible(state)
+        end
     end, "CamlockWidget")
-    AddToggle(wCard, "Dragon M1 Widget", "Floating Dragon M1 toggle", false, function(s)
-        ExtraWidgetsModule.SetDragonM1WidgetVisible(s)
+    AddToggle(wCard, "Dragon M1 Widget", "Floating Dragon Gun M1 toggle", false, function(state)
+        if DragonGunModule.SetWidgetVisible then
+            DragonGunModule.SetWidgetVisible(state)
+        end
     end, "DragonM1Widget")
-    AddToggle(wCard, "Sanguine Boost Widget", "Floating Boost button", false, function(s)
-        _G.DarlingX_SanguineBoost = s
-        ExtraWidgetsModule.SetSanguineWidgetVisible(s)
+    AddToggle(wCard, "Sanguine Boost Widget", "Floating boost dash button", false, function(state)
+        _G.DarlingX_SanguineBoost = state
+        if ExtraWidgetsModule.SetSanguineWidgetVisible then
+            ExtraWidgetsModule.SetSanguineWidgetVisible(state)
+        end
     end, "SanguineWidget")
 end
 
--- 8. CLIENT TWEAKS TAB
+-- ============================================================
+-- CLIENT TWEAKS TAB
+-- ============================================================
 do
     local page = Pages.Config
     local perfCard = CreateCard(page, "Performance & Client Tweaks")
-    AddToggle(perfCard, "FPS Boost / FFlags", "Lower shadows & particles for FPS", false, function(s)
-        ClientTweaks.SetFFlags1(s)
+    AddToggle(perfCard, "Fast FFlags & FPS Boost", "Optimize lighting, debris & quality", false, function(state)
+        ClientTweaks.SetFFlags1(state)
     end, "FFlagsBoost")
-    AddToggle(perfCard, "Disable Idle/Walk Anims", "Keep combat animations active", false, function(s)
-        ClientTweaks.SetNoAnimations(s)
+    AddToggle(perfCard, "Disable Idle/Move Anims", "Keep attack animations while trimming non-combat tracks", false, function(state)
+        ClientTweaks.SetNoAnimations(state)
     end, "NoAnimations")
-    AddToggle(perfCard, "No Camera Shake", "Zero humanoid camera offset", false, function(s)
-        ClientTweaks.SetNoCameraShake(s)
+    AddToggle(perfCard, "No Camera Shake", "Zero humanoid camera offset shake", false, function(state)
+        ClientTweaks.SetNoCameraShake(state)
     end, "NoCameraShake")
-    AddToggle(perfCard, "Mute Background Music", "Silence ambient/music sounds", false, function(s)
-        ClientTweaks.SetMuteBackgroundMusic(s)
+    AddToggle(perfCard, "Mute Background Music", "Mute ambient/music sounds", false, function(state)
+        ClientTweaks.SetMuteBackgroundMusic(state)
     end, "MuteMusic")
-    AddToggle(perfCard, "FPS & Ping Counter", "Top-left performance overlay", false, function(s)
-        SetFPSPingVisible(s)
-    end, "FPSCounter")
-    AddButton(perfCard, "Rejoin Server", function()
-        RejoinServer()
+
+    AddButton(perfCard, "Reset All Tweaks", function()
+        ClientTweaks.ResetAll()
+        MovementEngine.ResetAll()
+        SetControlValue("FFlagsBoost", false, false)
+        SetControlValue("NoAnimations", false, false)
+        SetControlValue("NoCameraShake", false, false)
+        SetControlValue("MuteMusic", false, false)
+        SetControlValue("WalkSpeed", false, false)
+        SetControlValue("DashLength", false, false)
+        SetControlValue("SuperJumpWidget", false, false)
+        SetControlValue("InfiniteJump", false, false)
+        SetControlValue("Noclip", false, false)
+        SetControlValue("WalkOnWater", false, false)
+        SetControlValue("AntiLava", false, false)
+        SetControlValue("Fly", false, false)
+        Notify("Tweaks", "Reset client & movement tweaks.")
     end)
 end
 
--- 9. AUTO SAVE TAB
+-- ============================================================
+-- THEMES & LIVE WALLPAPERS TAB
+-- ============================================================
+do
+    local page = Pages.Themes
+    local themeCard = CreateCard(page, "Accent Theme")
+
+    AddDropdown(themeCard, "Theme", THEME_ORDER, CurrentThemeName, function(opt)
+        ApplyTheme(opt)
+    end, "ThemeDropdown")
+
+    AddSlider(themeCard, "Rainbow Speed", 0.1, 2.0, RainbowSpeed, 1, function(val)
+        RainbowSpeed = val
+    end, "RainbowSpeed")
+
+    AddDropdown(themeCard, "Font", FONT_ORDER, CurrentFontName, function(opt)
+        ApplyFont(opt)
+    end, "FontDropdown")
+
+    local wpNames = {}
+    for _, wp in ipairs(WALLPAPERS) do table.insert(wpNames, wp.name) end
+
+    local wpCard = CreateCard(page, "Live Wallpaper & Rain")
+    AddDropdown(wpCard, "Wallpaper", wpNames, WALLPAPERS[currentBgIdx].name, function(opt)
+        for i, wp in ipairs(WALLPAPERS) do
+            if wp.name == opt then
+                currentBgIdx = i
+                local asset = ResolveWallpaperAsset(wp)
+                if asset and asset ~= "" then
+                    WallpaperImage.Image = asset
+                    WallpaperImage.ImageTransparency = 0
+                else
+                    WallpaperImage.Image = ""
+                    WallpaperImage.ImageTransparency = 1
+                end
+                break
+            end
+        end
+    end, "WallpaperDropdown")
+
+    AddInput(wpCard, "Custom Asset ID (digits only)", "", function(txt)
+        local digits = tostring(txt or ""):match("%d+")
+        if digits and #digits > 0 then
+            WallpaperImage.Image = "rbxassetid://" .. digits
+            WallpaperImage.ImageTransparency = 0
+        end
+    end, "CustomWallpaperInput")
+
+    AddDropdown(wpCard, "Motion Mode", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(opt)
+        LiveWallpaperMode = opt
+    end, "LiveMotionMode")
+
+    AddSlider(wpCard, "Motion Speed", 0.2, 3.0, LiveWallpaperSpeed, 1, function(val)
+        LiveWallpaperSpeed = val
+    end, "MotionSpeed")
+
+    AddToggle(wpCard, "Glass Rain", "Animated accent rain streaks", RainEnabled, function(state)
+        RainEnabled = state
+        if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+    end, "RainEnabled")
+
+    AddSlider(wpCard, "Rain Drops", 1, RainPoolCapacity, MaxRainDrops, 0, function(val)
+        MaxRainDrops = val
+    end, "RainDrops")
+end
+
+-- ============================================================
+-- FULL AUTO SAVE SYSTEM
+-- ============================================================
 local SaveSettingsToFile, LoadSettingsFromFile = nil, nil
+
 do
     local page = Pages.AutoSave
-    local saveCard = CreateCard(page, "Config Persistence")
+    local saveCard = CreateCard(page, "Config Persistence (Full)")
     local autoSaveEnabled = true
 
     local function collectState()
@@ -6852,17 +7033,95 @@ do
             }
         end
 
+        local customWpDigits = tostring(WallpaperImage.Image or ""):match("%d+") or ""
+
         return {
+            Version = APP_VERSION,
+            AutoSaveEnabled = autoSaveEnabled,
+
+            -- Theme & Wallpaper
             Theme = CurrentThemeName,
+            RainbowSpeed = RainbowSpeed,
             Font = CurrentFontName,
             WallpaperIdx = currentBgIdx,
+            CustomWallpaperId = customWpDigits,
             LiveWallpaperMode = LiveWallpaperMode,
             LiveWallpaperSpeed = LiveWallpaperSpeed,
             RainEnabled = RainEnabled,
             MaxRainDrops = MaxRainDrops,
+
+            -- Aimbot, FOV & Tracers
+            PlayerAimEnabled = AimbotCore.PlayerAimEnabled == true,
+            NPCAimEnabled = AimbotCore.NPCAimEnabled == true,
+            TeamCheck = AimbotCore.TeamCheck == true,
+            AimHitbox = AimbotCore.TargetHitbox or "Head",
+            AimMode = AimbotCore.AimMode or "360",
+            AimPriority = AimbotCore.TargetPriority or "Nearest",
+            AimMaxRange = AimbotCore.MaxRange or 1000,
+            AimPrediction = AimbotCore.PredictionEnabled == true,
+            AimPredFactor = AimbotCore.PredictionAmount or 0.12,
+            FOVRing = AimbotCore.FOV.Visible == true,
+            FOVRadius = AimbotCore.getFOVRadius(),
+            FOVMode = AimbotCore.FOV.Mode or "Center",
+            TargetTracers = TracersModule.isEnabled == true,
+
+            -- PvP & Dragon Gun
+            FastAttack = FastAttackEngine.Enabled == true,
+            FastAttackCooldown = FastAttackEngine.Cooldown or 0.045,
+            FastAttackRange = FastAttackEngine.Range or 85,
+            DragonGunM1 = _G.G_DragonGunM1 == true,
+            DragonGunKeybind = _G.DarlingX_DragonM1Enabled == true,
+            DragonShotsPerFrame = _G.G_ShotsPerFrame or 3,
+            DragonMaxRange = _G.G_MaxDistance or 400,
+
+            -- Macro
+            MacroEnabled = MacroEngine.Enabled == true,
+            MacroLoop = MacroEngine.Loop == true,
+            MacroMobileBtn = MacroEngine.ShowMobileButton == true,
             MacroActiveSlot = MacroEngine.ActiveSlot,
-            MacroLoop = MacroEngine.Loop,
             MacroSlots = slotsCopy,
+
+            -- Soru
+            SoruInfinite = SoruController.InfiniteEnabled == true,
+            SoruAimbot = SoruController.AimbotEnabled == true,
+            SoruCombo = SoruController.SkillComboEnabled == true,
+            SoruWeapon = SoruController.SkillWeapon or "Fruit",
+            SoruKey = SoruController.SkillKey or "Z",
+            SoruDelay = SoruController.SkillDelay or 0.25,
+
+            -- Visuals / ESP
+            PvPESP = ESPModule.Enabled == true,
+            ESPStyle = ESPModule.Style or "2D Boxes",
+            ESPBoxes = ESPModule.Boxes == true,
+            ESPNames = ESPModule.Names == true,
+            ESPHealth = ESPModule.Health == true,
+            ESPDistance = ESPModule.Distance == true,
+            ESPChams = ESPModule.Chams == true,
+            ESPTracers = ESPModule.Tracers == true,
+
+            -- Movement & Widgets
+            WalkSpeed = MovementEngine.WalkSpeedEnabled == true,
+            WalkSpeedVal = MovementEngine.WalkSpeedValue or 150,
+            DashLength = MovementEngine.DashLengthEnabled == true,
+            DashDist = MovementEngine.DashLengthValue or 30,
+            SuperJumpWidget = MovementEngine.SuperJumpEnabled == true,
+            SuperJumpPower = MovementEngine.SuperJumpPower or 216,
+            InfiniteJump = MovementEngine.InfiniteJumpEnabled == true,
+            Noclip = MovementEngine.NoclipEnabled == true,
+            WalkOnWater = MovementEngine.WalkOnWaterEnabled == true,
+            AntiLava = MovementEngine.AntiLavaEnabled == true,
+            Fly = MovementEngine.FlyEnabled == true,
+            FlySpeed = MovementEngine.FlySpeed or 70,
+            CamlockWidget = (_G.DarlingX_Camlock == true),
+            DragonM1Widget = false,
+            SanguineWidget = (_G.DarlingX_SanguineBoost == true),
+
+            -- Client Tweaks
+            FFlagsBoost = ClientTweaks.FFlags1Enabled == true,
+            NoAnimations = ClientTweaks.NoAnimEnabled == true,
+            NoCameraShake = ClientTweaks.NoCameraShakeEnabled == true,
+            MuteMusic = ClientTweaks.MuteBackgroundMusicEnabled == true,
+            FPSCounter = (_G.MMHub_ShowFPS == true),
         }
     end
 
@@ -6870,13 +7129,140 @@ do
         if type(data) ~= "table" then return end
         suspendSave = true
         pcall(function()
-            if data.Font then ApplyFont(data.Font) end
-            if data.Theme then ApplyTheme(data.Theme) end
-            if type(data.RainEnabled) == "boolean" then RainEnabled = data.RainEnabled end
-            if type(data.MaxRainDrops) == "number" then MaxRainDrops = math.clamp(data.MaxRainDrops, 1, RainPoolCapacity) end
-            if type(data.LiveWallpaperMode) == "string" then LiveWallpaperMode = data.LiveWallpaperMode end
-            if type(data.LiveWallpaperSpeed) == "number" then LiveWallpaperSpeed = data.LiveWallpaperSpeed end
+            if type(data.AutoSaveEnabled) == "boolean" then
+                autoSaveEnabled = data.AutoSaveEnabled
+                SetControlValue("AutoSaveEnabled", autoSaveEnabled, false)
+            end
 
+            -- Theme & Wallpaper
+            if type(data.Font) == "string" then
+                ApplyFont(data.Font)
+                SetControlValue("FontDropdown", data.Font, false)
+            end
+            if type(data.RainbowSpeed) == "number" then
+                RainbowSpeed = data.RainbowSpeed
+                SetControlValue("RainbowSpeed", RainbowSpeed, false)
+            end
+            if type(data.Theme) == "string" then
+                ApplyTheme(data.Theme)
+                SetControlValue("ThemeDropdown", data.Theme, false)
+            end
+            if type(data.LiveWallpaperMode) == "string" then
+                LiveWallpaperMode = data.LiveWallpaperMode
+                SetControlValue("LiveMotionMode", LiveWallpaperMode, false)
+            end
+            if type(data.LiveWallpaperSpeed) == "number" then
+                LiveWallpaperSpeed = data.LiveWallpaperSpeed
+                SetControlValue("MotionSpeed", LiveWallpaperSpeed, false)
+            end
+            if type(data.RainEnabled) == "boolean" then
+                RainEnabled = data.RainEnabled
+                SetControlValue("RainEnabled", RainEnabled, false)
+                if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+            end
+            if type(data.MaxRainDrops) == "number" then
+                MaxRainDrops = math.clamp(data.MaxRainDrops, 1, RainPoolCapacity)
+                SetControlValue("RainDrops", MaxRainDrops, false)
+            end
+            if type(data.WallpaperIdx) == "number" then
+                currentBgIdx = math.clamp(math.floor(data.WallpaperIdx), 1, #WALLPAPERS)
+                local wp = WALLPAPERS[currentBgIdx]
+                SetControlValue("WallpaperDropdown", wp and wp.name or WALLPAPERS[1].name, false)
+                local asset = ResolveWallpaperAsset(wp)
+                if asset and asset ~= "" then
+                    WallpaperImage.Image = asset
+                    WallpaperImage.ImageTransparency = 0
+                else
+                    WallpaperImage.Image = ""
+                    WallpaperImage.ImageTransparency = 1
+                end
+            end
+            if type(data.CustomWallpaperId) == "string" and #data.CustomWallpaperId > 0 then
+                SetControlValue("CustomWallpaperInput", data.CustomWallpaperId, false)
+                WallpaperImage.Image = "rbxassetid://" .. data.CustomWallpaperId
+                WallpaperImage.ImageTransparency = 0
+            end
+
+            -- Aimbot, FOV & Tracers
+            if type(data.AimHitbox) == "string" then
+                PlayerAimbotModule.setHitbox(data.AimHitbox)
+                SetControlValue("AimHitbox", data.AimHitbox, false)
+            end
+            if type(data.AimMode) == "string" then
+                PlayerAimbotModule.setAimMode(data.AimMode)
+                SetControlValue("AimMode", data.AimMode, false)
+            end
+            if type(data.AimPriority) == "string" then
+                PlayerAimbotModule.setPriority(data.AimPriority)
+                SetControlValue("AimPriority", data.AimPriority, false)
+            end
+            if type(data.AimMaxRange) == "number" then
+                PlayerAimbotModule.setMaxRange(data.AimMaxRange)
+                NPCAimbotModule.setMaxRange(data.AimMaxRange)
+                SetControlValue("AimMaxRange", data.AimMaxRange, false)
+            end
+            if type(data.AimPredFactor) == "number" then
+                AimbotCore.PredictionAmount = data.AimPredFactor
+                SetControlValue("AimPredFactor", data.AimPredFactor, false)
+            end
+            if type(data.AimPrediction) == "boolean" then
+                PlayerAimbotModule.setPrediction(data.AimPrediction, AimbotCore.PredictionAmount)
+                SetControlValue("AimPrediction", data.AimPrediction, false)
+            end
+            if type(data.TeamCheck) == "boolean" then
+                PlayerAimbotModule.setTeamCheck(data.TeamCheck)
+                SetControlValue("TeamCheck", data.TeamCheck, false)
+            end
+            if type(data.PlayerAimEnabled) == "boolean" then
+                SetControlValue("PlayerAimbot", data.PlayerAimEnabled, true)
+            end
+            if type(data.NPCAimEnabled) == "boolean" then
+                SetControlValue("NPCAimbot", data.NPCAimEnabled, true)
+            end
+            if type(data.FOVRadius) == "number" then
+                FOVModule.setRadius(data.FOVRadius)
+                SetControlValue("FOVRadius", data.FOVRadius, false)
+            end
+            if type(data.FOVMode) == "string" then
+                FOVModule.setMode(data.FOVMode)
+                SetControlValue("FOVMode", data.FOVMode, false)
+            end
+            if type(data.FOVRing) == "boolean" then
+                SetControlValue("FOVRing", data.FOVRing, true)
+            end
+            if type(data.TargetTracers) == "boolean" then
+                SetControlValue("TargetTracers", data.TargetTracers, true)
+            end
+
+            -- PvP & Dragon Gun
+            if type(data.FastAttackCooldown) == "number" then
+                FastAttackEngine.Cooldown = data.FastAttackCooldown
+                SetControlValue("FastAttackCooldown", data.FastAttackCooldown, false)
+            end
+            if type(data.FastAttackRange) == "number" then
+                FastAttackEngine.Range = data.FastAttackRange
+                FastAttackModule.Distance = data.FastAttackRange
+                SetControlValue("FastAttackRange", data.FastAttackRange, false)
+            end
+            if type(data.FastAttack) == "boolean" then
+                SetControlValue("FastAttack", data.FastAttack, true)
+            end
+            if type(data.DragonShotsPerFrame) == "number" then
+                _G.G_ShotsPerFrame = data.DragonShotsPerFrame
+                SetControlValue("DragonShotsPerFrame", data.DragonShotsPerFrame, false)
+            end
+            if type(data.DragonMaxRange) == "number" then
+                _G.G_MaxDistance = data.DragonMaxRange
+                SetControlValue("DragonMaxRange", data.DragonMaxRange, false)
+            end
+            if type(data.DragonGunKeybind) == "boolean" then
+                SetControlValue("DragonGunKeybind", data.DragonGunKeybind, true)
+            end
+            if type(data.DragonGunM1) == "boolean" then
+                SetControlValue("DragonGunM1", data.DragonGunM1, true)
+            end
+
+            -- Macro
             if type(data.MacroSlots) == "table" then
                 for s = 1, 5 do
                     local savedSlot = data.MacroSlots[s]
@@ -6899,7 +7285,6 @@ do
                     end
                 end
             end
-
             if type(data.MacroActiveSlot) == "number" then
                 MacroEngine.ActiveSlot = math.clamp(math.floor(data.MacroActiveSlot), 1, 5)
                 MacroEngine.Blocks = MacroEngine.Slots[MacroEngine.ActiveSlot].Blocks
@@ -6907,9 +7292,138 @@ do
             if type(data.MacroLoop) == "boolean" then
                 MacroEngine.Loop = data.MacroLoop
                 MacroEngine.LoopMode = data.MacroLoop
-                SetSyncedToggleState("MacroLoop", data.MacroLoop, false)
+                SetControlValue("MacroLoop", data.MacroLoop, false)
+            end
+            if type(data.MacroMobileBtn) == "boolean" then
+                SetControlValue("MacroMobileBtn", data.MacroMobileBtn, true)
+            end
+            if type(data.MacroEnabled) == "boolean" then
+                SetControlValue("MacroEnabled", data.MacroEnabled, true)
             end
             if RefreshMacroUI then RefreshMacroUI() end
+
+            -- Soru
+            if type(data.SoruWeapon) == "string" then
+                SoruController.SkillWeapon = data.SoruWeapon
+                SetControlValue("SoruWeapon", data.SoruWeapon, false)
+            end
+            if type(data.SoruKey) == "string" then
+                SoruController.SkillKey = data.SoruKey
+                SetControlValue("SoruKey", data.SoruKey, false)
+            end
+            if type(data.SoruDelay) == "number" then
+                SoruController.SkillDelay = data.SoruDelay
+                SetControlValue("SoruDelay", data.SoruDelay, false)
+            end
+            if type(data.SoruInfinite) == "boolean" then
+                SetControlValue("SoruInfinite", data.SoruInfinite, true)
+            end
+            if type(data.SoruAimbot) == "boolean" then
+                SetControlValue("SoruAimbot", data.SoruAimbot, true)
+            end
+            if type(data.SoruCombo) == "boolean" then
+                SetControlValue("SoruCombo", data.SoruCombo, true)
+            end
+
+            -- Visuals / ESP
+            if type(data.ESPStyle) == "string" then
+                ESPModule.Style = data.ESPStyle
+                SetControlValue("ESPStyle", data.ESPStyle, false)
+            end
+            if type(data.ESPBoxes) == "boolean" then
+                ESPModule.Boxes = data.ESPBoxes
+                SetControlValue("ESPBoxes", data.ESPBoxes, false)
+            end
+            if type(data.ESPNames) == "boolean" then
+                ESPModule.Names = data.ESPNames
+                ESPModule.Level = data.ESPNames
+                SetControlValue("ESPNames", data.ESPNames, false)
+            end
+            if type(data.ESPHealth) == "boolean" then
+                ESPModule.Health = data.ESPHealth
+                SetControlValue("ESPHealth", data.ESPHealth, false)
+            end
+            if type(data.ESPDistance) == "boolean" then
+                ESPModule.Distance = data.ESPDistance
+                ESPModule.Tool = data.ESPDistance
+                SetControlValue("ESPDistance", data.ESPDistance, false)
+            end
+            if type(data.ESPChams) == "boolean" then
+                ESPModule.Chams = data.ESPChams
+                SetControlValue("ESPChams", data.ESPChams, false)
+            end
+            if type(data.ESPTracers) == "boolean" then
+                ESPModule.Tracers = data.ESPTracers
+                SetControlValue("ESPTracers", data.ESPTracers, false)
+            end
+            if type(data.PvPESP) == "boolean" then
+                SetControlValue("PvPESP", data.PvPESP, true)
+            end
+
+            -- Movement & Widgets
+            if type(data.WalkSpeedVal) == "number" then
+                MovementEngine.SetWalkSpeedValue(data.WalkSpeedVal)
+                SetControlValue("WalkSpeedVal", data.WalkSpeedVal, false)
+            end
+            if type(data.WalkSpeed) == "boolean" then
+                SetControlValue("WalkSpeed", data.WalkSpeed, true)
+            end
+            if type(data.DashDist) == "number" then
+                MovementEngine.SetDashDistance(data.DashDist)
+                SetControlValue("DashDist", data.DashDist, false)
+            end
+            if type(data.DashLength) == "boolean" then
+                SetControlValue("DashLength", data.DashLength, true)
+            end
+            if type(data.SuperJumpPower) == "number" then
+                MovementEngine.SetSuperJumpPower(data.SuperJumpPower)
+                SetControlValue("SuperJumpPower", data.SuperJumpPower, false)
+            end
+            if type(data.SuperJumpWidget) == "boolean" then
+                SetControlValue("SuperJumpWidget", data.SuperJumpWidget, true)
+            end
+            if type(data.InfiniteJump) == "boolean" then
+                SetControlValue("InfiniteJump", data.InfiniteJump, true)
+            end
+            if type(data.Noclip) == "boolean" then
+                SetControlValue("Noclip", data.Noclip, true)
+            end
+            if type(data.WalkOnWater) == "boolean" then
+                SetControlValue("WalkOnWater", data.WalkOnWater, true)
+            end
+            if type(data.AntiLava) == "boolean" then
+                SetControlValue("AntiLava", data.AntiLava, true)
+            end
+            if type(data.FlySpeed) == "number" then
+                MovementEngine.SetFlySpeed(data.FlySpeed)
+                SetControlValue("FlySpeed", data.FlySpeed, false)
+            end
+            if type(data.Fly) == "boolean" then
+                SetControlValue("Fly", data.Fly, true)
+            end
+            if type(data.CamlockWidget) == "boolean" then
+                SetControlValue("CamlockWidget", data.CamlockWidget, true)
+            end
+            if type(data.SanguineWidget) == "boolean" then
+                SetControlValue("SanguineWidget", data.SanguineWidget, true)
+            end
+
+            -- Client Tweaks
+            if type(data.FFlagsBoost) == "boolean" then
+                SetControlValue("FFlagsBoost", data.FFlagsBoost, true)
+            end
+            if type(data.NoAnimations) == "boolean" then
+                SetControlValue("NoAnimations", data.NoAnimations, true)
+            end
+            if type(data.NoCameraShake) == "boolean" then
+                SetControlValue("NoCameraShake", data.NoCameraShake, true)
+            end
+            if type(data.MuteMusic) == "boolean" then
+                SetControlValue("MuteMusic", data.MuteMusic, true)
+            end
+            if type(data.FPSCounter) == "boolean" then
+                SetControlValue("FPSCounter", data.FPSCounter, true)
+            end
         end)
         suspendSave = false
     end
@@ -6917,15 +7431,15 @@ do
     SaveSettingsToFile = function()
         if not autoSaveEnabled or suspendSave or not exWriteFile then return end
         pcall(function()
-            exWriteFile("MMHub_Config_v4.json", HttpService:JSONEncode(collectState()))
+            exWriteFile(CONFIG_FILE_PATH, HttpService:JSONEncode(collectState()))
         end)
     end
 
     LoadSettingsFromFile = function()
         if not exIsFile or not exReadFile then return false end
-        local okEx, exists = pcall(exIsFile, "MMHub_Config_v4.json")
+        local okEx, exists = pcall(exIsFile, CONFIG_FILE_PATH)
         if not okEx or not exists then return false end
-        local okRead, raw = pcall(exReadFile, "MMHub_Config_v4.json")
+        local okRead, raw = pcall(exReadFile, CONFIG_FILE_PATH)
         if not okRead or type(raw) ~= "string" or #raw < 2 then return false end
         local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
         if okDec and type(decoded) == "table" then
@@ -6941,7 +7455,30 @@ do
         end
     end
 
-    AddToggle(saveCard, "Auto Save Settings", "Save changes automatically", true, function(s)
+    -- Re-assert character-bound settings on respawn so state stays intact
+    if lp then
+        trackConn(lp.CharacterAdded:Connect(function()
+            task.wait(0.35)
+            if not IsScriptRunning then return end
+            pcall(function()
+                if MovementEngine.WalkSpeedEnabled then
+                    MovementEngine.SetWalkSpeed(true, MovementEngine.WalkSpeedValue)
+                end
+                if MovementEngine.DashLengthEnabled then
+                    MovementEngine.SetDashLength(true, MovementEngine.DashLengthValue)
+                end
+                if MovementEngine.FlyEnabled then
+                    MovementEngine.SetFly(true, MovementEngine.FlySpeed)
+                end
+                if ClientTweaks.NoCameraShakeEnabled then
+                    ClientTweaks.SetNoCameraShake(false)
+                    ClientTweaks.SetNoCameraShake(true)
+                end
+            end)
+        end))
+    end
+
+    AddToggle(saveCard, "Auto Save Settings", "Save all toggles, sliders & combos", true, function(s)
         autoSaveEnabled = s
         if s and SaveSettingsToFile then SaveSettingsToFile() end
     end, "AutoSaveEnabled")
@@ -6949,96 +7486,39 @@ do
     AddButton(saveCard, "Save Now", function()
         if SaveSettingsToFile then
             SaveSettingsToFile()
-            Notify("Auto Save", "Configuration saved.")
+            Notify("Auto Save", "Full configuration saved.", 2.5, true)
         end
     end)
 
     AddButton(saveCard, "Load Saved Config", function()
         if LoadSettingsFromFile and LoadSettingsFromFile() then
-            Notify("Auto Save", "Configuration loaded.")
+            Notify("Auto Save", "Full configuration loaded.", 2.5, true)
         else
-            Notify("Auto Save", "No saved config found.")
+            Notify("Auto Save", "No saved config found.", 2.5, true)
         end
-    end)
-end
-
--- 10. THEMES & WALLPAPERS TAB
-do
-    local page = Pages.Themes
-    local themeCard = CreateCard(page, "Accent & Typography")
-    AddDropdown(themeCard, "Accent Theme", THEME_ORDER, CurrentThemeName, function(v)
-        ApplyTheme(v)
-    end)
-    AddSlider(themeCard, "Rainbow Speed", 0.1, 2.0, RainbowSpeed, 1, function(v)
-        RainbowSpeed = v
-    end)
-    AddDropdown(themeCard, "Font Family", FONT_ORDER, CurrentFontName, function(v)
-        ApplyFont(v)
-    end)
-    AddButton(themeCard, "Reset Theme to Cyan", function()
-        ResetTheme()
-    end)
-
-    local wpCard = CreateCard(page, "Wallpapers & Motion")
-    local wpNames = {}
-    for _, wp in ipairs(WALLPAPERS) do table.insert(wpNames, wp.name) end
-
-    local function applyWallpaperByIndex(idx)
-        currentBgIdx = math.clamp(idx or 1, 1, #WALLPAPERS)
-        local wp = WALLPAPERS[currentBgIdx]
-        local asset = ResolveWallpaperAsset(wp)
-        if asset and asset ~= "" then
-            WallpaperImage.Image = asset
-            WallpaperImage.ImageTransparency = 0
-        else
-            WallpaperImage.Image = ""
-            WallpaperImage.ImageTransparency = 1
-        end
-        if TriggerAutoSave then TriggerAutoSave() end
-    end
-
-    AddDropdown(wpCard, "Wallpaper", wpNames, WALLPAPERS[currentBgIdx].name, function(v)
-        for i, wp in ipairs(WALLPAPERS) do
-            if wp.name == v then
-                applyWallpaperByIndex(i)
-                break
-            end
-        end
-    end)
-    AddInput(wpCard, "Custom rbxassetid:// or number", "", function(txt)
-        local digits = tostring(txt or ""):match("%d+")
-        if digits and #digits > 0 then
-            WallpaperImage.Image = "rbxassetid://" .. digits
-            WallpaperImage.ImageTransparency = 0
-        end
-    end)
-    AddDropdown(wpCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(v)
-        LiveWallpaperMode = v
-    end)
-    AddSlider(wpCard, "Motion Speed", 0.2, 3.0, LiveWallpaperSpeed, 1, function(v)
-        LiveWallpaperSpeed = v
-    end)
-    AddToggle(wpCard, "Rain Effect", "Animated glass rain drops", RainEnabled, function(s)
-        RainEnabled = s
-        if s and Main.Visible then StartRainAnimation() else StopRainAnimation() end
-    end, "RainEnabled")
-    AddSlider(wpCard, "Rain Drops", 1, RainPoolCapacity, MaxRainDrops, 0, function(v)
-        MaxRainDrops = v
     end)
 end
 
 -- ============================================================
 -- INITIALIZE & OPEN
 -- ============================================================
-pcall(function()
-    if LoadSettingsFromFile then LoadSettingsFromFile() end
+SelectTabById("Home")
+pcall(function() if LoadSettingsFromFile then LoadSettingsFromFile() end end)
+
+task.spawn(function()
+    local assetList = { GetLogoAsset() }
+    for _, wp in ipairs(WALLPAPERS) do
+        local resolved = ResolveWallpaperAsset(wp)
+        if resolved and resolved ~= "" then
+            table.insert(assetList, resolved)
+        end
+    end
+    pcall(function() ContentProvider:PreloadAsync(assetList) end)
+    uiReadyToOpen = true
+    triggerUIOpen()
 end)
 
-if RefreshMacroUI then
-    pcall(RefreshMacroUI)
-end
-
-SelectTabById("Home")
-uiReadyToOpen = true
-triggerUIOpen()
- 
+task.delay(1.8, function()
+    uiReadyToOpen = true
+    triggerUIOpen()
+end)
