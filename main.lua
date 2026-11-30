@@ -1880,7 +1880,7 @@ local AimbotCore = (function()
     local function resolveAnyTargetImmediate()
         local char = LocalPlayer and LocalPlayer.Character
         local lpHRP = char and getHRP(char)
-        if not lpHRP then return nil, nil, nil end
+        if not lpHRP then return nil, nil, nil, false end
 
         if Core.PlayerAimEnabled then
             local pPart, pPos, pChar = resolvePlayerTarget(lpHRP)
@@ -2010,11 +2010,12 @@ local AimbotCore = (function()
 
     function Core.installHooks()
         if Core.IsHooked then return end
+        if not hookmetamethod or not newcclosure then return end
         Core.IsHooked = true
 
         local mouse = LocalPlayer and LocalPlayer:GetMouse()
         if mouse then
-            local okHook, _ = pcall(function()
+            pcall(function()
                 local oldIndex
                 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
                     if not IsScriptRunning or self ~= mouse or (checkcaller and checkcaller()) then
@@ -2055,165 +2056,34 @@ local AimbotCore = (function()
                     return oldIndex(self, key)
                 end))
             end)
-
-            if not okHook then
-                local rawMt = getrawmetatable(game)
-                if rawMt then
-                    local oldIndex = rawMt.__index
-                    pcall(setreadonly, rawMt, false)
-                    rawMt.__index = newcclosure(function(t, k)
-                        if not IsScriptRunning or t ~= mouse or (checkcaller and checkcaller()) then
-                            return oldIndex(t, k)
-                        end
-                        if k ~= "Hit" and k ~= "Target" and k ~= "UnitRay" and k ~= "Origin" and k ~= "Direction" then
-                            return oldIndex(t, k)
-                        end
-                        local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-                        if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target and target.Parent then
-                            local activeKey = Core.CurrentSkillKey
-                            if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-                                return oldIndex(t, k)
-                            end
-                            local tp = getAimPoint(target)
-                            if tp then
-                                local cam = Camera or Workspace.CurrentCamera
-                                local cp = cam and cam.CFrame.Position or Vector3.zero
-                                if k == "Hit" then
-                                    return CFrame.new(tp)
-                                elseif k == "Target" then
-                                    return target
-                                elseif k == "UnitRay" then
-                                    local diff = tp - cp
-                                    if diff.Magnitude > 0.01 then
-                                        return Ray.new(cp, diff.Unit)
-                                    end
-                                elseif k == "Origin" then
-                                    return CFrame.new(cp, tp)
-                                elseif k == "Direction" then
-                                    local diff = tp - cp
-                                    if diff.Magnitude > 0.01 then
-                                        return diff.Unit
-                                    end
-                                end
-                            end
-                        end
-                        return oldIndex(t, k)
-                    end)
-                    pcall(setreadonly, rawMt, true)
-                end
-            end
         end
 
-        local function hookMouseModule()
-            local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
-            if not mouseModInstance then
-                pcall(function() mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2) end)
-            end
-            if mouseModInstance then
-                local ok, mouseMod = pcall(require, mouseModInstance)
-                if ok and typeof(mouseMod) == "table" then
-                    local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
-                    local mmt = getrawmetatable(mouseMod) or {}
-                    pcall(setreadonly, mmt, false)
-                    rawset(mouseMod, "Hit", nil)
-                    rawset(mouseMod, "Target", nil)
-                    mmt.__index = function(self, key)
-                        local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-                        if IsScriptRunning and (Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimSkill) and target and target.Parent then
-                            local activeKey = Core.CurrentSkillKey
-                            if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-                                return realStore[key] or rawget(self, key)
-                            end
-                            local tp = getAimPoint(target)
-                            if tp then
-                                if key == "Hit" then return CFrame.new(tp) end
-                                if key == "Target" then return target end
-                            end
-                        end
-                        return realStore[key] or rawget(self, key)
-                    end
-                    mmt.__newindex = function(self, key, value)
-                        if key == "Hit" or key == "Target" then
-                            realStore[key] = value
-                        else
-                            rawset(self, key, value)
-                        end
-                    end
-                    setmetatable(mouseMod, mmt)
-                    pcall(setreadonly, mmt, true)
+        pcall(function()
+            local oldNamecall
+            oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                if not IsScriptRunning then return oldNamecall(self, ...) end
+                local method = getnamecallmethod()
+                local args = { ... }
+
+                if args[1] == "TAP" then
+                    return oldNamecall(self, ...)
                 end
-            end
-        end
-        hookMouseModule()
-        task.spawn(function()
-            task.wait(1)
-            hookMouseModule()
+
+                local skillKey = getSkillKeyFromArgs(args)
+                if skillKey then
+                    Core.setCurrentSkillKey(skillKey)
+                end
+
+                local activeKey = skillKey or Core.CurrentSkillKey
+                local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
+
+                if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+                    applyNamecallTarget(method, self, args)
+                end
+
+                return oldNamecall(self, unpack(args))
+            end))
         end)
-
-        local okNamecall = false
-        if hookmetamethod then
-            local ok, _ = pcall(function()
-                local oldNamecall
-                oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                    if not IsScriptRunning then return oldNamecall(self, ...) end
-                    local method = getnamecallmethod()
-                    local args = { ... }
-
-                    if args[1] == "TAP" then
-                        return oldNamecall(self, ...)
-                    end
-
-                    local skillKey = getSkillKeyFromArgs(args)
-                    if skillKey then
-                        Core.setCurrentSkillKey(skillKey)
-                    end
-
-                    local activeKey = skillKey or Core.CurrentSkillKey
-                    local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
-
-                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-                        applyNamecallTarget(method, self, args)
-                    end
-
-                    return oldNamecall(self, unpack(args))
-                end))
-                okNamecall = true
-            end)
-        end
-
-        if not okNamecall then
-            local rawMt = getrawmetatable(game)
-            if rawMt then
-                local oldNamecall = rawMt.__namecall
-                pcall(setreadonly, rawMt, false)
-
-                rawMt.__namecall = newcclosure(function(self, ...)
-                    if not IsScriptRunning then return oldNamecall(self, ...) end
-                    local method = getnamecallmethod()
-                    local args = { ... }
-
-                    if args[1] == "TAP" then
-                        return oldNamecall(self, ...)
-                    end
-
-                    local skillKey = getSkillKeyFromArgs(args)
-                    if skillKey then
-                        Core.setCurrentSkillKey(skillKey)
-                    end
-
-                    local activeKey = skillKey or Core.CurrentSkillKey
-                    local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
-
-                    if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-                        applyNamecallTarget(method, self, args)
-                    end
-
-                    return oldNamecall(self, unpack(args))
-                end)
-
-                pcall(setreadonly, rawMt, true)
-            end
-        end
     end
 
     local lastTargetScanTick = 0
