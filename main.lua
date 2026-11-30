@@ -1,4 +1,4 @@
--- M_M HUB | Mobile-Tailored UI + Safe Aimbot (Godhuman Z + Gun M1s Fixed)
+-- M_M HUB | Hook-Free Mobile UI & Target Scanner (Preserves Skills & Prevents Crashes)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -8,9 +8,6 @@ local TweenService = game:GetService("TweenService")
 
 local LocalPlayer = Players.LocalPlayer
 
--- ============================================================================
--- M_M HUB NAMESPACE & MOBILE DEFAULTS
--- ============================================================================
 local env = (getgenv and getgenv()) or _G
 local MMHub = rawget(_G, "MMHub") or (env and rawget(env, "MMHub")) or {}
 
@@ -20,12 +17,10 @@ MMHub.Settings = MMHub.Settings or {
 		EnabledPlayer = false,
 		EnabledNPC = false,
 		TeamCheck = false,
-		Mode = "360", -- "360", "FOV", "180"
-		Priority = "Nearest", -- "Nearest", "Low HP"
-		Hitbox = "Head", -- "Head", "HumanoidRootPart"
+		Mode = "360",
+		Priority = "Nearest",
+		Hitbox = "Head",
 		MaxRange = 1000,
-		Prediction = true,
-		PredictionAmount = 0.12,
 	},
 	FOV = {
 		Visible = false,
@@ -40,103 +35,54 @@ MMHub.Settings = MMHub.Settings or {
 		Color = Color3.fromRGB(130, 175, 255),
 		Thickness = 2,
 		Origin = "Center",
-		Type = "2D Line",
 		Rainbow = true,
-	},
-	Blacklist = {
-		Melee = { Z = false, X = false, C = false },
-		Sword = { Z = false, X = false },
-		Fruit = { Z = false, X = false, C = false, V = false, F = false, TAP = false },
-		Gun   = { Z = false, X = false, TAP = false },
 	},
 }
 
 _G.MMHub = MMHub
-_G.DarlingX = MMHub
-_G.DarlingHub = MMHub
 if getgenv then
-	pcall(function()
-		getgenv().MMHub = MMHub
-		getgenv().DarlingX = MMHub
-		getgenv().DarlingHub = MMHub
-	end)
+	pcall(function() getgenv().MMHub = MMHub end)
 end
 
--- ============================================================================
--- SAFE GUI PARENTING
--- ============================================================================
 local function parentGuiSafely(gui)
 	if not gui then return false end
 	if gethui then
 		local ok, h = pcall(gethui)
 		if ok and h and typeof(h) == "Instance" then
-			local okP = pcall(function() gui.Parent = h end)
-			if okP and gui.Parent == h then return true end
+			if pcall(function() gui.Parent = h end) and gui.Parent == h then
+				return true
+			end
 		end
 	end
 	local lp = Players.LocalPlayer or LocalPlayer
 	if lp then
 		local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")
-		if pg then
-			local okP = pcall(function() gui.Parent = pg end)
-			if okP and gui.Parent == pg then return true end
+		if pg and pcall(function() gui.Parent = pg end) and gui.Parent == pg then
+			return true
 		end
 	end
-	if CoreGui then
-		local okP = pcall(function() gui.Parent = CoreGui end)
-		if okP and gui.Parent == CoreGui then return true end
+	if CoreGui and pcall(function() gui.Parent = CoreGui end) and gui.Parent == CoreGui then
+		return true
 	end
 	return gui.Parent ~= nil
 end
 
 pcall(function()
-	local existing = (gethui and gethui()) or (LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")) or CoreGui
-	if existing then
-		local old = existing:FindFirstChild("MMHub_UI")
-		if old then old:Destroy() end
-	end
+	local parent = (gethui and gethui()) or (LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")) or CoreGui
+	local old = parent and parent:FindFirstChild("MMHub_UI")
+	if old then old:Destroy() end
 end)
 
--- ============================================================================
--- COMBAT CORE (MOBILE-SAFE + GODHUMAN Z + GUN M1s)
--- ============================================================================
 local Core = {
 	PlayerAimEnabled = false,
 	NPCAimEnabled = false,
 	TeamCheck = false,
-
-	AimMode = "360",
-	TargetPriority = "Nearest",
-	TargetPart = "Head",
 	TargetHitbox = "Head",
 	MaxRange = 1000,
-	PredictionEnabled = true,
-	PredictionAmount = 0.12,
-
 	CurrentTargetPart = nil,
-	CurrentTargetRawPosition = nil,
-	CurrentTargetPosition = nil,
 	CurrentTargetCharacter = nil,
-	CurrentTargetIsPlayer = false,
-
-	CurrentTool = nil,
-	CurrentToolCategory = "Melee",
-	CurrentSkillKey = nil,
-	LastSkillTime = 0,
-
-	BlacklistedKeys = MMHub.Settings.Blacklist,
-	IsHooked = false,
 	RenderConnection = nil,
-	CharConnections = {},
 }
-
-local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
-
-local function normalizeKey(val)
-	if type(val) ~= "string" then return nil end
-	local u = string.upper(string.match(val, "^%s*(.-)%s*$") or val)
-	return table.find(SKILL_KEYS, u) and u or nil
-end
 
 local function isAlive(model)
 	if not model or not model:IsA("Model") then return false end
@@ -163,108 +109,6 @@ local function getAimPart(model)
 		or model:FindFirstChildWhichIsA("BasePart")
 end
 
-local function refreshEquippedTool()
-	local lp = Players.LocalPlayer or LocalPlayer
-	local char = lp and lp.Character
-	if not char then return end
-	for _, child in ipairs(char:GetChildren()) do
-		if child:IsA("Tool") then
-			Core.CurrentTool = child
-			Core.CurrentToolCategory = Core.getToolCategory(child)
-			return
-		end
-	end
-end
-
-function Core.getToolCategory(tool)
-	if not tool or not tool:IsA("Tool") then return "Melee" end
-	local name = string.lower(tostring(tool.Name or ""))
-
-	if string.find(name, "buddy") then return "Sword" end
-	if string.find(name, "godhuman") or string.find(name, "god human") then return "Melee" end
-
-	local gunKeywords = {
-		"guitar", "rifle", "cannon", "gun", "slingshot", "kabucha",
-		"bow", "pistol", "musket", "blaster", "shotgun", "sniper", "revolver"
-	}
-	for _, kw in ipairs(gunKeywords) do
-		if string.find(name, kw) then return "Gun" end
-	end
-
-	local tipLower = ""
-	pcall(function() tipLower = string.lower(tostring(tool.ToolTip or "")) end)
-	if string.find(tipLower, "gun") or string.find(tipLower, "ranged") then return "Gun" end
-	if string.find(tipLower, "melee") then return "Melee" end
-	if string.find(tipLower, "sword") then return "Sword" end
-	if string.find(tipLower, "fruit") then return "Fruit" end
-
-	for _, m in ipairs({ "claw", "combat", "step", "karate", "sanguine", "superhuman", "talon", "breath", "kung fu" }) do
-		if string.find(name, m) then return "Melee" end
-	end
-	if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit") then return "Fruit" end
-	return "Sword"
-end
-
-function Core.isBuddySword()
-	refreshEquippedTool()
-	local t = Core.CurrentTool
-	return t and string.find(string.lower(tostring(t.Name or "")), "buddy") ~= nil or false
-end
-
-function Core.isGodhuman()
-	refreshEquippedTool()
-	local t = Core.CurrentTool
-	local n = t and string.lower(tostring(t.Name or "")) or ""
-	return string.find(n, "godhuman") ~= nil or string.find(n, "god human") ~= nil
-end
-
-function Core.isGun()
-	refreshEquippedTool()
-	if Core.CurrentToolCategory == "Gun" then return true end
-	local t = Core.CurrentTool
-	if not t then return false end
-	local name = string.lower(tostring(t.Name or ""))
-	for _, kw in ipairs({ "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow", "pistol", "musket", "blaster" }) do
-		if string.find(name, kw) then return true end
-	end
-	return false
-end
-
-function Core.isKeyBlacklisted(category, key)
-	local k = normalizeKey(key) or key
-	if not k then return false end
-	local cat = category or Core.CurrentToolCategory or "Melee"
-	local b = Core.BlacklistedKeys
-	if b and b[cat] and b[cat][k] == true then return true end
-	if (k == "V" or k == "F" or k == "TAP") and b and b.Fruit and b.Fruit[k] == true then return true end
-	return false
-end
-
-function Core.predictPosition(part)
-	if not part or not part.Parent then return nil end
-	local char = part.Parent
-	if not isAlive(char) then return part.Position end
-
-	if Core.CurrentToolCategory == "Sword" or Core.isBuddySword() then
-		return part.Position
-	end
-
-	local aimCfg = MMHub.Settings.Aim
-	if not aimCfg or aimCfg.Prediction == false then return part.Position end
-
-	local hrp = char:FindFirstChild("HumanoidRootPart") or part
-	local vel = hrp.AssemblyLinearVelocity or hrp.Velocity
-	if not vel or vel.Magnitude < 4 then return part.Position end
-
-	local amt = math.clamp(tonumber(aimCfg.PredictionAmount) or 0.12, 0, 0.25)
-	if Core.isGun() then
-		amt = math.min(amt, 0.06)
-	elseif Core.isGodhuman() then
-		amt = math.min(amt, 0.08)
-	end
-	return part.Position + (vel * amt)
-end
-
 local function isEnemyPlayer(pl)
 	local lp = Players.LocalPlayer or LocalPlayer
 	if not pl or pl == lp then return false end
@@ -273,326 +117,76 @@ local function isEnemyPlayer(pl)
 	return true
 end
 
-local function getScreenCenter()
-	local cam = Workspace.CurrentCamera
-	if cam then
-		return Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
-	end
-	return Vector2.new(0, 0)
-end
-
-local function resolvePlayer(lpHRP)
-	local lp = Players.LocalPlayer or LocalPlayer
-	local cam = Workspace.CurrentCamera
+local function resolveTarget(lpHRP)
 	local cfg = MMHub.Settings.Aim
 	local maxRange = tonumber(cfg.MaxRange) or 1000
-	local mode = cfg.Mode or "360"
-	local prio = cfg.Priority or "Nearest"
-	local fovRad = tonumber(MMHub.Settings.FOV and MMHub.Settings.FOV.Radius) or 170
-	local center = getScreenCenter()
 	local myPos = lpHRP.Position
-
 	local bestPart, bestChar = nil, nil
-	local bestScore = math.huge
+	local bestDist = maxRange
 
-	for _, pl in ipairs(Players:GetPlayers()) do
-		if isEnemyPlayer(pl) and pl.Character and isAlive(pl.Character) then
-			local part = getAimPart(pl.Character)
-			if part then
-				local dist = (part.Position - myPos).Magnitude
-				if dist <= maxRange then
-					local ok = true
-					local score = dist
-					if mode == "FOV" and cam then
-						local sPos, onScreen = cam:WorldToViewportPoint(part.Position)
-						if not onScreen or sPos.Z <= 0 then
-							ok = false
-						else
-							local sDist = (Vector2.new(sPos.X, sPos.Y) - center).Magnitude
-							ok = (sDist <= fovRad)
-							score = sDist
-						end
-					elseif mode == "180" then
-						local dir = (part.Position - myPos).Unit
-						ok = (lpHRP.CFrame.LookVector:Dot(dir) >= 0)
-					end
-
-					if ok then
-						if prio == "Low HP" then
-							local hum = pl.Character:FindFirstChildOfClass("Humanoid")
-							score = hum and hum.Health or score
-						end
-						if score < bestScore then
-							bestScore = score
-							bestPart = part
-							bestChar = pl.Character
-						end
-					end
-				end
-			end
-		end
-	end
-
-	if bestPart then
-		return bestPart, Core.predictPosition(bestPart), bestChar
-	end
-	return nil, nil, nil
-end
-
-local function resolveNPC(lpHRP)
-	local cam = Workspace.CurrentCamera
-	local cfg = MMHub.Settings.Aim
-	local maxRange = tonumber(cfg.MaxRange) or 1000
-	local mode = cfg.Mode or "360"
-	local fovRad = tonumber(MMHub.Settings.FOV and MMHub.Settings.FOV.Radius) or 170
-	local center = getScreenCenter()
-	local myPos = lpHRP.Position
-
-	local enemiesFolder = Workspace:FindFirstChild("Enemies")
-	if not enemiesFolder then return nil, nil, nil end
-
-	local bestPart, bestChar = nil, nil
-	local bestScore = math.huge
-
-	for _, npc in ipairs(enemiesFolder:GetChildren()) do
-		if npc:IsA("Model") and not Players:GetPlayerFromCharacter(npc) and isAlive(npc) then
-			local part = getAimPart(npc)
-			if part then
-				local dist = (part.Position - myPos).Magnitude
-				if dist <= maxRange then
-					local ok = true
-					local score = dist
-					if mode == "FOV" and cam then
-						local sPos, onScreen = cam:WorldToViewportPoint(part.Position)
-						if not onScreen or sPos.Z <= 0 then
-							ok = false
-						else
-							local sDist = (Vector2.new(sPos.X, sPos.Y) - center).Magnitude
-							ok = (sDist <= fovRad)
-							score = sDist
-						end
-					elseif mode == "180" then
-						local dir = (part.Position - myPos).Unit
-						ok = (lpHRP.CFrame.LookVector:Dot(dir) >= 0)
-					end
-
-					if ok and score < bestScore then
-						bestScore = score
+	if Core.PlayerAimEnabled then
+		local lp = Players.LocalPlayer or LocalPlayer
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= lp and isEnemyPlayer(pl) and pl.Character and isAlive(pl.Character) then
+				local part = getAimPart(pl.Character)
+				if part then
+					local d = (part.Position - myPos).Magnitude
+					if d <= bestDist then
+						bestDist = d
 						bestPart = part
-						bestChar = npc
+						bestChar = pl.Character
 					end
 				end
 			end
 		end
+		if bestPart then return bestPart, bestChar end
 	end
 
-	if bestPart then
-		return bestPart, Core.predictPosition(bestPart), bestChar
-	end
-	return nil, nil, nil
-end
-
-local function getActiveKeyForAim()
-	if Core.CurrentSkillKey and Core.CurrentSkillKey ~= "TAP" then
-		if (os.clock() - Core.LastSkillTime) > 0.9 then
-			Core.CurrentSkillKey = nil
-		else
-			return Core.CurrentSkillKey
-		end
-	end
-	if Core.isGun() then
-		return "TAP"
-	end
-	return Core.CurrentSkillKey
-end
-
-local function getSkillAimPos(target)
-	if not target or not target.Parent then return nil end
-
-	-- Keep Buddy Sword X working as-is
-	if Core.isBuddySword() then
-		return target.Position
-	end
-
-	-- Godhuman Z aims cleanly toward the target's position
-	if Core.isGodhuman() and Core.CurrentSkillKey == "Z" then
-		return target.Position
-	end
-
-	-- Guns on M1 (TAP) aim directly at target position for consistent hits across all guns
-	if Core.isGun() then
-		return target.Position
-	end
-
-	if Core.CurrentToolCategory == "Sword" then
-		return target.Position
-	end
-
-	return Core.CurrentTargetPosition or target.Position
-end
-
-function Core.setCurrentSkillKey(key)
-	local k = normalizeKey(key) or key
-	Core.CurrentSkillKey = k
-	Core.LastSkillTime = os.clock()
-end
-
-function Core.installHooks()
-	if Core.IsHooked then return end
-	Core.IsHooked = true
-
-	local lp = Players.LocalPlayer or LocalPlayer
-	local mouse = lp and lp:GetMouse()
-
-	local function handleIndex(oldFn, self, key)
-		if mouse and self == mouse and not (checkcaller and checkcaller()) then
-			if key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction" then
-				local target = Core.CurrentTargetPart
-				if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and target and target.Parent then
-					local activeKey = getActiveKeyForAim()
-					if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-						return oldFn(self, key)
-					end
-					local tp = getSkillAimPos(target)
-					if tp then
-						local cam = Workspace.CurrentCamera
-						local cp = cam and cam.CFrame.Position or Vector3.zero
-						if key == "Hit" then
-							return CFrame.new(tp)
-						elseif key == "Target" then
-							return target
-						elseif key == "UnitRay" and (tp - cp).Magnitude > 0.01 then
-							return Ray.new(cp, (tp - cp).Unit)
-						elseif key == "Origin" then
-							return CFrame.new(cp, tp)
-						elseif key == "Direction" and (tp - cp).Magnitude > 0.01 then
-							return (tp - cp).Unit
+	if Core.NPCAimEnabled then
+		local enemies = Workspace:FindFirstChild("Enemies")
+		if enemies then
+			for _, npc in ipairs(enemies:GetChildren()) do
+				if npc:IsA("Model") and not Players:GetPlayerFromCharacter(npc) and isAlive(npc) then
+					local part = getAimPart(npc)
+					if part then
+						local d = (part.Position - myPos).Magnitude
+						if d <= bestDist then
+							bestDist = d
+							bestPart = part
+							bestChar = npc
 						end
 					end
 				end
 			end
 		end
-		return oldFn(self, key)
 	end
 
-	local function handleNamecall(oldFn, self, ...)
-		local method = getnamecallmethod()
-		if method == "FireServer" or method == "InvokeServer" then
-			local args = { ... }
-			local foundKey = nil
-			for _, a in ipairs(args) do
-				local k = normalizeKey(a)
-				if k then
-					foundKey = k
-					Core.setCurrentSkillKey(k)
-					break
-				end
-			end
-
-			local target = Core.CurrentTargetPart
-			if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and target and target.Parent then
-				local activeKey = foundKey or getActiveKeyForAim()
-				if not (activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey)) then
-					local tp = getSkillAimPos(target)
-					if tp then
-						local modified = false
-						for i, v in ipairs(args) do
-							if typeof(v) == "Vector3" then
-								args[i] = tp
-								modified = true
-							elseif typeof(v) == "CFrame" then
-								args[i] = CFrame.new(tp)
-								modified = true
-							end
-						end
-						if modified then
-							return oldFn(self, unpack(args))
-						end
-					end
-				end
-			end
-		end
-		return oldFn(self, ...)
-	end
-
-	local hookedIndex = false
-	if hookmetamethod and newcclosure then
-		hookedIndex = pcall(function()
-			local oldIndex
-			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-				return handleIndex(oldIndex, self, key)
-			end))
-		end)
-	end
-	if not hookedIndex and getrawmetatable then
-		local mt = getrawmetatable(game)
-		if mt then
-			local oldIndex = mt.__index
-			pcall(setreadonly, mt, false)
-			mt.__index = newcclosure and newcclosure(function(t, k) return handleIndex(oldIndex, t, k) end) or function(t, k) return handleIndex(oldIndex, t, k) end
-			pcall(setreadonly, mt, true)
-		end
-	end
-
-	local hookedNc = false
-	if hookmetamethod and newcclosure then
-		hookedNc = pcall(function()
-			local oldNc
-			oldNc = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-				return handleNamecall(oldNc, self, ...)
-			end))
-		end)
-	end
-	if not hookedNc and getrawmetatable then
-		local mt = getrawmetatable(game)
-		if mt then
-			local oldNc = mt.__namecall
-			pcall(setreadonly, mt, false)
-			mt.__namecall = newcclosure and newcclosure(function(self, ...) return handleNamecall(oldNc, self, ...) end) or function(self, ...) return handleNamecall(oldNc, self, ...) end
-			pcall(setreadonly, mt, true)
-		end
-	end
+	return bestPart, bestChar
 end
 
 local lastScan = 0
 local function stepTargets()
 	local now = os.clock()
-	if (now - lastScan) < 0.08 then return end
+	if (now - lastScan) < 0.1 then return end
 	lastScan = now
 
 	local lp = Players.LocalPlayer or LocalPlayer
 	local lpHRP = lp and lp.Character and getHRP(lp.Character)
 	if not lpHRP or (not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
 		Core.CurrentTargetPart = nil
-		Core.CurrentTargetRawPosition = nil
-		Core.CurrentTargetPosition = nil
 		Core.CurrentTargetCharacter = nil
 		_G.currentSilentAimTarget = nil
 		return
 	end
 
-	refreshEquippedTool()
-
-	local part, pred, tChar = nil, nil, nil
-	if Core.PlayerAimEnabled then
-		part, pred, tChar = resolvePlayer(lpHRP)
-		if part then Core.CurrentTargetIsPlayer = true end
-	end
-	if not part and Core.NPCAimEnabled then
-		part, pred, tChar = resolveNPC(lpHRP)
-		if part then Core.CurrentTargetIsPlayer = false end
-	end
-
+	local part, char = resolveTarget(lpHRP)
 	Core.CurrentTargetPart = part
-	Core.CurrentTargetRawPosition = part and part.Position or nil
-	Core.CurrentTargetPosition = pred
-	Core.CurrentTargetCharacter = tChar
+	Core.CurrentTargetCharacter = char
 	_G.currentSilentAimTarget = part
 end
 
 function Core.startLoop()
 	if Core.RenderConnection then return end
-	pcall(Core.installHooks)
 	Core.RenderConnection = RunService.RenderStepped:Connect(stepTargets)
 end
 
@@ -603,57 +197,13 @@ function Core.stopLoop()
 		Core.RenderConnection = nil
 	end
 	Core.CurrentTargetPart = nil
-	Core.CurrentTargetRawPosition = nil
-	Core.CurrentTargetPosition = nil
 	Core.CurrentTargetCharacter = nil
 	_G.currentSilentAimTarget = nil
 end
 
-local function bindCharacter(char)
-	for _, c in ipairs(Core.CharConnections) do pcall(function() c:Disconnect() end) end
-	Core.CharConnections = {}
-	local function onAdded(child)
-		if child:IsA("Tool") then
-			Core.CurrentTool = child
-			Core.CurrentToolCategory = Core.getToolCategory(child)
-			Core.CurrentSkillKey = nil
-		end
-	end
-	for _, c in ipairs(char:GetChildren()) do onAdded(c) end
-	table.insert(Core.CharConnections, char.ChildAdded:Connect(onAdded))
-	table.insert(Core.CharConnections, char.ChildRemoved:Connect(function(c)
-		if c == Core.CurrentTool then Core.CurrentTool = nil end
-	end))
-end
-
-if LocalPlayer then
-	LocalPlayer.CharacterAdded:Connect(bindCharacter)
-	if LocalPlayer.Character then bindCharacter(LocalPlayer.Character) end
-end
-
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then return end
-	local kMap = {
-		[Enum.KeyCode.Z] = "Z",
-		[Enum.KeyCode.X] = "X",
-		[Enum.KeyCode.C] = "C",
-		[Enum.KeyCode.V] = "V",
-		[Enum.KeyCode.F] = "F",
-	}
-	if kMap[input.KeyCode] then
-		Core.setCurrentSkillKey(kMap[input.KeyCode])
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		if Core.isGun() then
-			Core.setCurrentSkillKey("TAP")
-		end
-	end
-end)
-
 _G.DarlingCombatCore = Core
 
--- ============================================================================
--- MOBILE FOV & TRACERS
--- ============================================================================
+-- FOV & 2D Tracers
 local fovGui, fovRing, fovStroke, fovGrad, fovConn
 local function setFOVVisible(state)
 	local vis = (state == true)
@@ -675,8 +225,8 @@ local function setFOVVisible(state)
 		fovRing.AnchorPoint = Vector2.new(0.5, 0.5)
 		fovRing.BackgroundTransparency = 1
 		fovRing.Parent = fovGui
-
 		Instance.new("UICorner", fovRing).CornerRadius = UDim.new(1, 0)
+
 		fovStroke = Instance.new("UIStroke", fovRing)
 		fovStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
@@ -690,17 +240,11 @@ local function setFOVVisible(state)
 	if not fovConn then
 		fovConn = RunService.RenderStepped:Connect(function()
 			local cfg = MMHub.Settings.FOV
-			local show = cfg.Visible and tostring(MMHub.Settings.Aim.Mode):upper() == "FOV"
 			if fovRing then
-				fovRing.Visible = show
+				fovRing.Visible = cfg.Visible and tostring(MMHub.Settings.Aim.Mode):upper() == "FOV"
 				local r = tonumber(cfg.Radius) or 170
 				fovRing.Size = UDim2.fromOffset(r * 2, r * 2)
-				if UserInputService.TouchEnabled or cfg.Mode == "Center" then
-					fovRing.Position = UDim2.fromScale(0.5, 0.5)
-				else
-					local m = UserInputService:GetMouseLocation()
-					fovRing.Position = UDim2.fromOffset(m.X, m.Y)
-				end
+				fovRing.Position = UDim2.fromScale(0.5, 0.5)
 			end
 			if fovStroke then
 				fovStroke.Thickness = tonumber(cfg.Thickness) or 2
@@ -719,7 +263,6 @@ local function setTracersVisible(state)
 	MMHub.Settings.Tracers.Visible = vis
 	if not vis then
 		if tracerConn then tracerConn:Disconnect(); tracerConn = nil end
-		if tracerFrame then tracerFrame.Visible = false end
 		if tracerGui then tracerGui:Destroy(); tracerGui = nil; tracerFrame = nil end
 		return
 	end
@@ -755,8 +298,6 @@ local function setTracersVisible(state)
 			local fromPos = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 			if cfg.Origin == "Bottom" then
 				fromPos = Vector2.new(vp.X * 0.5, vp.Y - 12)
-			elseif cfg.Origin == "Mouse" and not UserInputService.TouchEnabled then
-				fromPos = UserInputService:GetMouseLocation()
 			elseif cfg.Origin == "Player" then
 				local lpHRP = LocalPlayer and LocalPlayer.Character and getHRP(LocalPlayer.Character)
 				if lpHRP then
@@ -776,9 +317,7 @@ local function setTracersVisible(state)
 	end
 end
 
--- ============================================================================
--- M_M HUB MOBILE UI (TOUCH-FRIENDLY + FLOATING REOPEN PILL)
--- ============================================================================
+-- Mobile UI
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "MMHub_UI"
 screenGui.ResetOnSpawn = false
@@ -788,7 +327,6 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 parentGuiSafely(screenGui)
 
 local reopenPill = Instance.new("TextButton")
-reopenPill.Name = "ReopenPill"
 reopenPill.Size = UDim2.fromOffset(92, 34)
 reopenPill.Position = UDim2.new(0, 12, 0.5, -17)
 reopenPill.BackgroundColor3 = Color3.fromRGB(24, 30, 48)
@@ -802,7 +340,6 @@ Instance.new("UICorner", reopenPill).CornerRadius = UDim.new(1, 0)
 Instance.new("UIStroke", reopenPill).Color = Color3.fromRGB(130, 175, 255)
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Name = "MainWindow"
 mainFrame.Size = UDim2.fromOffset(420, 286)
 mainFrame.Position = UDim2.new(0.5, -210, 0.5, -143)
 mainFrame.BackgroundColor3 = Color3.fromRGB(16, 19, 28)
@@ -812,11 +349,10 @@ mainFrame.Active = true
 mainFrame.Parent = screenGui
 Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 14)
 
-local mainStroke = Instance.new("UIStroke")
-mainStroke.Color = Color3.fromRGB(130, 175, 255)
-mainStroke.Transparency = 0.45
-mainStroke.Thickness = 1.2
-mainStroke.Parent = mainFrame
+local stroke = Instance.new("UIStroke", mainFrame)
+stroke.Color = Color3.fromRGB(130, 175, 255)
+stroke.Transparency = 0.45
+stroke.Thickness = 1.2
 
 local header = Instance.new("Frame")
 header.Size = UDim2.new(1, 0, 0, 40)
