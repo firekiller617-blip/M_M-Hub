@@ -1150,11 +1150,6 @@ local AimbotCore = (function()
         local char = targetPart.Parent
         if not isAlive(char) then return targetPart.Position end
 
-        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword", 1, true) or string.find(Core.CurrentTool.Name, "Buddy", 1, true)))
-        if isSword then
-            return targetPart.Position
-        end
-
         local aimCfg = getSettingsAim()
         if aimCfg.Prediction == false or Core.PredictionEnabled == false then
             return targetPart.Position
@@ -1189,7 +1184,9 @@ local AimbotCore = (function()
         end)
         ping = math.clamp(ping, 0, 0.25)
 
-        local factor = (aimCfg.PredictionAmount or Core.PredictionAmount or 0.12) + ping
+        local isBuddyX = (Core.CurrentToolCategory == "Sword" and Core.CurrentSkillKey == "X")
+        local baseFactor = aimCfg.PredictionAmount or Core.PredictionAmount or 0.12
+        local factor = (isBuddyX and (baseFactor * 0.65 + ping) or (baseFactor + ping))
         if speed > 100 then factor = math.min(factor, 0.14) end
 
         return targetPart.Position + (vel * factor)
@@ -1445,8 +1442,7 @@ local AimbotCore = (function()
                         if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
                             return oldIndex(self, key)
                         end
-                        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword", 1, true) or string.find(Core.CurrentTool.Name, "Buddy", 1, true)))
-                        local tp = (isSword and Core.CurrentTargetRawPosition) or (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+                        local tp = Core.CurrentTargetPosition or Core.CurrentTargetRawPosition or (target and target.Position)
                         if tp and tp.X == tp.X then
                             local cam = Camera or Workspace.CurrentCamera
                             local cp = cam and cam.CFrame.Position or Vector3.zero
@@ -1493,18 +1489,19 @@ local AimbotCore = (function()
                     local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
 
                     if not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-                        local isSword = (Core.CurrentToolCategory == "Sword") or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword", 1, true) or string.find(Core.CurrentTool.Name, "Buddy", 1, true)))
-                        local targetPos = (isSword and Core.CurrentTargetRawPosition) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+                        local targetPos = Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
                         if targetPos and (method == "FireServer" or method == "InvokeServer") then
                             local sName = tostring(self)
                             if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
-                                for i, v in ipairs(args) do
-                                    if typeof(v) == "Vector3" then
-                                        args[i] = targetPos
-                                    end
-                                end
                                 if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
                                     args[2] = targetPos
+                                else
+                                    for i = #args, 1, -1 do
+                                        if typeof(args[i]) == "Vector3" then
+                                            args[i] = targetPos
+                                            break
+                                        end
+                                    end
                                 end
                             end
                         end
