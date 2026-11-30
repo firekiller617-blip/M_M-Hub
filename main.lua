@@ -1115,72 +1115,110 @@ local HakiController = (function()
         AutoKenEnabled = false,
         AutoV3Enabled = false,
         AutoV4Enabled = false,
-        _busoThread = nil,
-        _kenThread = nil,
-        _v3Thread = nil,
-        _v4Thread = nil,
+
+        _combatThread = nil,
+        _lastBusoAttempt = 0,
+        _lastKenAttempt = 0,
         _lastV3Attempt = 0,
         _lastV4Attempt = 0,
         _commE = nil,
+        _commF = nil,
     }
+
+    local function getRemotesFolder()
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        if not rem and ReplicatedStorage.Parent then
+            pcall(function()
+                rem = ReplicatedStorage:WaitForChild("Remotes", 2)
+            end)
+        end
+        return rem
+    end
 
     local function getCommE()
         if Controller._commE and Controller._commE.Parent then
             return Controller._commE
         end
-        pcall(function()
-            local rem = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 4)
-            if rem then
-                Controller._commE = rem:FindFirstChild("CommE") or rem:WaitForChild("CommE", 4)
-            end
-        end)
+        local rem = getRemotesFolder()
+        if rem then
+            Controller._commE = rem:FindFirstChild("CommE")
+        end
         return Controller._commE
     end
 
-    local function sendRemoteOrKey(args, keyCode)
-        local commE = getCommE()
-        local fired = false
-        if commE then
-            if commE:IsA("RemoteEvent") then
-                fired = pcall(function() commE:FireServer(unpack(args)) end)
-            elseif commE:IsA("RemoteFunction") then
-                fired = pcall(function() commE:InvokeServer(unpack(args)) end)
-            end
+    local function getCommF()
+        if Controller._commF and Controller._commF.Parent then
+            return Controller._commF
         end
-        if not fired and VirtualInputManager and keyCode then
+        local rem = getRemotesFolder()
+        if rem then
+            Controller._commF = rem:FindFirstChild("CommF_") or rem:FindFirstChild("CommF")
+        end
+        return Controller._commF
+    end
+
+    local function pressKeyFallback(keyCode)
+        if VirtualInputManager and keyCode then
             pcall(function()
                 VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
                 task.wait(0.05)
                 VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
             end)
         end
-        return fired
     end
 
-    local function isBusoActive()
-        local char = lp and lp.Character
+    local function fireOrInvokeRemote(remote, args)
+        if not remote then return false end
+        if remote:IsA("RemoteFunction") then
+            return pcall(function()
+                remote:InvokeServer(unpack(args))
+            end)
+        elseif remote:IsA("RemoteEvent") then
+            return pcall(function()
+                remote:FireServer(unpack(args))
+            end)
+        end
+        return false
+    end
+
+    local function isBusoActive(char)
         if not char then return false end
-        if char:FindFirstChild("HasBuso") or char:GetAttribute("BusoActive") == true or char:GetAttribute("HasBuso") == true then
+        if char:FindFirstChild("HasBuso")
+            or char:GetAttribute("BusoActive") == true
+            or char:GetAttribute("HasBuso") == true then
             return true
         end
         return false
     end
 
-    local function triggerBuso()
-        if isBusoActive() then return end
-        sendRemoteOrKey({ "Buso" }, Enum.KeyCode.J)
+    local function triggerBuso(char)
+        if isBusoActive(char) then return end
+        local now = os.clock()
+        if (now - Controller._lastBusoAttempt) < 1.2 then return end
+        Controller._lastBusoAttempt = now
+
+        local commF = getCommF()
+        if commF and fireOrInvokeRemote(commF, { "Buso" }) then
+            return
+        end
+
+        local commE = getCommE()
+        if commE and fireOrInvokeRemote(commE, { "Buso" }) then
+            return
+        end
+
+        pressKeyFallback(Enum.KeyCode.J)
     end
 
-    local function isKenActive()
+    local function isKenActive(char)
         local active = false
         pcall(function()
-            local char = lp and lp.Character
             if char then
-                if char:GetAttribute("KenActive") == true or char:GetAttribute("ObservationActive") == true or char:GetAttribute("HasKen") == true then
-                    active = true
-                    return
-                end
-                if char:FindFirstChild("HasKen") or char:FindFirstChild("Ken") then
+                if char:GetAttribute("KenActive") == true
+                    or char:GetAttribute("ObservationActive") == true
+                    or char:GetAttribute("HasKen") == true
+                    or char:FindFirstChild("HasKen")
+                    or char:FindFirstChild("Ken") then
                     active = true
                     return
                 end
@@ -1198,147 +1236,195 @@ local HakiController = (function()
         return active
     end
 
-    local function triggerKen()
-        if isKenActive() then return end
-        sendRemoteOrKey({ "Ken", true }, Enum.KeyCode.E)
+    local function triggerKen(char)
+        if isKenActive(char) then return end
+        local now = os.clock()
+        if (now - Controller._lastKenAttempt) < 1.35 then return end
+        Controller._lastKenAttempt = now
+
+        local commE = getCommE()
+        if commE and fireOrInvokeRemote(commE, { "Ken", true }) then
+            return
+        end
+
+        pressKeyFallback(Enum.KeyCode.E)
     end
 
-    local function isV3Active()
+    local function isV3Active(char)
         local active = false
         pcall(function()
-            local char = lp and lp.Character
             if char then
-                if char:GetAttribute("RaceV3Active") == true or char:GetAttribute("V3Active") == true then
+                if char:GetAttribute("RaceV3Active") == true
+                    or char:GetAttribute("V3Active") == true
+                    or char:FindFirstChild("RaceV3Active")
+                    or char:FindFirstChild("V3Active") then
                     active = true
-                    return
-                end
-                if char:FindFirstChild("RaceV3Active") or char:FindFirstChild("V3Active") then
-                    active = true
-                    return
                 end
             end
         end)
         return active
     end
 
-    local function triggerV3()
-        if isV3Active() then return end
+    local function triggerV3(char)
+        if isV3Active(char) then return end
         local now = os.clock()
         if (now - Controller._lastV3Attempt) < 2.0 then return end
         Controller._lastV3Attempt = now
-        sendRemoteOrKey({ "V3" }, Enum.KeyCode.T)
+
+        local commE = getCommE()
+        if commE then
+            if fireOrInvokeRemote(commE, { "ActivateAbility" }) then
+                return
+            end
+            if fireOrInvokeRemote(commE, { "V3" }) then
+                return
+            end
+        end
+
+        pressKeyFallback(Enum.KeyCode.T)
     end
 
-    local function isV4Active()
+    local function isV4Active(char)
         local active = false
         pcall(function()
-            local char = lp and lp.Character
             if char then
-                if char:GetAttribute("RaceV4Active") == true or char:GetAttribute("V4Active") == true or char:GetAttribute("AwakeningActive") == true then
+                if char:GetAttribute("RaceV4Active") == true
+                    or char:GetAttribute("V4Active") == true
+                    or char:GetAttribute("AwakeningActive") == true
+                    or char:FindFirstChild("RaceV4Active")
+                    or char:FindFirstChild("V4Active")
+                    or char:FindFirstChild("Awakening") then
                     active = true
-                    return
-                end
-                if char:FindFirstChild("RaceV4Active") or char:FindFirstChild("V4Active") or char:FindFirstChild("Awakening") then
-                    active = true
-                    return
                 end
             end
         end)
         return active
     end
 
-    local function triggerV4()
-        if isV4Active() then return end
+    local function triggerV4(char)
+        if isV4Active(char) then return end
         local now = os.clock()
         if (now - Controller._lastV4Attempt) < 2.5 then return end
         Controller._lastV4Attempt = now
-        sendRemoteOrKey({ "V4" }, Enum.KeyCode.Y)
+
+        local awk = (lp and lp:FindFirstChild("Backpack") and lp.Backpack:FindFirstChild("Awakening"))
+            or (char and char:FindFirstChild("Awakening"))
+        local awkRemote = awk and awk:FindFirstChild("RemoteFunction")
+        if awkRemote and fireOrInvokeRemote(awkRemote, { true }) then
+            return
+        end
+
+        local commE = getCommE()
+        if commE and fireOrInvokeRemote(commE, { "V4" }) then
+            return
+        end
+
+        pressKeyFallback(Enum.KeyCode.Y)
+    end
+
+    local function checkLoopGating()
+        local needLoop = IsScriptRunning and (
+            Controller.AutoBusoEnabled
+            or Controller.AutoKenEnabled
+            or Controller.AutoV3Enabled
+            or Controller.AutoV4Enabled
+        )
+
+        if needLoop and not Controller._combatThread then
+            Controller._combatThread = task.spawn(function()
+                while IsScriptRunning and (
+                    Controller.AutoBusoEnabled
+                    or Controller.AutoKenEnabled
+                    or Controller.AutoV3Enabled
+                    or Controller.AutoV4Enabled
+                ) do
+                    pcall(function()
+                        local char = lp and lp.Character
+                        local hum = char and char:FindFirstChildOfClass("Humanoid")
+                        if char and hum and hum.Health > 0 then
+                            if Controller.AutoBusoEnabled then
+                                triggerBuso(char)
+                            end
+                            if Controller.AutoKenEnabled then
+                                triggerKen(char)
+                            end
+                            if Controller.AutoV3Enabled then
+                                triggerV3(char)
+                            end
+                            if Controller.AutoV4Enabled then
+                                triggerV4(char)
+                            end
+                        end
+                    end)
+                    task.wait(1.2)
+                end
+                Controller._combatThread = nil
+            end)
+        elseif not needLoop and Controller._combatThread then
+            if Controller._combatThread ~= coroutine.running() then
+                pcall(task.cancel, Controller._combatThread)
+            end
+            Controller._combatThread = nil
+        end
     end
 
     function Controller.DebugState()
         local char = lp and lp.Character
-        if not char then warn("[HakiController] No character") return end
+        if not char then
+            warn("[HakiController] No character")
+            return
+        end
         print("[HakiController] Attributes:", HttpService:JSONEncode(char:GetAttributes()))
         for _, ch in ipairs(char:GetChildren()) do
             if ch:IsA("ValueBase") or ch:IsA("Folder") or ch:IsA("Configuration") then
                 print("[HakiController] Child:", ch.Name, ch.ClassName, ch:IsA("ValueBase") and tostring(ch.Value) or "")
             end
         end
+        local bp = lp and lp:FindFirstChild("Backpack")
+        local awk = (bp and bp:FindFirstChild("Awakening")) or char:FindFirstChild("Awakening")
+        print("[HakiController] Awakening found:", tostring(awk ~= nil), "RemoteFunction:", tostring(awk and awk:FindFirstChild("RemoteFunction") ~= nil))
     end
 
     function Controller.SetAutoBuso(state)
         Controller.AutoBusoEnabled = (state == true)
         _G.MMHub_AutoBuso = Controller.AutoBusoEnabled
-        if Controller._busoThread then pcall(task.cancel, Controller._busoThread); Controller._busoThread = nil end
-        if Controller.AutoBusoEnabled and IsScriptRunning then
-            Controller._busoThread = task.spawn(function()
-                while IsScriptRunning and Controller.AutoBusoEnabled do
-                    local char = lp and lp.Character
-                    local hum = char and char:FindFirstChildOfClass("Humanoid")
-                    if char and hum and hum.Health > 0 then pcall(triggerBuso) end
-                    task.wait(1.25)
-                end
-                Controller._busoThread = nil
-            end)
-        end
+        _G.DarlingX_AutoBuso = Controller.AutoBusoEnabled
+        checkLoopGating()
     end
 
     function Controller.SetAutoKen(state)
         Controller.AutoKenEnabled = (state == true)
         _G.MMHub_AutoKen = Controller.AutoKenEnabled
-        if Controller._kenThread then pcall(task.cancel, Controller._kenThread); Controller._kenThread = nil end
-        if Controller.AutoKenEnabled and IsScriptRunning then
-            Controller._kenThread = task.spawn(function()
-                while IsScriptRunning and Controller.AutoKenEnabled do
-                    local char = lp and lp.Character
-                    local hum = char and char:FindFirstChildOfClass("Humanoid")
-                    if char and hum and hum.Health > 0 then pcall(triggerKen) end
-                    task.wait(1.35)
-                end
-                Controller._kenThread = nil
-            end)
-        end
+        checkLoopGating()
     end
 
     function Controller.SetAutoV3(state)
         Controller.AutoV3Enabled = (state == true)
         _G.MMHub_AutoV3 = Controller.AutoV3Enabled
-        if Controller._v3Thread then pcall(task.cancel, Controller._v3Thread); Controller._v3Thread = nil end
-        if Controller.AutoV3Enabled and IsScriptRunning then
-            Controller._v3Thread = task.spawn(function()
-                while IsScriptRunning and Controller.AutoV3Enabled do
-                    local char = lp and lp.Character
-                    local hum = char and char:FindFirstChildOfClass("Humanoid")
-                    if char and hum and hum.Health > 0 then pcall(triggerV3) end
-                    task.wait(1.5)
-                end
-                Controller._v3Thread = nil
-            end)
-        end
+        _G.DarlingX_AutoV3 = Controller.AutoV3Enabled
+        checkLoopGating()
     end
 
     function Controller.SetAutoV4(state)
         Controller.AutoV4Enabled = (state == true)
         _G.MMHub_AutoV4 = Controller.AutoV4Enabled
-        if Controller._v4Thread then pcall(task.cancel, Controller._v4Thread); Controller._v4Thread = nil end
-        if Controller.AutoV4Enabled and IsScriptRunning then
-            Controller._v4Thread = task.spawn(function()
-                while IsScriptRunning and Controller.AutoV4Enabled do
-                    local char = lp and lp.Character
-                    local hum = char and char:FindFirstChildOfClass("Humanoid")
-                    if char and hum and hum.Health > 0 then pcall(triggerV4) end
-                    task.wait(1.5)
-                end
-                Controller._v4Thread = nil
-            end)
-        end
+        _G.DarlingX_AutoV4 = Controller.AutoV4Enabled
+        checkLoopGating()
     end
 
     function Controller.DisableAll()
-        Controller.SetAutoBuso(false)
-        Controller.SetAutoKen(false)
-        Controller.SetAutoV3(false)
-        Controller.SetAutoV4(false)
+        Controller.AutoBusoEnabled = false
+        Controller.AutoKenEnabled = false
+        Controller.AutoV3Enabled = false
+        Controller.AutoV4Enabled = false
+        _G.MMHub_AutoBuso = false
+        _G.MMHub_AutoKen = false
+        _G.MMHub_AutoV3 = false
+        _G.MMHub_AutoV4 = false
+        _G.DarlingX_AutoBuso = false
+        _G.DarlingX_AutoV3 = false
+        _G.DarlingX_AutoV4 = false
+        checkLoopGating()
     end
 
     return Controller
@@ -5433,6 +5519,7 @@ local Notify = nil
 local introCompleted = false
 local uiOpened = false
 local suspendSave = false
+local ApplyWallpaperByIndex = nil
 
 local function triggerUIOpen()
     if introCompleted and uiReadyToOpen and not uiOpened then
@@ -6291,77 +6378,74 @@ local function BuildTabEntity(tabId, tabName, orderIndex)
     local btnStroke = Instance.new("UIStroke", dockBtn)
     btnStroke.Color = Color3.fromRGB(52, 50, 76)
     btnStroke.Thickness = 0.8
-    btnStroke.Transparency = 0.35
+    btnStroke.Transparency = 0.25
 
     local activePill = Instance.new("Frame", dockBtn)
-    activePill.Size = UDim2.fromOffset(3, 15)
-    activePill.Position = UDim2.new(0, 3, 0.5, -7.5)
+    activePill.Name = "ActivePill"
+    activePill.Size = UDim2.new(0, 3, 0, 14)
+    activePill.Position = UDim2.new(0, 3, 0.5, -7)
     activePill.BackgroundColor3 = CurrentAccent
     activePill.BackgroundTransparency = 1
+    activePill.BorderSizePixel = 0
     activePill.ZIndex = 17
     Instance.new("UICorner", activePill).CornerRadius = UDim.new(1, 0)
     RegisterThemeFill(activePill)
 
-    local iconImg = Instance.new("ImageLabel", dockBtn)
-    iconImg.Size = UDim2.fromOffset(15, 15)
-    iconImg.Position = UDim2.new(0, 9, 0.5, -7.5)
-    iconImg.BackgroundTransparency = 1
-    iconImg.ImageColor3 = Color3.fromRGB(200, 198, 226)
-    iconImg.ZIndex = 17
-    ApplyTabIcon(iconImg, tabId)
+    local tabIcon = Instance.new("ImageLabel", dockBtn)
+    tabIcon.Name = "TabIcon"
+    tabIcon.Size = UDim2.fromOffset(14, 14)
+    tabIcon.Position = UDim2.new(0, 10, 0.5, -7)
+    tabIcon.BackgroundTransparency = 1
+    tabIcon.ImageColor3 = Color3.fromRGB(200, 198, 226)
+    tabIcon.ScaleType = Enum.ScaleType.Fit
+    tabIcon.ZIndex = 17
+    ApplyTabIcon(tabIcon, tabId)
 
     local tabLabel = Instance.new("TextLabel", dockBtn)
+    tabLabel.Name = "TabLabel"
     tabLabel.Size = UDim2.new(1, -28, 1, 0)
-    tabLabel.Position = UDim2.fromOffset(27, 0)
+    tabLabel.Position = UDim2.new(0, 28, 0, 0)
     tabLabel.BackgroundTransparency = 1
     tabLabel.Text = tabName
     tabLabel.Font = Enum.Font.GothamBold
-    tabLabel.TextSize = 9.5
+    tabLabel.TextSize = 10
     tabLabel.TextColor3 = Color3.fromRGB(235, 234, 250)
     tabLabel.TextXAlignment = Enum.TextXAlignment.Left
     tabLabel.TextTruncate = Enum.TextTruncate.AtEnd
     tabLabel.ZIndex = 17
-    RegisterThemeText(tabLabel)
 
+    ConnectButton(dockBtn, function() SelectTabById(tabId) end)
     Pages[tabId] = page
-    DockButtons[tabId] = { btn = dockBtn, stroke = btnStroke, pill = activePill, icon = iconImg, label = tabLabel }
-
-    ConnectButton(dockBtn, function()
-        SelectTabById(tabId)
-    end)
-
+    DockButtons[tabId] = { btn = dockBtn, stroke = btnStroke, pill = activePill, icon = tabIcon, label = tabLabel }
     return page
 end
 
-for idx, tabMeta in ipairs(TABS_MANIFEST) do
-    TabOrderCounter = idx
-    BuildTabEntity(tabMeta.id, tabMeta.name, idx)
-end
-
-local function createTab(name, iconKey)
-    local key = iconKey or name
-    if Pages[key] then return Pages[key] end
+local function createTab(name)
     TabOrderCounter = TabOrderCounter + 1
-    return BuildTabEntity(key, name, TabOrderCounter)
+    return BuildTabEntity(name, name, TabOrderCounter)
 end
 
-local function createCard(parent, titleText, height)
+-- ============================================================
+-- CARD & WIDGET BUILDERS
+-- ============================================================
+local function createCard(parent, titleText, initialHeight)
     local card = Instance.new("Frame", parent)
-    card.Name = (titleText or "Card") .. "_Card"
-    card.Size = UDim2.new(1, 0, 0, height or 110)
+    card.Size = UDim2.new(1, 0, 0, initialHeight or 36)
     card.BackgroundColor3 = Color3.fromRGB(16, 16, 28)
-    card.BackgroundTransparency = 0.48
+    card.BackgroundTransparency = 0.42
+    card.ZIndex = 12
     card.ClipsDescendants = true
-    card.Active = false
-    card.ZIndex = 11
     Instance.new("UICorner", card).CornerRadius = UDim.new(0, 14)
     table.insert(GlassFrames, card)
 
-    local stroke = Instance.new("UIStroke", card)
-    stroke.Color = CurrentAccent
-    stroke.Thickness = 0.9
-    stroke.Transparency = 0.55
-    RegisterThemeStroke(stroke)
+    local cStroke = Instance.new("UIStroke", card)
+    cStroke.Thickness = 1
+    cStroke.Transparency = 0.45
+    RegisterThemeStroke(cStroke)
+
+    local list = Instance.new("UIListLayout", card)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Padding = UDim.new(0, 5)
 
     local pad = Instance.new("UIPadding", card)
     pad.PaddingTop = UDim.new(0, 8)
@@ -6369,501 +6453,526 @@ local function createCard(parent, titleText, height)
     pad.PaddingLeft = UDim.new(0, 10)
     pad.PaddingRight = UDim.new(0, 10)
 
-    local list = Instance.new("UIListLayout", card)
-    list.SortOrder = Enum.SortOrder.LayoutOrder
-    list.Padding = UDim.new(0, 5)
-    list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() UpdateCardGeometry(card) end)
+    local header = Instance.new("TextLabel", card)
+    header.LayoutOrder = 0
+    header.Size = UDim2.new(1, 0, 0, 16)
+    header.BackgroundTransparency = 1
+    header.Text = titleText
+    header.TextColor3 = CurrentAccent
+    header.Font = Enum.Font.GothamBold
+    header.TextSize = 11
+    header.TextXAlignment = Enum.TextXAlignment.Left
+    header.ZIndex = 13
+    RegisterThemeText(header)
 
-    local title = Instance.new("TextLabel", card)
-    title.Size = UDim2.new(1, 0, 0, 16)
-    title.BackgroundTransparency = 1
-    title.Text = titleText
-    title.Font = Enum.Font.GothamBlack
-    title.TextSize = 11
-    title.TextColor3 = CurrentAccent
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.ZIndex = 12
-    RegisterThemeText(title)
+    list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        UpdateCardGeometry(card)
+    end)
 
     UpdateCardGeometry(card)
     return card
 end
 
-local ToggleSetters = {}
-local SliderSetters = {}
-local DropdownSetters = {}
+local ConfigRegistry = {}
 
-local function createToggle(parent, text, default, callback, saveKey)
-    local row = Instance.new("Frame", parent)
+local function createToggle(card, text, default, callback, saveKey)
+    local row = Instance.new("Frame", card)
     row.Size = UDim2.new(1, 0, 0, 26)
     row.BackgroundTransparency = 1
-    row.Active = false
-    row.ZIndex = 12
+    row.ZIndex = 13
 
     local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(1, -50, 1, 0)
+    lbl.Size = UDim2.new(1, -46, 1, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = text
-    lbl.Font = Enum.Font.GothamBold
+    lbl.TextColor3 = Color3.fromRGB(220, 220, 240)
+    lbl.Font = Enum.Font.Gotham
     lbl.TextSize = 10.5
-    lbl.TextColor3 = Color3.fromRGB(232, 232, 245)
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 12
-    RegisterThemeText(lbl)
+    lbl.ZIndex = 14
 
     local toggle = Instance.new("TextButton", row)
-    toggle.Size = UDim2.fromOffset(40, 20)
-    toggle.Position = UDim2.new(1, -40, 0.5, -10)
-    toggle.BackgroundColor3 = Color3.fromRGB(30, 28, 42)
-    toggle.BackgroundTransparency = 0.25
+    toggle.Size = UDim2.fromOffset(36, 18)
+    toggle.Position = UDim2.new(1, -36, 0.5, -9)
+    toggle.BackgroundColor3 = default and CurrentAccent or Color3.fromRGB(30, 28, 42)
     toggle.Text = ""
     toggle.AutoButtonColor = false
-    toggle.Active = true
-    toggle.ZIndex = 13
+    toggle.ZIndex = 14
     Instance.new("UICorner", toggle).CornerRadius = UDim.new(1, 0)
-
-    local tStroke = Instance.new("UIStroke", toggle)
-    tStroke.Color = Color3.fromRGB(80, 75, 105)
-    tStroke.Thickness = 1
 
     local knob = Instance.new("Frame", toggle)
     knob.Size = UDim2.fromOffset(14, 14)
-    knob.Position = UDim2.new(0, 3, 0.5, -7)
+    knob.Position = default and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
     knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    knob.ZIndex = 14
+    knob.ZIndex = 15
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-    local state = (default == true)
-    local function applyState(val, skipCallback)
-        state = (val == true)
+    local state = default == true
+    SetActiveToggle(toggle, state)
+
+    local function setToggleState(newState, skipCallback)
+        state = (newState == true)
         SetActiveToggle(toggle, state)
-        TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad), {
-            Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+        TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quart), {
+            Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
         }):Play()
-        if not skipCallback and callback then
-            local ok, err = pcall(callback, state)
-            if not ok then warn("[M_M HUB] Toggle error (" .. tostring(text) .. "): " .. tostring(err)) end
-        end
-        if not skipCallback and TriggerAutoSave then TriggerAutoSave() end
+        if not skipCallback and callback then callback(state) end
+        if TriggerAutoSave and not skipCallback then TriggerAutoSave() end
     end
 
-    if state then applyState(true, true) end
-    if saveKey then ToggleSetters[saveKey] = applyState end
+    ConnectButton(toggle, function()
+        setToggleState(not state, false)
+    end)
 
-    ConnectButton(toggle, function() applyState(not state, false) end)
-    return row
+    if saveKey then
+        ConfigRegistry[saveKey] = {
+            kind = "toggle",
+            get = function() return state end,
+            set = function(v) setToggleState(v == true, false) end
+        }
+    end
+
+    UpdateCardGeometry(card)
+    return setToggleState
 end
 
-local function createSlider(parent, text, minVal, maxVal, defaultVal, callback, saveKey)
-    local row = Instance.new("Frame", parent)
-    row.Size = UDim2.new(1, 0, 0, 34)
-    row.BackgroundTransparency = 1
-    row.Active = false
-    row.ZIndex = 12
-
-    local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(0.68, 0, 0, 14)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 10
-    lbl.TextColor3 = Color3.fromRGB(225, 225, 240)
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 12
-    RegisterThemeText(lbl)
-
-    local valBox = Instance.new("TextBox", row)
-    valBox.Size = UDim2.new(0.30, 0, 0, 15)
-    valBox.Position = UDim2.new(0.70, 0, 0, -1)
-    valBox.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
-    valBox.BackgroundTransparency = 0.35
-    valBox.Text = tostring(defaultVal)
-    valBox.Font = Enum.Font.GothamBold
-    valBox.TextSize = 9.5
-    valBox.TextColor3 = CurrentAccent
-    valBox.ClearTextOnFocus = false
-    valBox.ZIndex = 13
-    Instance.new("UICorner", valBox).CornerRadius = UDim.new(0, 5)
-    RegisterThemeText(valBox)
-
-    local track = Instance.new("TextButton", row)
-    track.Size = UDim2.new(1, 0, 0, 8)
-    track.Position = UDim2.new(0, 0, 0, 20)
-    track.BackgroundColor3 = Color3.fromRGB(28, 28, 42)
-    track.BackgroundTransparency = 0.25
-    track.Text = ""
-    track.AutoButtonColor = false
-    track.Active = true
-    track.ZIndex = 13
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
-
-    local fill = Instance.new("Frame", track)
-    fill.Size = UDim2.new(0, 0, 1, 0)
-    fill.BackgroundColor3 = CurrentAccent
-    fill.ZIndex = 14
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-    RegisterThemeFill(fill)
-
-    local currentVal = tonumber(defaultVal) or minVal
-    local function setVal(v, skipCallback)
-        v = math.clamp(tonumber(v) or minVal, minVal, maxVal)
-        if maxVal - minVal >= 10 then v = math.floor(v + 0.5) else v = math.floor(v * 100 + 0.5) / 100 end
-        currentVal = v
-        local pct = math.clamp((v - minVal) / (maxVal - minVal), 0, 1)
-        fill.Size = UDim2.new(pct, 0, 1, 0)
-        valBox.Text = tostring(v)
-        if not skipCallback and callback then
-            local ok, err = pcall(callback, v)
-            if not ok then warn("[M_M HUB] Slider error (" .. tostring(text) .. "): " .. tostring(err)) end
-        end
-        if not skipCallback and TriggerAutoSave then TriggerAutoSave() end
-    end
-
-    setVal(currentVal, true)
-    if saveKey then SliderSetters[saveKey] = setVal end
-
-    local sliding = false
-    local function updateFromInput(input)
-        local relX = math.clamp((input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
-        setVal(minVal + relX * (maxVal - minVal), false)
-    end
-
-    trackConn(track.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sliding = true
-            updateFromInput(input)
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then sliding = false end
-            end)
-        end
-    end))
-    trackConn(UserInputService.InputChanged:Connect(function(input)
-        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            updateFromInput(input)
-        end
-    end))
-    trackConn(valBox.FocusLost:Connect(function() setVal(valBox.Text, false) end))
-    return row
-end
-
-local function createButton(parent, text, callback)
-    local btn = Instance.new("TextButton", parent)
+local function createButton(card, text, callback)
+    local btn = Instance.new("TextButton", card)
     btn.Size = UDim2.new(1, 0, 0, 26)
     btn.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
     btn.BackgroundTransparency = 0.35
     btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(240, 240, 255)
     btn.Font = Enum.Font.GothamBold
     btn.TextSize = 10.5
-    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
     btn.AutoButtonColor = false
-    btn.Active = true
-    btn.ZIndex = 13
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    btn.ZIndex = 14
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+
     local bStroke = Instance.new("UIStroke", btn)
-    bStroke.Color = CurrentAccent
     bStroke.Thickness = 0.9
     bStroke.Transparency = 0.45
     RegisterThemeStroke(bStroke)
+
     ConnectButton(btn, callback)
+    UpdateCardGeometry(card)
     return btn
 end
 
-local function createDropdown(parent, labelText, options, defaultVal, callback, saveKey)
-    local container = Instance.new("Frame", parent)
+local function createSlider(card, labelText, minVal, maxVal, defaultVal, callback, saveKey)
+    local container = Instance.new("Frame", card)
+    container.Size = UDim2.new(1, 0, 0, 36)
+    container.BackgroundTransparency = 1
+    container.ZIndex = 13
+
+    local topRow = Instance.new("Frame", container)
+    topRow.Size = UDim2.new(1, 0, 0, 15)
+    topRow.BackgroundTransparency = 1
+    topRow.ZIndex = 14
+
+    local lbl = Instance.new("TextLabel", topRow)
+    lbl.Size = UDim2.new(0.72, 0, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Color3.fromRGB(215, 215, 235)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 10
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 14
+
+    local valBox = Instance.new("TextBox", topRow)
+    valBox.Size = UDim2.new(0.28, 0, 1, 0)
+    valBox.Position = UDim2.new(0.72, 0, 0, 0)
+    valBox.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
+    valBox.BackgroundTransparency = 0.25
+    valBox.TextColor3 = CurrentAccent
+    valBox.Font = Enum.Font.GothamBold
+    valBox.TextSize = 10
+    valBox.ClearTextOnFocus = false
+    valBox.ZIndex = 15
+    Instance.new("UICorner", valBox).CornerRadius = UDim.new(0, 5)
+    RegisterThemeText(valBox)
+
+    local track = Instance.new("TextButton", container)
+    track.Size = UDim2.new(1, 0, 0, 12)
+    track.Position = UDim2.new(0, 0, 0, 20)
+    track.BackgroundColor3 = Color3.fromRGB(26, 26, 40)
+    track.BackgroundTransparency = 0.2
+    track.Text = ""
+    track.AutoButtonColor = false
+    track.ZIndex = 14
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+    local barBg = Instance.new("Frame", track)
+    barBg.Size = UDim2.new(1, 0, 0, 5)
+    barBg.Position = UDim2.new(0, 0, 0.5, -2.5)
+    barBg.BackgroundColor3 = Color3.fromRGB(26, 26, 40)
+    barBg.BorderSizePixel = 0
+    barBg.ZIndex = 14
+    Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+
+    local fill = Instance.new("Frame", barBg)
+    fill.Size = UDim2.new(0, 0, 1, 0)
+    fill.BackgroundColor3 = CurrentAccent
+    fill.BorderSizePixel = 0
+    fill.ZIndex = 15
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+    RegisterThemeFill(fill)
+
+    local knob = Instance.new("Frame", track)
+    knob.Size = UDim2.fromOffset(10, 10)
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.new(0, 0, 0.5, 0)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.ZIndex = 16
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local currentVal = tonumber(defaultVal) or minVal
+    local sliding = false
+
+    local function setSliderValue(v, skipCallback)
+        local num = tonumber(v)
+        if not num then num = currentVal end
+        currentVal = math.clamp(num, minVal, maxVal)
+        local pct = (currentVal - minVal) / math.max(maxVal - minVal, 0.0001)
+        fill.Size = UDim2.new(math.clamp(pct, 0, 1), 0, 1, 0)
+        knob.Position = UDim2.new(math.clamp(pct, 0, 1), 0, 0.5, 0)
+        if maxVal <= 2 then
+            valBox.Text = string.format("%.2f", currentVal)
+        else
+            valBox.Text = tostring(math.floor(currentVal + 0.5))
+        end
+        if not skipCallback and callback then callback(currentVal) end
+        if TriggerAutoSave and not skipCallback then TriggerAutoSave() end
+    end
+
+    local function updateFromInput(inputPos)
+        local absPos = track.AbsolutePosition.X
+        local absSize = math.max(track.AbsoluteSize.X, 1)
+        local pct = math.clamp((inputPos.X - absPos) / absSize, 0, 1)
+        local rawVal = minVal + (maxVal - minVal) * pct
+        if maxVal > 2 then
+            rawVal = math.floor(rawVal + 0.5)
+        else
+            rawVal = math.floor(rawVal * 100 + 0.5) / 100
+        end
+        setSliderValue(rawVal, false)
+    end
+
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = true
+            updateFromInput(input.Position)
+        end
+    end)
+
+    track.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = false
+        end
+    end)
+
+    trackConn(UserInputService.InputChanged:Connect(function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateFromInput(input.Position)
+        end
+    end))
+
+    trackConn(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = false
+        end
+    end))
+
+    valBox.FocusLost:Connect(function()
+        local parsed = tonumber(valBox.Text)
+        if parsed then
+            setSliderValue(parsed, false)
+        else
+            setSliderValue(currentVal, true)
+        end
+    end)
+
+    setSliderValue(currentVal, true)
+
+    if saveKey then
+        ConfigRegistry[saveKey] = {
+            kind = "slider",
+            get = function() return currentVal end,
+            set = function(v) setSliderValue(v, false) end
+        }
+    end
+
+    UpdateCardGeometry(card)
+    return setSliderValue
+end
+
+local function createDropdown(card, labelText, options, defaultOption, callback, saveKey)
+    local container = Instance.new("Frame", card)
     container.Size = UDim2.new(1, 0, 0, 28)
     container.BackgroundTransparency = 1
-    container.ClipsDescendants = true
-    container.ZIndex = 20
+    container.ZIndex = 13
 
-    local dropBtn = Instance.new("TextButton", container)
-    dropBtn.Size = UDim2.new(1, 0, 0, 26)
-    dropBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
-    dropBtn.BackgroundTransparency = 0.35
-    dropBtn.Text = labelText .. ": " .. tostring(defaultVal) .. "  v"
-    dropBtn.Font = Enum.Font.GothamBold
-    dropBtn.TextSize = 10
-    dropBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    dropBtn.AutoButtonColor = false
-    dropBtn.Active = true
-    dropBtn.ZIndex = 21
-    Instance.new("UICorner", dropBtn).CornerRadius = UDim.new(0, 8)
-    local dStroke = Instance.new("UIStroke", dropBtn)
-    dStroke.Color = CurrentAccent
+    local lbl = Instance.new("TextLabel", container)
+    lbl.Size = UDim2.new(0.45, 0, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Color3.fromRGB(215, 215, 235)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 10
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 14
+
+    local cycleBtn = Instance.new("TextButton", container)
+    cycleBtn.Size = UDim2.new(0.55, 0, 1, 0)
+    cycleBtn.Position = UDim2.new(0.45, 0, 0, 0)
+    cycleBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
+    cycleBtn.BackgroundTransparency = 0.25
+    cycleBtn.TextColor3 = CurrentAccent
+    cycleBtn.Font = Enum.Font.GothamBold
+    cycleBtn.TextSize = 10
+    cycleBtn.TextTruncate = Enum.TextTruncate.AtEnd
+    cycleBtn.AutoButtonColor = false
+    cycleBtn.ZIndex = 14
+    Instance.new("UICorner", cycleBtn).CornerRadius = UDim.new(0, 8)
+    RegisterThemeText(cycleBtn)
+
+    local dStroke = Instance.new("UIStroke", cycleBtn)
     dStroke.Thickness = 0.9
     dStroke.Transparency = 0.45
     RegisterThemeStroke(dStroke)
 
-    local listFrame = Instance.new("Frame", container)
-    listFrame.Size = UDim2.new(1, 0, 0, #options * 22)
-    listFrame.Position = UDim2.fromOffset(0, 28)
-    listFrame.BackgroundColor3 = Color3.fromRGB(16, 16, 28)
-    listFrame.BackgroundTransparency = 0.15
-    listFrame.ZIndex = 22
-    Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 8)
+    local currentOpts = {}
+    for i, v in ipairs(options or {}) do currentOpts[i] = tostring(v) end
+    if #currentOpts == 0 then currentOpts = { "Default" } end
 
-    local lLayout = Instance.new("UIListLayout", listFrame)
-    lLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local open = false
-    local selected = defaultVal
-
-    local function setOpen(state)
-        open = state
-        container.Size = UDim2.new(1, 0, 0, open and (28 + #options * 22 + 4) or 28)
-        if container.Parent and container.Parent:IsA("Frame") then
-            UpdateCardGeometry(container.Parent)
-        end
+    local idx = 1
+    for i, v in ipairs(currentOpts) do
+        if v == tostring(defaultOption) then idx = i break end
     end
 
-    local function setSelected(opt, skipCallback)
-        selected = opt
-        dropBtn.Text = labelText .. ": " .. tostring(opt) .. "  v"
-        if not skipCallback and callback then
-            local ok, err = pcall(callback, opt)
-            if not ok then warn("[M_M HUB] Dropdown error (" .. tostring(labelText) .. "): " .. tostring(err)) end
-        end
-        if not skipCallback and TriggerAutoSave then TriggerAutoSave() end
+    local function selectIndex(newIdx, skipCallback)
+        if #currentOpts == 0 then return end
+        idx = ((newIdx - 1) % #currentOpts) + 1
+        local val = currentOpts[idx]
+        cycleBtn.Text = val
+        if not skipCallback and callback then callback(val) end
+        if TriggerAutoSave and not skipCallback then TriggerAutoSave() end
     end
 
-    if saveKey then DropdownSetters[saveKey] = setSelected end
+    ConnectButton(cycleBtn, function()
+        selectIndex(idx + 1, false)
+    end)
 
-    for _, opt in ipairs(options) do
-        local item = Instance.new("TextButton", listFrame)
-        item.Size = UDim2.new(1, 0, 0, 22)
-        item.BackgroundTransparency = 1
-        item.Text = tostring(opt)
-        item.Font = Enum.Font.Gotham
-        item.TextSize = 10
-        item.TextColor3 = Color3.fromRGB(220, 220, 240)
-        item.ZIndex = 23
-        ConnectButton(item, function()
-            setSelected(opt, false)
-            setOpen(false)
-        end)
+    selectIndex(idx, true)
+
+    if saveKey then
+        ConfigRegistry[saveKey] = {
+            kind = "dropdown",
+            get = function() return currentOpts[idx] end,
+            set = function(v)
+                for i, opt in ipairs(currentOpts) do
+                    if opt == tostring(v) then
+                        selectIndex(i, false)
+                        return
+                    end
+                end
+            end
+        }
     end
 
-    ConnectButton(dropBtn, function() setOpen(not open) end)
-    return container
-end
-
-local function createTextInput(parent, placeholderText, defaultText, onChanged)
-    local box = Instance.new("TextBox", parent)
-    box.Size = UDim2.new(1, 0, 0, 26)
-    box.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
-    box.BackgroundTransparency = 0.35
-    box.PlaceholderText = placeholderText or ""
-    box.Text = tostring(defaultText or "")
-    box.Font = Enum.Font.GothamBold
-    box.TextSize = 10
-    box.TextColor3 = Color3.fromRGB(255, 255, 255)
-    box.ClearTextOnFocus = false
-    box.ZIndex = 13
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
-    local tStroke = Instance.new("UIStroke", box)
-    tStroke.Color = CurrentAccent
-    tStroke.Thickness = 0.85
-    tStroke.Transparency = 0.5
-    RegisterThemeStroke(tStroke)
-
-    trackConn(box.FocusLost:Connect(function()
-        if onChanged then
-            pcall(onChanged, box.Text)
+    UpdateCardGeometry(card)
+    return {
+        set = function(v, skipCb)
+            for i, opt in ipairs(currentOpts) do
+                if opt == tostring(v) then
+                    selectIndex(i, skipCb == true)
+                    return
+                end
+            end
+        end,
+        get = function() return currentOpts[idx] end,
+        setOptions = function(newList, keepValue)
+            currentOpts = {}
+            for i, v in ipairs(newList or {}) do currentOpts[i] = tostring(v) end
+            if #currentOpts == 0 then currentOpts = { "None" } end
+            local found = 1
+            if keepValue then
+                for i, v in ipairs(currentOpts) do
+                    if v == tostring(keepValue) then found = i break end
+                end
+            end
+            selectIndex(found, true)
         end
-    end))
-    return box
+    }
 end
 
 -- ============================================================
--- BUILD ALL 10 TABS
+-- BUILD ALL TABS
 -- ============================================================
-local HomePage = createTab("Home", "Home")
-local AimbotPage = createTab("Aimbot", "Aimbot")
-local PvPPage = createTab("PvP", "PvP")
-local MacroPage = createTab("Macro", "Macro")
-local SoruPage = createTab("Soru", "Soru")
-local EspPage = createTab("Esp", "Esp")
-local WidgetsPage = createTab("Widgets", "Widgets")
-local ConfigPage = createTab("Config", "Config")
-local AutoSavePage = createTab("AutoSave", "AutoSave")
-local ThemesPage = createTab("Themes", "Themes")
+local HomePage = createTab("Home")
+local AimbotPage = createTab("Aimbot")
+local PvPPage = createTab("PvP")
+local MacroPage = createTab("Macro")
+local SoruPage = createTab("Soru")
+local EspPage = createTab("Esp")
+local WidgetsPage = createTab("Widgets")
+local ConfigPage = createTab("Config")
+local AutoSavePage = createTab("AutoSave")
+local ThemesPage = createTab("Themes")
 
--- 1. HOME TAB
+-- ============================================================
+-- HOME TAB
+-- ============================================================
 do
-    local profileCard = createCard(HomePage, "Player & Server Profile", 145)
-    local pRow = Instance.new("Frame", profileCard)
-    pRow.Size = UDim2.new(1, 0, 0, 44)
-    pRow.BackgroundTransparency = 1
-    pRow.ZIndex = 12
+    local profileCard = createCard(HomePage, "Player & Session Overview", 112)
+    local infoRow = Instance.new("Frame", profileCard)
+    infoRow.Size = UDim2.new(1, 0, 0, 56)
+    infoRow.BackgroundTransparency = 1
+    infoRow.ZIndex = 13
 
-    local avatar = Instance.new("ImageLabel", pRow)
-    avatar.Size = UDim2.fromOffset(40, 40)
-    avatar.Position = UDim2.fromOffset(0, 2)
+    local avatar = Instance.new("ImageLabel", infoRow)
+    avatar.Size = UDim2.fromOffset(46, 46)
+    avatar.Position = UDim2.new(0, 0, 0.5, -23)
     avatar.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
-    avatar.Image = GetLogoAsset()
-    avatar.ZIndex = 13
-    Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
+    avatar.ZIndex = 14
+    Instance.new("UICorner", avatar).CornerRadius = UDim.new(0, 12)
     local avStroke = Instance.new("UIStroke", avatar)
-    avStroke.Thickness = 1.2
+    avStroke.Thickness = 1.1
     RegisterThemeStroke(avStroke)
 
     if lp then
-        task.spawn(function()
-            local ok, thumb = pcall(function()
-                return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-            end)
-            if ok and thumb and avatar and avatar.Parent then
-                avatar.Image = thumb
-            end
-        end)
-    end
-
-    local pName = Instance.new("TextLabel", pRow)
-    pName.Position = UDim2.fromOffset(48, 3)
-    pName.Size = UDim2.new(1, -50, 0, 16)
-    pName.BackgroundTransparency = 1
-    pName.Text = (lp and (lp.DisplayName .. " (@" .. lp.Name .. ")") or "Player")
-    pName.Font = Enum.Font.GothamBold
-    pName.TextSize = 11
-    pName.TextColor3 = Color3.fromRGB(255, 255, 255)
-    pName.TextXAlignment = Enum.TextXAlignment.Left
-    pName.ZIndex = 13
-
-    local pMeta = Instance.new("TextLabel", pRow)
-    pMeta.Position = UDim2.fromOffset(48, 20)
-    pMeta.Size = UDim2.new(1, -50, 0, 14)
-    pMeta.BackgroundTransparency = 1
-    pMeta.Text = "UserId: " .. tostring(lp and lp.UserId or 0) .. "  •  Players: " .. tostring(#Players:GetPlayers())
-    pMeta.Font = Enum.Font.Gotham
-    pMeta.TextSize = 9.5
-    pMeta.TextColor3 = Color3.fromRGB(185, 185, 210)
-    pMeta.TextXAlignment = Enum.TextXAlignment.Left
-    pMeta.ZIndex = 13
-
-    local statsGrid = Instance.new("Frame", profileCard)
-    statsGrid.Size = UDim2.new(1, 0, 0, 44)
-    statsGrid.BackgroundTransparency = 1
-    statsGrid.ZIndex = 12
-
-    local gridLayout = Instance.new("UIGridLayout", statsGrid)
-    gridLayout.CellSize = UDim2.new(0.49, 0, 0, 20)
-    gridLayout.CellPadding = UDim2.fromOffset(4, 4)
-    gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local function makeStatPill(labelTxt)
-        local pill = Instance.new("Frame", statsGrid)
-        pill.BackgroundColor3 = Color3.fromRGB(22, 22, 36)
-        pill.BackgroundTransparency = 0.35
-        pill.ZIndex = 13
-        Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 6)
-        local lbl = Instance.new("TextLabel", pill)
-        lbl.Size = UDim2.new(1, -8, 1, 0)
-        lbl.Position = UDim2.fromOffset(4, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = labelTxt
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 9
-        lbl.TextColor3 = Color3.fromRGB(220, 220, 240)
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.TextTruncate = Enum.TextTruncate.AtEnd
-        lbl.ZIndex = 14
-        return lbl
-    end
-
-    local lvlPill = makeStatPill("Level: --")
-    local beliPill = makeStatPill("Beli: --")
-    local fragPill = makeStatPill("Frags: --")
-    local bountyPill = makeStatPill("Bounty: --")
-
-    local lastStatsTick = 0
-    trackConn(RunService.Heartbeat:Connect(function()
-        if not IsScriptRunning or not Main.Visible then return end
-        local now = os.clock()
-        if now - lastStatsTick < 1.0 then return end
-        lastStatsTick = now
-        pMeta.Text = "UserId: " .. tostring(lp and lp.UserId or 0) .. "  •  Players: " .. tostring(#Players:GetPlayers())
         pcall(function()
-            local data = lp and lp:FindFirstChild("Data")
-            if data then
-                local lvl = data:FindFirstChild("Level")
-                local beli = data:FindFirstChild("Beli")
-                local frags = data:FindFirstChild("Fragments")
-                if lvl then lvlPill.Text = "Level: " .. tostring(lvl.Value) end
-                if beli then beliPill.Text = "Beli: " .. FormatNumber(beli.Value) end
-                if frags then fragPill.Text = "Frags: " .. FormatNumber(frags.Value) end
-            end
-            local ls = lp and lp:FindFirstChild("leaderstats")
-            if ls then
-                local b = ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty")
-                if b then bountyPill.Text = "Bounty: " .. FormatNumber(b.Value) end
-            end
+            avatar.Image = Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
         end)
-    end))
+    end
 
-    createButton(profileCard, "Rejoin Current Server", function()
-        RejoinServer()
+    local nameLbl = Instance.new("TextLabel", infoRow)
+    nameLbl.Size = UDim2.new(1, -56, 0, 18)
+    nameLbl.Position = UDim2.new(0, 56, 0, 3)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Text = (lp and (lp.DisplayName .. " (@" .. lp.Name .. ")")) or "Player"
+    nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextSize = 11.5
+    nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nameLbl.ZIndex = 14
+
+    local statsLbl = Instance.new("TextLabel", infoRow)
+    statsLbl.Size = UDim2.new(1, -56, 0, 28)
+    statsLbl.Position = UDim2.new(0, 56, 0, 22)
+    statsLbl.BackgroundTransparency = 1
+    statsLbl.Text = "Loading player stats..."
+    statsLbl.TextColor3 = Color3.fromRGB(185, 185, 215)
+    statsLbl.Font = Enum.Font.Gotham
+    statsLbl.TextSize = 9.5
+    statsLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statsLbl.TextWrapped = true
+    statsLbl.ZIndex = 14
+
+    task.spawn(function()
+        while IsScriptRunning do
+            if lp then
+                pcall(function()
+                    local data = lp:FindFirstChild("Data")
+                    local lvl = data and data:FindFirstChild("Level") and tostring(data.Level.Value) or "?"
+                    local beli = data and data:FindFirstChild("Beli") and FormatNumber(data.Beli.Value) or "?"
+                    local frags = data and data:FindFirstChild("Fragments") and FormatNumber(data.Fragments.Value) or "?"
+                    local ls = lp:FindFirstChild("leaderstats")
+                    local bountyObj = ls and (ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty"))
+                    local bounty = bountyObj and FormatNumber(bountyObj.Value) or "?"
+                    local pCount = #Players:GetPlayers()
+                    statsLbl.Text = string.format("Lv.%s  •  Beli: %s  •  Frags: %s\nBounty: %s  •  Server: %d/%d", lvl, beli, frags, bounty, pCount, Players.MaxPlayers)
+                end)
+            end
+            task.wait(2.5)
+        end
     end)
 
-    local quickCard = createCard(HomePage, "Quick Controls", 112)
-    createToggle(quickCard, "FPS & Ping Counter", false, function(v)
-        SetFPSPingVisible(v)
-    end, "showFps")
-    createButton(quickCard, "Minimize UI to Floating Dock", minimizeUI)
+    local quickCard = createCard(HomePage, "Quick Actions & Hub Info", 120)
+    createButton(quickCard, "Rejoin Current Server", RejoinServer)
+    createButton(quickCard, "Open PvP Combat Tab", function() SelectTabById("PvP") end)
+    createButton(quickCard, "Open Smart Macro Tab", function() SelectTabById("Macro") end)
 end
 
--- 2. AIMBOT TAB
+-- ============================================================
+-- AIMBOT TAB
+-- ============================================================
 do
-    local targetCard = createCard(AimbotPage, "Aimbot & Targeting", 215)
-    createToggle(targetCard, "Player Aimbot", false, function(v)
+    local targetCard = createCard(AimbotPage, "Aimbot & Target Selection", 240)
+    createToggle(targetCard, "Player Aimbot (Silent Aim)", false, function(v)
         if v then PlayerAimbotModule.enable() else PlayerAimbotModule.disable() end
-    end, "playerAim")
-    createToggle(targetCard, "NPC Aimbot", false, function(v)
+        Notify("Aimbot", v and "Player Aimbot enabled" or "Player Aimbot disabled")
+    end, "aim_player")
+
+    createToggle(targetCard, "NPC Aimbot (Silent Aim)", false, function(v)
         if v then NPCAimbotModule.enable() else NPCAimbotModule.disable() end
-    end, "npcAim")
+        Notify("Aimbot", v and "NPC Aimbot enabled" or "NPC Aimbot disabled")
+    end, "aim_npc")
+
     createToggle(targetCard, "Team Check", false, function(v)
         PlayerAimbotModule.setTeamCheck(v)
-    end, "teamCheck")
+    end, "aim_teamcheck")
+
+    createDropdown(targetCard, "Target Part", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(v)
+        PlayerAimbotModule.setHitbox(v)
+    end, "aim_hitbox")
+
     createDropdown(targetCard, "Aim Mode", { "360", "180", "FOV" }, "360", function(v)
         PlayerAimbotModule.setAimMode(v)
-    end, "aimMode")
+    end, "aim_mode")
+
     createDropdown(targetCard, "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v)
         PlayerAimbotModule.setPriority(v)
-    end, "aimPriority")
-    createDropdown(targetCard, "Hitbox", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(v)
-        PlayerAimbotModule.setHitbox(v)
-    end, "aimHitbox")
-    createSlider(targetCard, "Aim Max Range", 50, 2500, 1000, function(v)
-        PlayerAimbotModule.setMaxRange(v)
-    end, "aimRange")
+    end, "aim_priority")
 
-    local fovCard = createCard(AimbotPage, "FOV Circle & Tracers", 145)
+    local predCard = createCard(AimbotPage, "Prediction & Range", 125)
+    createToggle(predCard, "Velocity Prediction", true, function(v)
+        PlayerAimbotModule.setPrediction(v, nil)
+    end, "aim_pred")
+
+    createSlider(predCard, "Prediction Scale", 0, 0.5, 0.12, function(v)
+        PlayerAimbotModule.setPrediction(nil, v)
+    end, "aim_pred_amt")
+
+    createSlider(predCard, "Max Range (Studs)", 50, 2500, 1000, function(v)
+        PlayerAimbotModule.setMaxRange(v)
+        NPCAimbotModule.setMaxRange(v)
+    end, "aim_range")
+
+    local fovCard = createCard(AimbotPage, "FOV Circle & Tracers", 150)
     createToggle(fovCard, "Show FOV Circle", false, function(v)
         if v then FOVModule.enable() else FOVModule.disable() end
-    end, "fovVisible")
+    end, "fov_vis")
+
     createSlider(fovCard, "FOV Radius", 20, 600, 100, function(v)
         FOVModule.setRadius(v)
-    end, "fovRadius")
-    createDropdown(fovCard, "FOV Origin", { "Center", "Mouse" }, "Center", function(v)
-        FOVModule.setMode(v)
-    end, "fovMode")
-    createToggle(fovCard, "Aim Target Tracers", false, function(v)
-        if v then TracersModule.enable() else TracersModule.disable() end
-    end, "tracersVisible")
+    end, "fov_rad")
 
-    local blCard = createCard(AimbotPage, "Skill Key Blacklist", 155)
-    createToggle(blCard, "Blacklist Melee Z", false, function(v) BlacklistModule.set("Melee", "Z", v) end)
-    createToggle(blCard, "Blacklist Melee X", false, function(v) BlacklistModule.set("Melee", "X", v) end)
-    createToggle(blCard, "Blacklist Sword Z", false, function(v) BlacklistModule.set("Sword", "Z", v) end)
-    createToggle(blCard, "Blacklist Fruit V", false, function(v) BlacklistModule.set("Fruit", "V", v) end)
-    createButton(blCard, "Reset All Skill Blacklists", function()
+    createDropdown(fovCard, "FOV Anchor", { "Center", "Mouse" }, "Center", function(v)
+        FOVModule.setMode(v)
+    end, "fov_mode")
+
+    createToggle(fovCard, "Target Tracers", false, function(v)
+        if v then TracersModule.enable() else TracersModule.disable() end
+    end, "tracers_vis")
+
+    local blCard = createCard(AimbotPage, "Skill Key Blacklist", 145)
+    createToggle(blCard, "Ignore Fruit V", false, function(v) BlacklistModule.set("Fruit", "V", v) end, "bl_fruit_v")
+    createToggle(blCard, "Ignore Fruit F", false, function(v) BlacklistModule.set("Fruit", "F", v) end, "bl_fruit_f")
+    createToggle(blCard, "Ignore Sword X", false, function(v) BlacklistModule.set("Sword", "X", v) end, "bl_sword_x")
+    createButton(blCard, "Reset Skill Blacklist", function()
         BlacklistModule.reset()
-        Notify("Aimbot", "Skill key blacklist cleared.")
+        Notify("Blacklist", "All skill keys unblocked.")
     end)
 end
 
--- 3. PVP TAB
+-- ============================================================
+-- PVP TAB
+-- ============================================================
 do
-    local atkCard = createCard(PvPPage, "Fast Attack & Gun M1", 155)
-    createToggle(atkCard, "Fast Attack (Melee / Sword)", false, function(v)
+    local atkCard = createCard(PvPPage, "Fast Attack & Gun M1", 190)
+    createToggle(atkCard, "Fast Attack (Auto Hit)", false, function(v)
         if v then
             FastAttackEngine.enable()
             FastAttackModule.enable()
@@ -6871,85 +6980,64 @@ do
             FastAttackEngine.disable()
             FastAttackModule.disable()
         end
-    end, "fastAttack")
-    createSlider(atkCard, "Fast Attack Range", 20, 180, 85, function(v)
+        Notify("Fast Attack", v and "Fast Attack enabled" or "Fast Attack disabled")
+    end, "pvp_fastattack")
+
+    createSlider(atkCard, "Attack Range", 15, 160, 65, function(v)
         FastAttackEngine.Range = v
         FastAttackModule.Distance = v
-    end, "fastAttackRange")
-    createToggle(atkCard, "Dragon Gun M1 (Key G)", false, function(v)
-        DragonGunModule.SetEnabled(v)
-        DragonGunModule.SetKeybindEnabled(v)
-    end, "dragonGunM1")
-    createSlider(atkCard, "Dragon Gun Shots / Frame", 1, 15, 3, function(v)
-        _G.G_ShotsPerFrame = v
-    end)
+    end, "pvp_attack_range")
 
-    local hakiCard = createCard(PvPPage, "Auto Buso, Ken, V3 & V4", 165)
+    createToggle(atkCard, "Dragon Gun Auto-M1", false, function(v)
+        DragonGunModule.SetEnabled(v)
+    end, "pvp_dragon_m1")
+
+    createToggle(atkCard, "Dragon Gun Keybind [G]", false, function(v)
+        DragonGunModule.SetKeybindEnabled(v)
+    end, "pvp_dragon_key")
+
+    createSlider(atkCard, "Shots Per Frame", 1, 10, 3, function(v)
+        _G.G_ShotsPerFrame = v
+    end, "pvp_shots_frame")
+
+    local hakiCard = createCard(PvPPage, "Haki & Race Abilities", 170)
     createToggle(hakiCard, "Auto Buso Haki", false, function(v)
         HakiController.SetAutoBuso(v)
-    end, "autoBuso")
+    end, "haki_buso")
+
     createToggle(hakiCard, "Auto Ken (Observation)", false, function(v)
         HakiController.SetAutoKen(v)
-    end, "autoKen")
+    end, "haki_ken")
+
     createToggle(hakiCard, "Auto Race V3", false, function(v)
         HakiController.SetAutoV3(v)
-    end, "autoV3")
+    end, "haki_v3")
+
     createToggle(hakiCard, "Auto Race V4", false, function(v)
         HakiController.SetAutoV4(v)
-    end, "autoV4")
-    createButton(hakiCard, "Debug Haki/Race State", function()
-        HakiController.DebugState()
-        Notify("HakiController", "Printed character attributes & state children to console.", 2.5, true)
-    end)
+    end, "haki_v4")
 
-    local moveCard = createCard(PvPPage, "Mobility & Movement", 295)
-    createToggle(moveCard, "Custom WalkSpeed", false, function(v)
-        MovementEngine.SetWalkSpeed(v, MovementEngine.WalkSpeedValue)
-    end, "walkSpeedEnabled")
-    createSlider(moveCard, "WalkSpeed Value", 16, 350, 150, function(v)
-        MovementEngine.SetWalkSpeedValue(v)
-    end, "walkSpeedVal")
-    createToggle(moveCard, "Dash Length Boost", false, function(v)
-        MovementEngine.SetDashLength(v, MovementEngine.DashLengthValue)
-    end, "dashEnabled")
-    createSlider(moveCard, "Dash Length", 1, 120, 30, function(v)
-        MovementEngine.SetDashDistance(v)
-    end, "dashVal")
-    createToggle(moveCard, "Infinite Jump", false, function(v)
-        MovementEngine.SetInfiniteJump(v)
-    end, "infJump")
-    createToggle(moveCard, "Noclip", false, function(v)
-        MovementEngine.SetNoclip(v)
-    end, "noclip")
-    createToggle(moveCard, "Walk On Water", false, function(v)
-        MovementEngine.SetWalkOnWater(v)
-    end, "walkWater")
-    createToggle(moveCard, "Anti Lava", false, function(v)
-        MovementEngine.SetAntiLava(v)
-    end, "antiLava")
-    createToggle(moveCard, "Fly Mode", false, function(v)
-        MovementEngine.SetFly(v, MovementEngine.FlySpeed)
-    end)
-    createSlider(moveCard, "Fly Speed", 20, 250, 70, function(v)
-        MovementEngine.SetFlySpeed(v)
-    end)
-    createButton(moveCard, "Trigger Super Jump Now", function()
-        MovementEngine.DoSuperJump()
+    createButton(hakiCard, "Debug Character Haki/Race State", function()
+        HakiController.DebugState()
+        Notify("Haki Debug", "Printed character attributes & children to console.")
     end)
 end
 
--- 4. MACRO TAB
+-- ============================================================
+-- SMART MACRO TAB (10 BLOCKS + HOLD + DELAY + JUMP)
+-- ============================================================
 do
-    local ctrlCard = createCard(MacroPage, "Smart Macro Controller", 170)
+    local ctrlCard = createCard(MacroPage, "Smart Macro Controller", 210)
+
     local statusLbl = Instance.new("TextLabel", ctrlCard)
     statusLbl.Size = UDim2.new(1, 0, 0, 16)
     statusLbl.BackgroundTransparency = 1
     statusLbl.Text = "Status: Idle"
+    statusLbl.TextColor3 = CurrentAccent
     statusLbl.Font = Enum.Font.GothamBold
     statusLbl.TextSize = 10
-    statusLbl.TextColor3 = CurrentAccent
     statusLbl.TextXAlignment = Enum.TextXAlignment.Left
-    statusLbl.ZIndex = 12
+    statusLbl.ZIndex = 14
     RegisterThemeText(statusLbl)
 
     MacroEngine.setStatusCallback(function(st)
@@ -6958,478 +7046,445 @@ do
         end
     end)
 
-    createToggle(ctrlCard, "Enable Macro (Key F)", false, function(v)
+    createToggle(ctrlCard, "Enable Macro Trigger", false, function(v)
         MacroEngine.toggle(v)
-    end)
-    createToggle(ctrlCard, "Loop Combo Sequence", false, function(v)
-        MacroEngine.Loop = (v == true)
-        MacroEngine.LoopMode = MacroEngine.Loop
-    end)
+    end, "macro_enabled")
+
+    createToggle(ctrlCard, "Loop Sequence", false, function(v)
+        MacroEngine.Loop = v
+        MacroEngine.LoopMode = v
+    end, "macro_loop")
+
     createToggle(ctrlCard, "Show Floating Macro Button", false, function(v)
         MacroEngine.ensureMobileButton(v)
-    end)
-    createButton(ctrlCard, "Run / Stop Combo Now", function()
-        MacroEngine.executeCombo()
+    end, "macro_mobile_btn")
+
+    createDropdown(ctrlCard, "Trigger Key", { "F", "R", "T", "G", "H", "V" }, "F", function(v)
+        local kc = Enum.KeyCode[tostring(v)]
+        if kc then MacroEngine.TriggerKey = kc end
+    end, "macro_key")
+
+    createButton(ctrlCard, "Run / Stop Macro Now", function()
+        if MacroEngine.Running then
+            MacroEngine.stopMacro()
+        else
+            MacroEngine.startMacro()
+        end
     end)
 
-    for idx = 1, 5 do
-        local blkCard = createCard(MacroPage, "Combo Block #" .. idx, 165)
-        local block = MacroEngine.Blocks[idx]
-        createToggle(blkCard, "Block " .. idx .. " Active", block.Enabled, function(v)
-            MacroEngine.setSlot(idx, nil, nil, v)
-        end)
-        createDropdown(blkCard, "Weapon", { "Melee", "Sword", "Fruit", "Gun", "None" }, block.Weapon, function(v)
-            MacroEngine.setSlot(idx, v, nil, nil)
-        end)
-        createDropdown(blkCard, "Skill", { "Z", "X", "C", "V", "F", "Jump", "None" }, block.Skill, function(v)
-            MacroEngine.setSlot(idx, nil, v, nil)
-        end)
-        createSlider(blkCard, "Delay After (s)", 0, 2, block.Delay, function(v)
-            MacroEngine.setSlot(idx, nil, nil, nil, nil, nil, nil, v)
-        end)
-        createSlider(blkCard, "Post Jumps", 0, 5, block.Jumps, function(v)
-            MacroEngine.setSlot(idx, nil, nil, nil, nil, nil, v, nil)
-        end)
+    for bIdx = 1, MacroEngine.MaxBlocks do
+        local blk = MacroEngine.Blocks[bIdx]
+        local bCard = createCard(MacroPage, string.format("Macro Block #%d", bIdx), 175)
+
+        createToggle(bCard, "Block Enabled", blk.Enabled, function(v)
+            MacroEngine.setSlot(bIdx, nil, nil, v, nil, nil, nil, nil)
+        end, "macro_b" .. bIdx .. "_en")
+
+        createDropdown(bCard, "Weapon", { "Melee", "Sword", "Fruit", "Gun", "None" }, blk.Weapon, function(v)
+            MacroEngine.setSlot(bIdx, v, nil, nil, nil, nil, nil, nil)
+        end, "macro_b" .. bIdx .. "_wpn")
+
+        createDropdown(bCard, "Skill / Action", { "Z", "X", "C", "V", "F", "Jump", "None" }, blk.Skill, function(v)
+            MacroEngine.setSlot(bIdx, nil, v, nil, nil, nil, nil, nil)
+        end, "macro_b" .. bIdx .. "_skl")
+
+        createDropdown(bCard, "Press Mode", { "Tap", "Hold" }, blk.Mode, function(v)
+            MacroEngine.setSlot(bIdx, nil, nil, nil, v, nil, nil, nil)
+        end, "macro_b" .. bIdx .. "_mode")
+
+        createSlider(bCard, "Hold Time (s)", 0.05, 2.5, blk.Hold, function(v)
+            MacroEngine.setSlot(bIdx, nil, nil, nil, nil, v, nil, nil)
+        end, "macro_b" .. bIdx .. "_hold")
+
+        createSlider(bCard, "Post Jumps", 0, 5, blk.Jumps, function(v)
+            MacroEngine.setSlot(bIdx, nil, nil, nil, nil, nil, v, nil)
+        end, "macro_b" .. bIdx .. "_jmp")
+
+        createSlider(bCard, "Delay After (s)", 0, 2.5, blk.Delay, function(v)
+            MacroEngine.setSlot(bIdx, nil, nil, nil, nil, nil, nil, v)
+        end, "macro_b" .. bIdx .. "_dly")
     end
 end
 
--- 5. SORU TAB
+-- ============================================================
+-- SORU / FLASHSTEP TAB
+-- ============================================================
 do
-    local soruCard = createCard(SoruPage, "Flashstep / Soru Combo", 225)
-    createToggle(soruCard, "Infinite Soru (No Cooldown)", false, function(v)
+    local soruCard = createCard(SoruPage, "Soru & Flashstep Controls", 190)
+    createToggle(soruCard, "Infinite Flashstep Cooldown", false, function(v)
         SoruController.setInfinite(v)
-    end)
-    createToggle(soruCard, "Soru Aimbot Redirect", false, function(v)
+    end, "soru_inf")
+
+    createToggle(soruCard, "Flashstep Target Aimbot", false, function(v)
         SoruController.setAimbot(v)
-    end)
-    createToggle(soruCard, "Auto Skill On Soru (Or Key R)", false, function(v)
+    end, "soru_aim")
+
+    createDropdown(soruCard, "Target Mode", { "Nearest Player", "Selected Player" }, "Nearest Player", function(v)
+        SoruController.TargetMode = v
+    end, "soru_mode")
+
+    createToggle(soruCard, "Auto Skill After Flashstep / [R]", false, function(v)
         SoruController.setSkillCombo(v)
-    end)
-    createDropdown(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, SoruController.SkillWeapon, function(v)
+    end, "soru_combo")
+
+    createDropdown(soruCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(v)
         SoruController.SkillWeapon = v
-    end)
-    createDropdown(soruCard, "Combo Key", { "Z", "X", "C", "V", "F" }, SoruController.SkillKey, function(v)
+    end, "soru_wpn")
+
+    createDropdown(soruCard, "Combo Key", { "Z", "X", "C", "V", "F" }, "Z", function(v)
         SoruController.SkillKey = v
-    end)
-    createSlider(soruCard, "Combo Delay (s)", 0.05, 1.5, SoruController.SkillDelay, function(v)
+    end, "soru_key")
+
+    createSlider(soruCard, "Combo Delay (s)", 0, 1.5, 0.25, function(v)
         SoruController.SkillDelay = v
-    end)
+    end, "soru_delay")
 end
 
--- 6. VISUALS / ESP TAB
+-- ============================================================
+-- VISUALS / ESP TAB
+-- ============================================================
 do
-    local espCard = createCard(EspPage, "Player ESP Settings", 295)
-    createToggle(espCard, "Master Player ESP", false, function(v)
+    local espMain = createCard(EspPage, "Player ESP", 220)
+    createToggle(espMain, "Enable PvP ESP", false, function(v)
         ESPModule.toggle(v)
-    end)
-    createDropdown(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, ESPModule.Style, function(v)
+    end, "esp_enabled")
+
+    createDropdown(espMain, "ESP Style", { "2D Boxes", "Overhead Billboard" }, "2D Boxes", function(v)
         ESPModule.Style = v
-    end)
-    createToggle(espCard, "2D Boxes", ESPModule.Boxes, function(v) ESPModule.Boxes = v end)
-    createToggle(espCard, "Player Names", ESPModule.Names, function(v) ESPModule.Names = v end)
-    createToggle(espCard, "Health Bars", ESPModule.Health, function(v) ESPModule.Health = v end)
-    createToggle(espCard, "Distance", ESPModule.Distance, function(v) ESPModule.Distance = v end)
-    createToggle(espCard, "Devil Fruit", ESPModule.Fruit, function(v) ESPModule.Fruit = v end)
-    createToggle(espCard, "Bounty / Honor", ESPModule.Bounty, function(v) ESPModule.Bounty = v end)
-    createToggle(espCard, "Level", ESPModule.Level, function(v) ESPModule.Level = v end)
-    createToggle(espCard, "Equipped Tool", ESPModule.Tool, function(v) ESPModule.Tool = v end)
-    createToggle(espCard, "Chams Highlight", ESPModule.Chams, function(v) ESPModule.Chams = v end)
-    createToggle(espCard, "2D Tracers", ESPModule.Tracers, function(v) ESPModule.Tracers = v end)
+    end, "esp_style")
+
+    createToggle(espMain, "Boxes", true, function(v) ESPModule.Boxes = v end, "esp_boxes")
+    createToggle(espMain, "Names & Level", true, function(v) ESPModule.Names = v end, "esp_names")
+    createToggle(espMain, "Health Bar", true, function(v) ESPModule.Health = v end, "esp_hp")
+    createToggle(espMain, "Distance", true, function(v) ESPModule.Distance = v end, "esp_dist")
+    createToggle(espMain, "Devil Fruit", true, function(v) ESPModule.Fruit = v end, "esp_fruit")
+    createToggle(espMain, "Bounty / Honor", true, function(v) ESPModule.Bounty = v end, "esp_bounty")
+    createToggle(espMain, "Held Tool", true, function(v) ESPModule.Tool = v end, "esp_tool")
+    createToggle(espMain, "Chams Highlight", false, function(v) ESPModule.Chams = v end, "esp_chams")
+    createToggle(espMain, "2D Screen Tracers", false, function(v) ESPModule.Tracers = v end, "esp_tracers")
 end
 
--- 7. WIDGETS TAB
+-- ============================================================
+-- WIDGETS & MOVEMENT TAB
+-- ============================================================
 do
-    local wCard = createCard(WidgetsPage, "Floating Action Widgets", 195)
-    createToggle(wCard, "Lock All Floating Widgets", false, function(v)
-        FloatingWidgetModule.LockAll(v)
-    end)
-    createToggle(wCard, "Super Jump Widget", false, function(v)
-        _G.DarlingX_SuperJump = v
-        ExtraWidgetsModule.SetSuperJumpWidgetVisible(v)
-    end)
-    createToggle(wCard, "Camlock Widget", false, function(v)
+    local moveCard = createCard(WidgetsPage, "Movement Engine", 260)
+    createToggle(moveCard, "Custom WalkSpeed", false, function(v)
+        MovementEngine.SetWalkSpeed(v, MovementEngine.WalkSpeedValue)
+    end, "mov_ws_en")
+
+    createSlider(moveCard, "WalkSpeed", 16, 400, 150, function(v)
+        MovementEngine.SetWalkSpeedValue(v)
+    end, "mov_ws_val")
+
+    createToggle(moveCard, "Custom Dash Length", false, function(v)
+        MovementEngine.SetDashLength(v, MovementEngine.DashLengthValue)
+    end, "mov_dash_en")
+
+    createSlider(moveCard, "Dash Length", 1, 120, 30, function(v)
+        MovementEngine.SetDashDistance(v)
+    end, "mov_dash_val")
+
+    createToggle(moveCard, "Super Jump Widget", false, function(v)
+        MovementEngine.SetSuperJump(v, MovementEngine.SuperJumpPower)
+    end, "mov_sj_en")
+
+    createSlider(moveCard, "Super Jump Power", 80, 450, 216, function(v)
+        MovementEngine.SetSuperJumpPower(v)
+    end, "mov_sj_pow")
+
+    createToggle(moveCard, "Infinite Jump", false, function(v)
+        MovementEngine.SetInfiniteJump(v)
+    end, "mov_infjump")
+
+    createToggle(moveCard, "Noclip", false, function(v)
+        MovementEngine.SetNoclip(v)
+    end, "mov_noclip")
+
+    createToggle(moveCard, "Walk On Water", false, function(v)
+        MovementEngine.SetWalkOnWater(v)
+    end, "mov_water")
+
+    createToggle(moveCard, "Anti Lava / Hazards", false, function(v)
+        MovementEngine.SetAntiLava(v)
+    end, "mov_antilava")
+
+    createToggle(moveCard, "Flight Mode", false, function(v)
+        MovementEngine.SetFly(v, MovementEngine.FlySpeed)
+    end, "mov_fly_en")
+
+    createSlider(moveCard, "Fly Speed", 20, 250, 70, function(v)
+        MovementEngine.SetFlySpeed(v)
+    end, "mov_fly_spd")
+
+    local extraCard = createCard(WidgetsPage, "Floating Action Widgets", 150)
+    createToggle(extraCard, "Camlock Floating Widget", false, function(v)
         ExtraWidgetsModule.SetCamlockWidgetVisible(v)
-    end)
-    createToggle(wCard, "Dragon Gun M1 Widget", false, function(v)
+    end, "wid_camlock")
+
+    createToggle(extraCard, "Dragon M1 Floating Widget", false, function(v)
         ExtraWidgetsModule.SetDragonM1WidgetVisible(v)
-    end)
-    createToggle(wCard, "Sanguine Boost Widget", false, function(v)
+    end, "wid_dragonm1")
+
+    createToggle(extraCard, "Sanguine Boost Widget", false, function(v)
         _G.DarlingX_SanguineBoost = v
         ExtraWidgetsModule.SetSanguineWidgetVisible(v)
+    end, "wid_sanguine")
+
+    createToggle(extraCard, "Lock Floating Widget Dragging", false, function(v)
+        FloatingWidgetModule.LockAll(v)
+    end, "wid_lock")
+
+    createButton(extraCard, "Reset All Movement Tweaks", function()
+        MovementEngine.ResetAll()
+        Notify("Movement", "Reset movement tweaks to default.")
     end)
 end
 
--- 8. TWEAKS / CONFIG TAB
+-- ============================================================
+-- CLIENT TWEAKS TAB
+-- ============================================================
 do
-    local twCard = createCard(ConfigPage, "Performance & Client Tweaks", 185)
-    createToggle(twCard, "FPS Boost / FFlags Suite", false, function(v)
+    local tweakCard = createCard(ConfigPage, "Performance & Client Tweaks", 190)
+    createToggle(tweakCard, "FPS Boost & FFlags Suite", false, function(v)
         ClientTweaks.SetFFlags1(v)
-    end, "fflags1")
-    createToggle(twCard, "Disable Idle/Walk Anims", false, function(v)
+    end, "tweak_fflags")
+
+    createToggle(tweakCard, "Disable Idle/Walk Anims (Keep Attacks)", false, function(v)
         ClientTweaks.SetNoAnimations(v)
-    end, "noAnim")
-    createToggle(twCard, "No Camera Shake", false, function(v)
+    end, "tweak_noanim")
+
+    createToggle(tweakCard, "No Camera Shake", false, function(v)
         ClientTweaks.SetNoCameraShake(v)
-    end, "noShake")
-    createToggle(twCard, "Mute Background Music", false, function(v)
+    end, "tweak_noshake")
+
+    createToggle(tweakCard, "Mute Background Music", false, function(v)
         ClientTweaks.SetMuteBackgroundMusic(v)
-    end, "muteMusic")
-    createButton(twCard, "Reset All Client Tweaks", function()
+    end, "tweak_mute")
+
+    createToggle(tweakCard, "Show FPS & Ping Counter", false, function(v)
+        SetFPSPingVisible(v)
+    end, "tweak_fpsping")
+
+    createButton(tweakCard, "Reset All Client Tweaks", function()
         ClientTweaks.ResetAll()
-        Notify("Tweaks", "All client tweaks reset.")
+        SetFPSPingVisible(false)
+        Notify("Client Tweaks", "Restored default rendering & audio.")
     end)
 end
 
--- 9. AUTO SAVE TAB
-do
-    local function getConfigFilePath()
-        local currentLp = Players.LocalPlayer or lp
-        local uid = (currentLp and currentLp.UserId and currentLp.UserId > 0) and tostring(currentLp.UserId) or "Default"
-        local fileName = "MMHub_Config_" .. uid .. ".json"
-        if exMakeFolder and exIsFolder then
-            local okF, exists = pcall(exIsFolder, "MMHub")
-            if okF and not exists then
-                pcall(exMakeFolder, "MMHub")
-            end
-            return "MMHub/" .. fileName
+-- ============================================================
+-- AUTO SAVE & CONFIG SYSTEM
+-- ============================================================
+local CONFIG_FOLDER = "MMHub_Configs"
+local CONFIG_FILE = CONFIG_FOLDER .. "/default_config.json"
+local AutoSaveEnabled = true
+
+local function SerializeConfig()
+    local data = {
+        theme = CurrentThemeName,
+        font = CurrentFontName,
+        wallpaperIdx = currentBgIdx,
+        liveMode = LiveWallpaperMode,
+        liveSpeed = LiveWallpaperSpeed,
+        rainEnabled = RainEnabled,
+        rainDrops = MaxRainDrops,
+        values = {},
+    }
+    for k, entry in pairs(ConfigRegistry) do
+        local ok, val = pcall(entry.get)
+        if ok then
+            data.values[k] = val
         end
-        return fileName
     end
+    return HttpService:JSONEncode(data)
+end
 
-    local AutoSaveEnabled = true
-
-    local function collectConfigData()
-        return {
-            theme = CurrentThemeName,
-            font = CurrentFontName,
-            wallpaperIdx = currentBgIdx,
-            liveWallpaperMode = LiveWallpaperMode,
-            liveWallpaperSpeed = LiveWallpaperSpeed,
-            rainEnabled = RainEnabled,
-            rainDrops = MaxRainDrops,
-            pvp = {
-                fastAttack = FastAttackEngine.Enabled,
-                fastAttackRange = FastAttackEngine.Range,
-                dragonGunM1 = (_G.G_DragonGunM1 == true),
-                autoBuso = HakiController.AutoBusoEnabled,
-                autoKen = HakiController.AutoKenEnabled,
-                autoV3 = HakiController.AutoV3Enabled,
-                autoV4 = HakiController.AutoV4Enabled,
-            },
-            aim = {
-                playerAim = AimbotCore.PlayerAimEnabled,
-                npcAim = AimbotCore.NPCAimEnabled,
-                teamCheck = AimbotCore.TeamCheck,
-                mode = AimbotCore.AimMode,
-                priority = AimbotCore.TargetPriority,
-                hitbox = AimbotCore.TargetHitbox,
-                range = AimbotCore.MaxRange,
-                fovVisible = AimbotCore.FOV.Visible,
-                fovRadius = AimbotCore.FOV.Radius,
-                fovMode = AimbotCore.FOV.Mode,
-                tracersVisible = AimbotCore.Tracers.Visible,
-            },
-            movement = {
-                walkSpeedEnabled = MovementEngine.WalkSpeedEnabled,
-                walkSpeedVal = MovementEngine.WalkSpeedValue,
-                dashEnabled = MovementEngine.DashLengthEnabled,
-                dashVal = MovementEngine.DashLengthValue,
-                infJump = MovementEngine.InfiniteJumpEnabled,
-                noclip = MovementEngine.NoclipEnabled,
-                walkWater = MovementEngine.WalkOnWaterEnabled,
-                antiLava = MovementEngine.AntiLavaEnabled,
-                flyEnabled = MovementEngine.FlyEnabled,
-                flySpeed = MovementEngine.FlySpeed,
-            },
-            tweaks = {
-                fflags1 = ClientTweaks.FFlags1Enabled,
-                noAnim = ClientTweaks.NoAnimEnabled,
-                noShake = ClientTweaks.NoCameraShakeEnabled,
-                muteMusic = ClientTweaks.MuteBackgroundMusicEnabled,
-                showFps = (_G.MMHub_ShowFPS == true),
-            },
-        }
-    end
-
-    local function saveConfigNow(silent)
-        local path = getConfigFilePath()
-        if not exWriteFile then
-            warn("[M_M HUB] Auto Save skipped: writefile API not available.")
-            if not silent and Notify then
-                Notify("Config", "writefile API not supported here.", 3, true)
-            end
-            return false
-        end
-
-        local okEnc, encoded = pcall(function()
-            return HttpService:JSONEncode(collectConfigData())
-        end)
-        if not okEnc or not encoded then
-            warn("[M_M HUB] JSONEncode failed:", encoded)
-            return false
-        end
-
-        local wOk, wErr = pcall(exWriteFile, path, encoded)
-        if not wOk then
-            warn("[M_M HUB] writefile failed (" .. tostring(path) .. "):", wErr)
-            if not silent and Notify then
-                Notify("Config Error", tostring(wErr), 3, true)
-            end
-            return false
-        end
-
-        if not silent and Notify then
-            Notify("Config", "Settings saved to " .. path, 2.5, true)
-        end
-        return true
-    end
-
-    TriggerAutoSave = function()
-        if suspendSave or not AutoSaveEnabled then return end
-        saveConfigNow(true)
-    end
-
-    local function applyLoadedConfig(cfg)
-        if type(cfg) ~= "table" then return end
-        suspendSave = true
-
-        pcall(function()
-            if cfg.font and table.find(FONT_ORDER, cfg.font) then
-                ApplyFont(cfg.font)
-                if DropdownSetters.fontSelect then DropdownSetters.fontSelect(cfg.font, true) end
-            end
-            if cfg.theme and THEMES[cfg.theme] then
-                ApplyTheme(cfg.theme)
-                if DropdownSetters.themeSelect then DropdownSetters.themeSelect(cfg.theme, true) end
-            end
-            if type(cfg.wallpaperIdx) == "number" and WALLPAPERS[cfg.wallpaperIdx] then
-                ApplyWallpaperByIndex(cfg.wallpaperIdx)
-                if DropdownSetters.wallpaperSelect then
-                    DropdownSetters.wallpaperSelect(WALLPAPERS[cfg.wallpaperIdx].name, true)
-                end
-            end
-            if type(cfg.rainEnabled) == "boolean" then
-                RainEnabled = cfg.rainEnabled
-                if ToggleSetters.rain then ToggleSetters.rain(RainEnabled, true) end
-                if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
-            end
-            if type(cfg.rainDrops) == "number" then
-                MaxRainDrops = math.clamp(cfg.rainDrops, 1, RainPoolCapacity)
-                if SliderSetters.rainDrops then SliderSetters.rainDrops(MaxRainDrops, true) end
-            end
-            if type(cfg.liveWallpaperMode) == "string" then
-                LiveWallpaperMode = cfg.liveWallpaperMode
-                if DropdownSetters.liveWpMode then DropdownSetters.liveWpMode(LiveWallpaperMode, true) end
-            end
-            if type(cfg.liveWallpaperSpeed) == "number" then
-                LiveWallpaperSpeed = math.clamp(cfg.liveWallpaperSpeed, 0.2, 3.0)
-                if SliderSetters.liveWpSpeed then SliderSetters.liveWpSpeed(LiveWallpaperSpeed, true) end
-            end
-
-            if type(cfg.pvp) == "table" then
-                if type(cfg.pvp.fastAttackRange) == "number" then
-                    FastAttackEngine.Range = cfg.pvp.fastAttackRange
-                    FastAttackModule.Distance = cfg.pvp.fastAttackRange
-                    if SliderSetters.fastAttackRange then SliderSetters.fastAttackRange(cfg.pvp.fastAttackRange, true) end
-                end
-                if cfg.pvp.fastAttack then
-                    FastAttackEngine.enable()
-                    FastAttackModule.enable()
-                    if ToggleSetters.fastAttack then ToggleSetters.fastAttack(true, true) end
-                end
-                if cfg.pvp.dragonGunM1 then
-                    DragonGunModule.SetEnabled(true)
-                    DragonGunModule.SetKeybindEnabled(true)
-                    if ToggleSetters.dragonGunM1 then ToggleSetters.dragonGunM1(true, true) end
-                end
-                if cfg.pvp.autoBuso then
-                    HakiController.SetAutoBuso(true)
-                    if ToggleSetters.autoBuso then ToggleSetters.autoBuso(true, true) end
-                end
-                if cfg.pvp.autoKen then
-                    HakiController.SetAutoKen(true)
-                    if ToggleSetters.autoKen then ToggleSetters.autoKen(true, true) end
-                end
-                if cfg.pvp.autoV3 then
-                    HakiController.SetAutoV3(true)
-                    if ToggleSetters.autoV3 then ToggleSetters.autoV3(true, true) end
-                end
-                if cfg.pvp.autoV4 then
-                    HakiController.SetAutoV4(true)
-                    if ToggleSetters.autoV4 then ToggleSetters.autoV4(true, true) end
-                end
-            end
-
-            if type(cfg.aim) == "table" then
-                local a = cfg.aim
-                if a.mode then PlayerAimbotModule.setAimMode(a.mode); if DropdownSetters.aimMode then DropdownSetters.aimMode(a.mode, true) end end
-                if a.priority then PlayerAimbotModule.setPriority(a.priority); if DropdownSetters.aimPriority then DropdownSetters.aimPriority(a.priority, true) end end
-                if a.hitbox then PlayerAimbotModule.setHitbox(a.hitbox); if DropdownSetters.aimHitbox then DropdownSetters.aimHitbox(a.hitbox, true) end end
-                if type(a.range) == "number" then PlayerAimbotModule.setMaxRange(a.range); if SliderSetters.aimRange then SliderSetters.aimRange(a.range, true) end end
-                if type(a.teamCheck) == "boolean" then PlayerAimbotModule.setTeamCheck(a.teamCheck); if ToggleSetters.teamCheck then ToggleSetters.teamCheck(a.teamCheck, true) end end
-                if type(a.fovRadius) == "number" then FOVModule.setRadius(a.fovRadius); if SliderSetters.fovRadius then SliderSetters.fovRadius(a.fovRadius, true) end end
-                if a.fovMode then FOVModule.setMode(a.fovMode); if DropdownSetters.fovMode then DropdownSetters.fovMode(a.fovMode, true) end end
-                if a.fovVisible then FOVModule.enable(); if ToggleSetters.fovVisible then ToggleSetters.fovVisible(true, true) end end
-                if a.tracersVisible then TracersModule.enable(); if ToggleSetters.tracersVisible then ToggleSetters.tracersVisible(true, true) end end
-                if a.playerAim then PlayerAimbotModule.enable(); if ToggleSetters.playerAim then ToggleSetters.playerAim(true, true) end end
-                if a.npcAim then NPCAimbotModule.enable(); if ToggleSetters.npcAim then ToggleSetters.npcAim(true, true) end end
-            end
-
-            if type(cfg.movement) == "table" then
-                local m = cfg.movement
-                if type(m.walkSpeedVal) == "number" then
-                    MovementEngine.SetWalkSpeedValue(m.walkSpeedVal)
-                    if SliderSetters.walkSpeedVal then SliderSetters.walkSpeedVal(m.walkSpeedVal, true) end
-                end
-                if m.walkSpeedEnabled then
-                    MovementEngine.SetWalkSpeed(true, m.walkSpeedVal)
-                    if ToggleSetters.walkSpeedEnabled then ToggleSetters.walkSpeedEnabled(true, true) end
-                end
-                if m.infJump then
-                    MovementEngine.SetInfiniteJump(true)
-                    if ToggleSetters.infJump then ToggleSetters.infJump(true, true) end
-                end
-                if m.noclip then
-                    MovementEngine.SetNoclip(true)
-                    if ToggleSetters.noclip then ToggleSetters.noclip(true, true) end
-                end
-                if m.walkWater then
-                    MovementEngine.SetWalkOnWater(true)
-                    if ToggleSetters.walkWater then ToggleSetters.walkWater(true, true) end
-                end
-                if m.antiLava then
-                    MovementEngine.SetAntiLava(true)
-                    if ToggleSetters.antiLava then ToggleSetters.antiLava(true, true) end
-                end
-            end
-
-            if type(cfg.tweaks) == "table" then
-                local tw = cfg.tweaks
-                if tw.fflags1 then
-                    ClientTweaks.SetFFlags1(true)
-                    if ToggleSetters.fflags1 then ToggleSetters.fflags1(true, true) end
-                end
-                if tw.noAnim then
-                    ClientTweaks.SetNoAnimations(true)
-                    if ToggleSetters.noAnim then ToggleSetters.noAnim(true, true) end
-                end
-                if tw.noShake then
-                    ClientTweaks.SetNoCameraShake(true)
-                    if ToggleSetters.noShake then ToggleSetters.noShake(true, true) end
-                end
-                if tw.muteMusic then
-                    ClientTweaks.SetMuteBackgroundMusic(true)
-                    if ToggleSetters.muteMusic then ToggleSetters.muteMusic(true, true) end
-                end
-                if tw.showFps then
-                    SetFPSPingVisible(true)
-                    if ToggleSetters.showFps then ToggleSetters.showFps(true, true) end
-                end
-            end
-        end)
-
-        suspendSave = false
-    end
-
-    local function loadConfigNow(silent)
-        local path = getConfigFilePath()
-        if not (exIsFile and exReadFile) then return false end
-        local okExists, exists = pcall(exIsFile, path)
-        if not okExists or not exists then return false end
-        local okRead, raw = pcall(exReadFile, path)
-        if not okRead or type(raw) ~= "string" or #raw < 2 then return false end
-        local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-        if not okDec or type(decoded) ~= "table" then return false end
-        applyLoadedConfig(decoded)
-        if not silent and Notify then
-            Notify("Config", "Loaded saved configuration from " .. path, 2.5, true)
-        end
-        return true
-    end
-
-    local asCard = createCard(AutoSavePage, "Auto Save & Config File", 155)
-    createToggle(asCard, "Auto Save Settings", true, function(v)
-        AutoSaveEnabled = (v == true)
-        if AutoSaveEnabled and TriggerAutoSave then TriggerAutoSave() end
-    end)
-    createButton(asCard, "Save Config Now", function()
-        saveConfigNow(false)
-    end)
-    createButton(asCard, "Load Saved Config", function()
-        if not loadConfigNow(false) then
-            Notify("Config", "No saved config file found yet.", 2.5, true)
+local function SaveConfigToDisk(silent)
+    if not exWriteFile then return false end
+    pcall(function()
+        if exMakeFolder and exIsFolder and not exIsFolder(CONFIG_FOLDER) then
+            exMakeFolder(CONFIG_FOLDER)
         end
     end)
+    local ok = pcall(function()
+        exWriteFile(CONFIG_FILE, SerializeConfig())
+    end)
+    if ok and not silent then
+        Notify("Config Saved", "Saved settings to " .. CONFIG_FILE)
+    end
+    return ok
+end
 
-    task.defer(function()
-        pcall(loadConfigNow, true)
+local function LoadConfigFromDisk(silent)
+    if not exReadFile or not exIsFile then return false end
+    local okExists, exists = pcall(exIsFile, CONFIG_FILE)
+    if not okExists or not exists then return false end
+
+    local okRead, raw = pcall(exReadFile, CONFIG_FILE)
+    if not okRead or type(raw) ~= "string" or #raw < 4 then return false end
+
+    local okDecode, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not okDecode or type(decoded) ~= "table" then return false end
+
+    suspendSave = true
+    pcall(function()
+        if decoded.theme and THEMES[decoded.theme] then
+            ApplyTheme(decoded.theme)
+        end
+        if decoded.font and Enum.Font[decoded.font] then
+            ApplyFont(decoded.font)
+        end
+        if type(decoded.rainEnabled) == "boolean" then
+            RainEnabled = decoded.rainEnabled
+        end
+        if type(decoded.rainDrops) == "number" then
+            MaxRainDrops = math.clamp(math.floor(decoded.rainDrops), 0, RainPoolCapacity)
+        end
+        if type(decoded.liveMode) == "string" then
+            LiveWallpaperMode = decoded.liveMode
+        end
+        if type(decoded.liveSpeed) == "number" then
+            LiveWallpaperSpeed = math.clamp(decoded.liveSpeed, 0.2, 3.0)
+        end
+        if type(decoded.wallpaperIdx) == "number" and ApplyWallpaperByIndex then
+            ApplyWallpaperByIndex(decoded.wallpaperIdx)
+        end
+        if type(decoded.values) == "table" then
+            for k, v in pairs(decoded.values) do
+                local reg = ConfigRegistry[k]
+                if reg and reg.set then
+                    pcall(reg.set, v)
+                end
+            end
+        end
+    end)
+    suspendSave = false
+
+    if not silent then
+        Notify("Config Loaded", "Restored saved configuration.")
+    end
+    return true
+end
+
+local lastAutoSaveTick = 0
+TriggerAutoSave = function()
+    if suspendSave or not AutoSaveEnabled or not IsScriptRunning then return end
+    local now = os.clock()
+    if (now - lastAutoSaveTick) < 1.0 then return end
+    lastAutoSaveTick = now
+    task.spawn(function()
+        SaveConfigToDisk(true)
     end)
 end
 
--- 10. THEMES TAB
 do
-    local wpNames = {}
-    for _, wp in ipairs(WALLPAPERS) do table.insert(wpNames, wp.name) end
+    local saveCard = createCard(AutoSavePage, "Auto Save & Profiles", 150)
+    createToggle(saveCard, "Auto Save on Change", true, function(v)
+        AutoSaveEnabled = v
+        if v then SaveConfigToDisk(true) end
+    end)
 
-    local function ApplyWallpaperByIndex(idx)
-        idx = math.clamp(tonumber(idx) or 1, 1, #WALLPAPERS)
-        currentBgIdx = idx
-        local wp = WALLPAPERS[idx]
-        local asset = ResolveWallpaperAsset(wp)
-        if asset and #asset > 0 then
-            WallpaperImage.Image = asset
-            WallpaperImage.ImageTransparency = 0
-            WallpaperDimOverlay.BackgroundTransparency = 0.42
-        else
-            WallpaperImage.Image = ""
-            WallpaperImage.ImageTransparency = 1
-            WallpaperDimOverlay.BackgroundTransparency = 0.75
+    createButton(saveCard, "Save Configuration Now", function()
+        SaveConfigToDisk(false)
+    end)
+
+    createButton(saveCard, "Load Saved Configuration", function()
+        if not LoadConfigFromDisk(false) then
+            Notify("Auto Save", "No saved config file found.")
         end
-        if TriggerAutoSave then TriggerAutoSave() end
+    end)
+end
+
+-- ============================================================
+-- THEMES & LIVE WALLPAPERS TAB
+-- ============================================================
+ApplyWallpaperByIndex = function(idx)
+    local count = #WALLPAPERS
+    currentBgIdx = ((idx - 1) % count) + 1
+    local wp = WALLPAPERS[currentBgIdx]
+    local assetId = ResolveWallpaperAsset(wp)
+
+    if assetId and assetId ~= "" then
+        WallpaperImage.Image = assetId
+        pcall(function() ContentProvider:PreloadAsync({ WallpaperImage }) end)
+        TweenService:Create(WallpaperImage, TweenInfo.new(0.35), { ImageTransparency = 0.22 }):Play()
+        WallpaperDimOverlay.BackgroundTransparency = 0.42
+    else
+        TweenService:Create(WallpaperImage, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
+        task.delay(0.25, function()
+            if currentBgIdx == 1 then WallpaperImage.Image = "" end
+        end)
+        WallpaperDimOverlay.BackgroundTransparency = 0.78
     end
 
-    local thCard = createCard(ThemesPage, "Theme, Font & Live Wallpaper", 230)
-    createDropdown(thCard, "Accent Theme", THEME_ORDER, CurrentThemeName, function(v)
+    if TriggerAutoSave then TriggerAutoSave() end
+    return wp
+end
+
+do
+    local accentCard = createCard(ThemesPage, "Accent Theme & Typography", 130)
+    createDropdown(accentCard, "Accent Theme", THEME_ORDER, CurrentThemeName, function(v)
         ApplyTheme(v)
-    end, "themeSelect")
-    createDropdown(thCard, "UI Font", FONT_ORDER, CurrentFontName, function(v)
+        Notify("Theme", "Accent set to " .. tostring(v))
+    end)
+
+    createDropdown(accentCard, "Font Family", FONT_ORDER, CurrentFontName, function(v)
         ApplyFont(v)
-        if TriggerAutoSave then TriggerAutoSave() end
-    end, "fontSelect")
-    createDropdown(thCard, "Wallpaper", wpNames, WALLPAPERS[currentBgIdx].name, function(v)
+        Notify("Typography", "Font set to " .. tostring(v))
+    end)
+
+    createButton(accentCard, "Reset Theme to Cyan", function()
+        ResetTheme()
+        Notify("Theme", "Reset theme to Cyan.")
+    end)
+
+    local wpNames = {}
+    for i, wp in ipairs(WALLPAPERS) do wpNames[i] = wp.name end
+
+    local wpCard = createCard(ThemesPage, "Live Wallpaper & Rain FX", 180)
+    createDropdown(wpCard, "Wallpaper", wpNames, WALLPAPERS[currentBgIdx].name, function(selectedName)
         for i, wp in ipairs(WALLPAPERS) do
-            if wp.name == v then
-                ApplyWallpaperByIndex(i)
+            if wp.name == selectedName then
+                local chosen = ApplyWallpaperByIndex(i)
+                Notify("Wallpaper", "Applied: " .. chosen.name)
                 break
             end
         end
-    end, "wallpaperSelect")
-    createDropdown(thCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(v)
+    end)
+
+    createDropdown(wpCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, LiveWallpaperMode, function(v)
         LiveWallpaperMode = v
         if TriggerAutoSave then TriggerAutoSave() end
-    end, "liveWpMode")
-    createSlider(thCard, "Motion Speed", 0.2, 3.0, LiveWallpaperSpeed, function(v)
+    end)
+
+    createSlider(wpCard, "Motion Speed", 0.2, 2.5, LiveWallpaperSpeed, function(v)
         LiveWallpaperSpeed = v
+    end)
+
+    createToggle(wpCard, "Glass Rain Particles", RainEnabled, function(v)
+        RainEnabled = v
+        if v then
+            StartRainAnimation()
+        else
+            StopRainAnimation()
+        end
         if TriggerAutoSave then TriggerAutoSave() end
-    end, "liveWpSpeed")
-    createToggle(thCard, "Ambient Rain", RainEnabled, function(v)
-        RainEnabled = (v == true)
-        if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
-    end, "rain")
-    createSlider(thCard, "Rain Drops", 1, RainPoolCapacity, MaxRainDrops, function(v)
-        MaxRainDrops = math.clamp(math.floor(v), 1, RainPoolCapacity)
+    end)
+
+    createSlider(wpCard, "Rain Drop Count", 0, RainPoolCapacity, MaxRainDrops, function(v)
+        MaxRainDrops = math.floor(v)
         if RainEnabled and Main.Visible then
             StopRainAnimation()
             StartRainAnimation()
         end
-    end, "rainDrops")
-    createButton(thCard, "Reset Theme to Cyan", function()
-        ResetTheme()
-        Notify("Themes", "Reset accent theme to Cyan.")
     end)
 end
 
--- Initialize first tab and mark UI ready
+-- ============================================================
+-- INITIALIZE DEFAULT TAB, LOAD SAVED CONFIG & OPEN UI
+-- ============================================================
 SelectTabById("Home")
+pcall(function() LoadConfigFromDisk(true) end)
 uiReadyToOpen = true
 triggerUIOpen()
