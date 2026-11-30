@@ -1,4 +1,4 @@
--- M_M HUB | Mobile-Tailored UI + Safe Aimbot (Godhuman Z & Buddy Sword X Fixed)
+-- M_M HUB | Mobile-Tailored UI + Safe Aimbot (Godhuman Z + Gun M1s Fixed)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -30,7 +30,7 @@ MMHub.Settings = MMHub.Settings or {
 	FOV = {
 		Visible = false,
 		Radius = 170,
-		Mode = "Center", -- Mobile defaults to Center of screen
+		Mode = "Center",
 		Color = Color3.fromRGB(130, 175, 255),
 		Thickness = 2,
 		Rainbow = true,
@@ -39,15 +39,15 @@ MMHub.Settings = MMHub.Settings or {
 		Visible = false,
 		Color = Color3.fromRGB(130, 175, 255),
 		Thickness = 2,
-		Origin = "Center", -- Mobile defaults to Center
-		Type = "2D Line", -- Lighter on mobile than 3D Beam + 2D Line combined
+		Origin = "Center",
+		Type = "2D Line",
 		Rainbow = true,
 	},
 	Blacklist = {
 		Melee = { Z = false, X = false, C = false },
 		Sword = { Z = false, X = false },
 		Fruit = { Z = false, X = false, C = false, V = false, F = false, TAP = false },
-		Gun   = { Z = false, X = false },
+		Gun   = { Z = false, X = false, TAP = false },
 	},
 }
 
@@ -98,7 +98,7 @@ pcall(function()
 end)
 
 -- ============================================================================
--- COMBAT CORE (MOBILE-SAFE + GODHUMAN Z & BUDDY SWORD X)
+-- COMBAT CORE (MOBILE-SAFE + GODHUMAN Z + GUN M1s)
 -- ============================================================================
 local Core = {
 	PlayerAimEnabled = false,
@@ -163,26 +163,71 @@ local function getAimPart(model)
 		or model:FindFirstChildWhichIsA("BasePart")
 end
 
+local function refreshEquippedTool()
+	local lp = Players.LocalPlayer or LocalPlayer
+	local char = lp and lp.Character
+	if not char then return end
+	for _, child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then
+			Core.CurrentTool = child
+			Core.CurrentToolCategory = Core.getToolCategory(child)
+			return
+		end
+	end
+end
+
 function Core.getToolCategory(tool)
 	if not tool or not tool:IsA("Tool") then return "Melee" end
 	local name = string.lower(tostring(tool.Name or ""))
+
 	if string.find(name, "buddy") then return "Sword" end
 	if string.find(name, "godhuman") or string.find(name, "god human") then return "Melee" end
-	if string.find(name, "guitar") or string.find(name, "rifle") or string.find(name, "gun") or string.find(name, "bow") then return "Gun" end
-	if string.find(name, "claw") or string.find(name, "combat") or string.find(name, "step") or string.find(name, "karate") or string.find(name, "sanguine") then return "Melee" end
+
+	local gunKeywords = {
+		"guitar", "rifle", "cannon", "gun", "slingshot", "kabucha",
+		"bow", "pistol", "musket", "blaster", "shotgun", "sniper", "revolver"
+	}
+	for _, kw in ipairs(gunKeywords) do
+		if string.find(name, kw) then return "Gun" end
+	end
+
+	local tipLower = ""
+	pcall(function() tipLower = string.lower(tostring(tool.ToolTip or "")) end)
+	if string.find(tipLower, "gun") or string.find(tipLower, "ranged") then return "Gun" end
+	if string.find(tipLower, "melee") then return "Melee" end
+	if string.find(tipLower, "sword") then return "Sword" end
+	if string.find(tipLower, "fruit") then return "Fruit" end
+
+	for _, m in ipairs({ "claw", "combat", "step", "karate", "sanguine", "superhuman", "talon", "breath", "kung fu" }) do
+		if string.find(name, m) then return "Melee" end
+	end
 	if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit") then return "Fruit" end
 	return "Sword"
 end
 
 function Core.isBuddySword()
+	refreshEquippedTool()
 	local t = Core.CurrentTool
 	return t and string.find(string.lower(tostring(t.Name or "")), "buddy") ~= nil or false
 end
 
 function Core.isGodhuman()
+	refreshEquippedTool()
 	local t = Core.CurrentTool
 	local n = t and string.lower(tostring(t.Name or "")) or ""
 	return string.find(n, "godhuman") ~= nil or string.find(n, "god human") ~= nil
+end
+
+function Core.isGun()
+	refreshEquippedTool()
+	if Core.CurrentToolCategory == "Gun" then return true end
+	local t = Core.CurrentTool
+	if not t then return false end
+	local name = string.lower(tostring(t.Name or ""))
+	for _, kw in ipairs({ "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow", "pistol", "musket", "blaster" }) do
+		if string.find(name, kw) then return true end
+	end
+	return false
 end
 
 function Core.isKeyBlacklisted(category, key)
@@ -200,9 +245,9 @@ function Core.predictPosition(part)
 	local char = part.Parent
 	if not isAlive(char) then return part.Position end
 
-	-- Buddy Sword X and swords aim directly at target position without velocity lead
-	local isSword = (Core.CurrentToolCategory == "Sword") or Core.isBuddySword()
-	if isSword then return part.Position end
+	if Core.CurrentToolCategory == "Sword" or Core.isBuddySword() then
+		return part.Position
+	end
 
 	local aimCfg = MMHub.Settings.Aim
 	if not aimCfg or aimCfg.Prediction == false then return part.Position end
@@ -211,7 +256,12 @@ function Core.predictPosition(part)
 	local vel = hrp.AssemblyLinearVelocity or hrp.Velocity
 	if not vel or vel.Magnitude < 4 then return part.Position end
 
-	local amt = math.clamp(tonumber(aimCfg.PredictionAmount) or 0.12, 0, 0.3)
+	local amt = math.clamp(tonumber(aimCfg.PredictionAmount) or 0.12, 0, 0.25)
+	if Core.isGun() then
+		amt = math.min(amt, 0.06)
+	elseif Core.isGodhuman() then
+		amt = math.min(amt, 0.08)
+	end
 	return part.Position + (vel * amt)
 end
 
@@ -342,18 +392,42 @@ local function resolveNPC(lpHRP)
 	return nil, nil, nil
 end
 
+local function getActiveKeyForAim()
+	if Core.CurrentSkillKey and Core.CurrentSkillKey ~= "TAP" then
+		if (os.clock() - Core.LastSkillTime) > 0.9 then
+			Core.CurrentSkillKey = nil
+		else
+			return Core.CurrentSkillKey
+		end
+	end
+	if Core.isGun() then
+		return "TAP"
+	end
+	return Core.CurrentSkillKey
+end
+
 local function getSkillAimPos(target)
-	if not target then return nil end
-	local k = Core.CurrentSkillKey
-	if Core.isBuddySword() and k == "X" then
+	if not target or not target.Parent then return nil end
+
+	-- Keep Buddy Sword X working as-is
+	if Core.isBuddySword() then
 		return target.Position
 	end
-	if Core.isGodhuman() and k == "Z" then
-		return Core.CurrentTargetPosition or target.Position
+
+	-- Godhuman Z aims cleanly toward the target's position
+	if Core.isGodhuman() and Core.CurrentSkillKey == "Z" then
+		return target.Position
 	end
+
+	-- Guns on M1 (TAP) aim directly at target position for consistent hits across all guns
+	if Core.isGun() then
+		return target.Position
+	end
+
 	if Core.CurrentToolCategory == "Sword" then
 		return target.Position
 	end
+
 	return Core.CurrentTargetPosition or target.Position
 end
 
@@ -363,7 +437,6 @@ function Core.setCurrentSkillKey(key)
 	Core.LastSkillTime = os.clock()
 end
 
--- Lightweight hook installation (no coroutines or CFrame overrides on HRP)
 function Core.installHooks()
 	if Core.IsHooked then return end
 	Core.IsHooked = true
@@ -376,22 +449,25 @@ function Core.installHooks()
 			if key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction" then
 				local target = Core.CurrentTargetPart
 				if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and target and target.Parent then
-					if Core.CurrentSkillKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey) then
+					local activeKey = getActiveKeyForAim()
+					if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 						return oldFn(self, key)
-					end
-					-- Expire stale skill key after 2 seconds without spawning threads
-					if (os.clock() - Core.LastSkillTime) > 2.0 then
-						Core.CurrentSkillKey = nil
 					end
 					local tp = getSkillAimPos(target)
 					if tp then
 						local cam = Workspace.CurrentCamera
 						local cp = cam and cam.CFrame.Position or Vector3.zero
-						if key == "Hit" then return CFrame.new(tp)
-						elseif key == "Target" then return target
-						elseif key == "UnitRay" and (tp - cp).Magnitude > 0.01 then return Ray.new(cp, (tp - cp).Unit)
-						elseif key == "Origin" then return CFrame.new(cp, tp)
-						elseif key == "Direction" and (tp - cp).Magnitude > 0.01 then return (tp - cp).Unit end
+						if key == "Hit" then
+							return CFrame.new(tp)
+						elseif key == "Target" then
+							return target
+						elseif key == "UnitRay" and (tp - cp).Magnitude > 0.01 then
+							return Ray.new(cp, (tp - cp).Unit)
+						elseif key == "Origin" then
+							return CFrame.new(cp, tp)
+						elseif key == "Direction" and (tp - cp).Magnitude > 0.01 then
+							return (tp - cp).Unit
+						end
 					end
 				end
 			end
@@ -403,26 +479,35 @@ function Core.installHooks()
 		local method = getnamecallmethod()
 		if method == "FireServer" or method == "InvokeServer" then
 			local args = { ... }
+			local foundKey = nil
 			for _, a in ipairs(args) do
 				local k = normalizeKey(a)
 				if k then
+					foundKey = k
 					Core.setCurrentSkillKey(k)
 					break
 				end
 			end
+
 			local target = Core.CurrentTargetPart
 			if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and target and target.Parent then
-				if not (Core.CurrentSkillKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey)) then
+				local activeKey = foundKey or getActiveKeyForAim()
+				if not (activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey)) then
 					local tp = getSkillAimPos(target)
 					if tp then
+						local modified = false
 						for i, v in ipairs(args) do
 							if typeof(v) == "Vector3" then
 								args[i] = tp
+								modified = true
 							elseif typeof(v) == "CFrame" then
 								args[i] = CFrame.new(tp)
+								modified = true
 							end
 						end
-						return oldFn(self, unpack(args))
+						if modified then
+							return oldFn(self, unpack(args))
+						end
 					end
 				end
 			end
@@ -472,7 +557,7 @@ end
 local lastScan = 0
 local function stepTargets()
 	local now = os.clock()
-	if (now - lastScan) < 0.1 then return end
+	if (now - lastScan) < 0.08 then return end
 	lastScan = now
 
 	local lp = Players.LocalPlayer or LocalPlayer
@@ -485,6 +570,8 @@ local function stepTargets()
 		_G.currentSilentAimTarget = nil
 		return
 	end
+
+	refreshEquippedTool()
 
 	local part, pred, tChar = nil, nil, nil
 	if Core.PlayerAimEnabled then
@@ -555,6 +642,10 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	}
 	if kMap[input.KeyCode] then
 		Core.setCurrentSkillKey(kMap[input.KeyCode])
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if Core.isGun() then
+			Core.setCurrentSkillKey("TAP")
+		end
 	end
 end)
 
@@ -887,7 +978,7 @@ end
 local function addToggle(card, text, default, callback)
 	local state = (default == true)
 	local row = Instance.new("TextButton")
-	row.Size = UDim2.new(1, 0, 0, 32) -- Touch-friendly height
+	row.Size = UDim2.new(1, 0, 0, 32)
 	row.BackgroundColor3 = Color3.fromRGB(32, 39, 58)
 	row.BackgroundTransparency = 0.2
 	row.Text = ""
