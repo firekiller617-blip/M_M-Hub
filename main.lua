@@ -1,4 +1,4 @@
--- M_M HUB | Mobile-Tailored UI + Safe Aimbot + PvP ESP + Client Tweaks
+-- M_M HUB | Mobile-Tailored UI + Safe Aimbot + PvP ESP + Fixed Client Tweaks
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -21,9 +21,9 @@ MMHub.Settings = MMHub.Settings or {
 		EnabledPlayer = false,
 		EnabledNPC = false,
 		TeamCheck = false,
-		Mode = "360", -- "360", "FOV", "180"
-		Priority = "Nearest", -- "Nearest", "Low HP"
-		Hitbox = "Head", -- "Head", "HumanoidRootPart"
+		Mode = "360",
+		Priority = "Nearest",
+		Hitbox = "Head",
 		MaxRange = 1000,
 		Prediction = true,
 		PredictionAmount = 0.12,
@@ -31,7 +31,7 @@ MMHub.Settings = MMHub.Settings or {
 	FOV = {
 		Visible = false,
 		Radius = 170,
-		Mode = "Center", -- Mobile defaults to Center of screen
+		Mode = "Center",
 		Color = Color3.fromRGB(130, 175, 255),
 		Thickness = 2,
 		Rainbow = true,
@@ -40,13 +40,13 @@ MMHub.Settings = MMHub.Settings or {
 		Visible = false,
 		Color = Color3.fromRGB(130, 175, 255),
 		Thickness = 2,
-		Origin = "Center", -- Mobile defaults to Center
+		Origin = "Center",
 		Type = "2D Line",
 		Rainbow = true,
 	},
 	ESP = {
 		Enabled = false,
-		Style = "2D Boxes", -- "2D Boxes" or "Overhead Billboard"
+		Style = "2D Boxes",
 		Boxes = true,
 		Names = true,
 		Health = true,
@@ -90,10 +90,21 @@ end
 -- ============================================================================
 -- SAFE GUI PARENTING
 -- ============================================================================
+local function getEnvFn(name)
+	local okG, g = pcall(function() return _G[name] end)
+	if okG and type(g) == "function" then return g end
+	if getgenv then
+		local okE, e = pcall(function() return getgenv()[name] end)
+		if okE and type(e) == "function" then return e end
+	end
+	return nil
+end
+
 local function parentGuiSafely(gui)
 	if not gui then return false end
-	if gethui then
-		local ok, h = pcall(gethui)
+	local fnGetHui = (type(gethui) == "function" and gethui) or getEnvFn("gethui")
+	if fnGetHui then
+		local ok, h = pcall(fnGetHui)
 		if ok and h and typeof(h) == "Instance" then
 			local okP = pcall(function() gui.Parent = h end)
 			if okP and gui.Parent == h then return true end
@@ -1030,7 +1041,7 @@ end)
 _G.DarlingESP = ESP
 
 -- ============================================================================
--- CLIENT TWEAKS & FFLAGS SUITE (MOBILE-SAFE, STRICT GATING)
+-- CLIENT TWEAKS & FFLAGS SUITE (MOBILE-SAFE, FIXED)
 -- ============================================================================
 local ClientTweaks = {
 	FFlags1Enabled = false,
@@ -1038,12 +1049,27 @@ local ClientTweaks = {
 	FFlagsAddedConn = nil,
 	FFlagsAtmoConn = nil,
 	NoAnimConn = nil,
+	OnStateChanged = nil,
 }
 
-local function getExecutorFunc(name)
-	if typeof(rawget) == "function" and rawget(_G, name) then return _G[name] end
-	if typeof(getgenv) == "function" and getgenv()[name] then return getgenv()[name] end
-	return nil
+local function notifyTweaksChanged()
+	if type(ClientTweaks.OnStateChanged) == "function" then
+		pcall(ClientTweaks.OnStateChanged, ClientTweaks.FFlags1Enabled, ClientTweaks.NoAnimEnabled)
+	end
+end
+
+local function callFpsCap(fps)
+	local fn = (type(setfpscap) == "function" and setfpscap) or getEnvFn("setfpscap")
+	if fn then
+		pcall(fn, fps)
+	end
+end
+
+local function callSetFFlag(name, val)
+	local fn = (type(setfflag) == "function" and setfflag) or getEnvFn("setfflag")
+	if fn then
+		pcall(fn, tostring(name), tostring(val))
+	end
 end
 
 local function isCharacterPart(obj)
@@ -1058,23 +1084,25 @@ local function isCharacterPart(obj)
 end
 
 local function optimizePart(obj)
-	pcall(function()
-		if isCharacterPart(obj) then return end
-		if obj:IsA("BasePart") then
+	if isCharacterPart(obj) then return end
+	if obj:IsA("BasePart") then
+		pcall(function()
 			obj.Material = Enum.Material.SmoothPlastic
 			obj.Reflectance = 0
 			obj.CastShadow = false
-		elseif obj:IsA("Decal") or obj:IsA("Texture") then
-			obj.Transparency = 1
-		elseif obj:IsA("ParticleEmitter") then
+		end)
+	elseif obj:IsA("Decal") or obj:IsA("Texture") then
+		pcall(function() obj.Transparency = 1 end)
+	elseif obj:IsA("ParticleEmitter") then
+		pcall(function()
 			obj.Rate = math.min(obj.Rate, 1)
 			obj.Speed = NumberRange.new(0)
-		elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
-			obj.Enabled = false
-		elseif obj:IsA("Trail") or obj:IsA("Beam") then
-			obj.Enabled = false
-		end
-	end)
+		end)
+	elseif obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+		pcall(function() obj.Enabled = false end)
+	elseif obj:IsA("Trail") or obj:IsA("Beam") then
+		pcall(function() obj.Enabled = false end)
+	end
 end
 
 local function clearAtmosphere()
@@ -1083,29 +1111,35 @@ local function clearAtmosphere()
 		Lighting.FogEnd = 1e5
 		Lighting.Brightness = 1
 		Lighting.GlobalShadows = false
-		for _, effect in ipairs(Lighting:GetDescendants()) do
-			if effect:IsA("Atmosphere") then
+	end)
+	for _, effect in ipairs(Lighting:GetDescendants()) do
+		if effect:IsA("Atmosphere") then
+			pcall(function()
 				effect.Density = 0
 				effect.Haze = 0
 				effect.Glare = 0
 				effect.Offset = 0
-			elseif effect:IsA("BlurEffect") then
-				effect.Size = 0
-			elseif effect:IsA("BloomEffect") then
+			end)
+		elseif effect:IsA("BlurEffect") then
+			pcall(function() effect.Size = 0 end)
+		elseif effect:IsA("BloomEffect") then
+			pcall(function()
 				effect.Intensity = 0
 				effect.Size = 0
 				effect.Threshold = 1
-			elseif effect:IsA("DepthOfFieldEffect") then
-				effect.InFocusRadius = 1e5
-			elseif effect:IsA("SunRaysEffect") then
-				effect.Intensity = 0
-			elseif effect:IsA("ColorCorrectionEffect") then
+			end)
+		elseif effect:IsA("DepthOfFieldEffect") then
+			pcall(function() effect.InFocusRadius = 1e5 end)
+		elseif effect:IsA("SunRaysEffect") then
+			pcall(function() effect.Intensity = 0 end)
+		elseif effect:IsA("ColorCorrectionEffect") then
+			pcall(function()
 				effect.Brightness = 0
 				effect.Contrast = 0
 				effect.Saturation = 0
-			end
+			end)
 		end
-	end)
+	end
 end
 
 local DEBRIS_SIZE = 2
@@ -1122,30 +1156,20 @@ end
 
 function ClientTweaks.SetFFlags1(state)
 	local target = (state == true)
-	if ClientTweaks.FFlags1Enabled == target then return end
 	ClientTweaks.FFlags1Enabled = target
 	MMHub.Settings.Tweaks.FFlags1 = target
 
 	if target then
-		pcall(function()
-			local setfps = (type(setfpscap) == "function" and setfpscap) or getExecutorFunc("setfpscap")
-			if setfps then pcall(setfps, 120) end
-		end)
-		pcall(function()
-			local sff = (type(setfflag) == "function" and setfflag) or getExecutorFunc("setfflag")
-			if sff then
-				pcall(sff, "DFIntTaskSchedulerTargetFps", "120")
-				pcall(sff, "FIntRenderShadowIntensity", "0")
-				pcall(sff, "FFlagGlobalWindRendering", "False")
-				pcall(sff, "FIntFRMMinGrassDistance", "0")
-				pcall(sff, "FIntFRMMaxGrassDistance", "0")
-				pcall(sff, "FFlagDebugGraphicsDisableDirect3D11", "False")
-			end
-		end)
-		pcall(function()
-			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-			settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Disabled
-		end)
+		callFpsCap(120)
+		callSetFFlag("DFIntTaskSchedulerTargetFps", "120")
+		callSetFFlag("FIntRenderShadowIntensity", "0")
+		callSetFFlag("FFlagGlobalWindRendering", "False")
+		callSetFFlag("FIntFRMMinGrassDistance", "0")
+		callSetFFlag("FIntFRMMaxGrassDistance", "0")
+		callSetFFlag("FFlagDebugGraphicsDisableDirect3D11", "False")
+
+		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+		pcall(function() settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Disabled end)
 		pcall(function()
 			local userSettings = UserSettings():GetService("UserGameSettings")
 			if userSettings then
@@ -1216,11 +1240,8 @@ function ClientTweaks.SetFFlags1(state)
 			end)
 		end
 
-		pcall(function()
-			settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
-			settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default
-		end)
-
+		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic end)
+		pcall(function() settings().Physics.PhysicsEnvironmentalThrottle = Enum.EnviromentalPhysicsThrottle.Default end)
 		pcall(function()
 			local userSettings = UserSettings():GetService("UserGameSettings")
 			if userSettings then
@@ -1228,36 +1249,30 @@ function ClientTweaks.SetFFlags1(state)
 			end
 		end)
 
-		pcall(function()
-			local setfps = (type(setfpscap) == "function" and setfpscap) or getExecutorFunc("setfpscap")
-			if setfps then pcall(setfps, 60) end
-		end)
-
-		pcall(function()
-			local sff = (type(setfflag) == "function" and setfflag) or getExecutorFunc("setfflag")
-			if sff then
-				pcall(sff, "DFIntTaskSchedulerTargetFps", "60")
-				pcall(sff, "FIntRenderShadowIntensity", "100")
-				pcall(sff, "FFlagGlobalWindRendering", "True")
-			end
-		end)
+		callFpsCap(60)
+		callSetFFlag("DFIntTaskSchedulerTargetFps", "60")
+		callSetFFlag("FIntRenderShadowIntensity", "100")
+		callSetFFlag("FFlagGlobalWindRendering", "True")
 	end
+
+	notifyTweaksChanged()
 end
 
 local ATTACK_KEYWORDS = { "attack", "slash", "punch", "m1", "combo", "hit", "tool", "ability", "skill", "kamehameha", "bullet", "gun", "sword", "melee", "fruit" }
 
 local function isAttackAnim(track)
-	local name = string.lower(track.Name)
+	local name = string.lower(tostring(track.Name or ""))
 	for _, kw in ipairs(ATTACK_KEYWORDS) do
 		if string.find(name, kw) then return true end
 	end
-	if track.Priority == Enum.AnimationPriority.Action then return true end
+	if track.Priority == Enum.AnimationPriority.Action or track.Priority == Enum.AnimationPriority.Action2 or track.Priority == Enum.AnimationPriority.Action3 or track.Priority == Enum.AnimationPriority.Action4 then
+		return true
+	end
 	return false
 end
 
 function ClientTweaks.SetNoAnimations(state)
 	local target = (state == true)
-	if ClientTweaks.NoAnimEnabled == target then return end
 	ClientTweaks.NoAnimEnabled = target
 	MMHub.Settings.Tweaks.NoAnim = target
 
@@ -1284,11 +1299,14 @@ function ClientTweaks.SetNoAnimations(state)
 		pcall(function() ClientTweaks.NoAnimConn:Disconnect() end)
 		ClientTweaks.NoAnimConn = nil
 	end
+
+	notifyTweaksChanged()
 end
 
 function ClientTweaks.ResetAll()
 	ClientTweaks.SetFFlags1(false)
 	ClientTweaks.SetNoAnimations(false)
+	notifyTweaksChanged()
 end
 
 _G.DarlingClientTweaks = ClientTweaks
@@ -1653,12 +1671,18 @@ local function addToggle(card, text, default, callback)
 	knob.Parent = pill
 	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-	row.Activated:Connect(function()
-		state = not state
+	local function setVisual(newState)
+		state = (newState == true)
 		pill.BackgroundColor3 = state and Color3.fromRGB(85, 145, 255) or Color3.fromRGB(55, 62, 82)
 		knob.Position = state and UDim2.fromOffset(20, 2) or UDim2.fromOffset(2, 2)
+	end
+
+	row.Activated:Connect(function()
+		setVisual(not state)
 		if callback then callback(state) end
 	end)
+
+	return { setState = setVisual }
 end
 
 local function addButton(card, text, callback)
@@ -1858,12 +1882,16 @@ addToggle(cEspInfo, "Held Tool", ESP.Tool, function(v) ESP.Tool = v; MMHub.Setti
 addToggle(cEspInfo, "PvP Status", ESP.PvPStatus, function(v) ESP.PvPStatus = v; MMHub.Settings.ESP.PvPStatus = v end)
 
 local cTweaks = createCard(tweaksPage, "Client Tweaks & FFlags")
-addToggle(cTweaks, "FFlags FPS Boost", false, function(v)
+local fflagsToggleUi = addToggle(cTweaks, "FFlags FPS Boost", false, function(v)
 	ClientTweaks.SetFFlags1(v)
 end)
-addToggle(cTweaks, "No Animations", false, function(v)
+local noAnimToggleUi = addToggle(cTweaks, "No Animations", false, function(v)
 	ClientTweaks.SetNoAnimations(v)
 end)
+ClientTweaks.OnStateChanged = function(ffState, animState)
+	if fflagsToggleUi and fflagsToggleUi.setState then fflagsToggleUi.setState(ffState) end
+	if noAnimToggleUi and noAnimToggleUi.setState then noAnimToggleUi.setState(animState) end
+end
 addButton(cTweaks, "Reset All Tweaks", function()
 	ClientTweaks.ResetAll()
 end)
