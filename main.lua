@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Mobile-Optimised Glass UI + Live Wallpapers + Aimbot + Buddy Sword X + ESP + Client Tweaks + Soru + Movement + Widgets + Auto Save + Smart Macro + Auto Buso + Auto Ken + Auto V3 + Auto V4 ]]
+--[[ ETHEREAL HUB | Crash-Resistant Mobile Glass UI ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9"
+local APP_VERSION = "v4.9.1"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -52,16 +52,11 @@ local State = {
 	Rainbow = false,
 	RainbowSpeed = 0.4,
 	BgIdx = 1,
-	LiveWallpaperMode = "Drift",
-	LiveWallpaperSpeed = 1.0,
 	RainEnabled = false,
-	MaxRainDrops = 8,
-	RainPoolCapacity = 16,
-	IntroCompleted = false,
-	UiReady = false,
-	UiOpened = false,
+	MaxRainDrops = 6,
+	RainPoolCapacity = 10,
 	SuspendSave = false,
-	AutoSaveEnabled = true,
+	AutoSaveEnabled = false,
 	ShowFPS = false,
 }
 
@@ -253,8 +248,6 @@ local MovementEngine = (function()
 	function Engine.SetWalkSpeed(enabled, value)
 		Engine.WalkSpeedEnabled = (enabled == true)
 		if value then Engine.WalkSpeedValue = tonumber(value) or 150 end
-		_G.DarlingX_CustomWalkSpeed = Engine.WalkSpeedEnabled
-		_G.DarlingX_WalkSpeedVal = Engine.WalkSpeedValue
 		if not Engine.WalkSpeedEnabled then
 			pcall(function() local _, hum = getChar(); if hum then hum.WalkSpeed = 16 end end)
 		end
@@ -263,14 +256,11 @@ local MovementEngine = (function()
 
 	function Engine.SetWalkSpeedValue(val)
 		Engine.WalkSpeedValue = tonumber(val) or 150
-		_G.DarlingX_WalkSpeedVal = Engine.WalkSpeedValue
 	end
 
 	function Engine.SetDashLength(enabled, value)
 		Engine.DashLengthEnabled = (enabled == true)
 		if value then Engine.DashLengthValue = tonumber(value) or 30 end
-		_G.DarlingX_DashLengthEnabled = Engine.DashLengthEnabled
-		_G.DarlingX_DashLength = Engine.DashLengthValue
 		if Engine.DashThread then pcall(task.cancel, Engine.DashThread); Engine.DashThread = nil end
 		if Engine.DashLengthEnabled and State.Running then
 			Engine.DashThread = task.spawn(function()
@@ -286,11 +276,6 @@ local MovementEngine = (function()
 				end
 				Engine.DashThread = nil
 			end)
-		else
-			pcall(function()
-				local char = lp and lp.Character
-				if char then char:SetAttribute("DashLength", 1); char:SetAttribute("DashLengthAir", 1) end
-			end)
 		end
 	end
 
@@ -302,11 +287,11 @@ local MovementEngine = (function()
 			hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
 			hum:ChangeState(Enum.HumanoidStateType.Jumping)
 			hum.Jump = true
-			local existing = hrp:FindFirstChild("DarlingSuperJump")
+			local existing = hrp:FindFirstChild("EtherealSuperJump")
 			if existing then existing:Destroy() end
 			local power = Engine.SuperJumpPower or 216
 			local bv = Instance.new("BodyVelocity")
-			bv.Name = "DarlingSuperJump"
+			bv.Name = "EtherealSuperJump"
 			bv.MaxForce = Vector3.new(0, 1e7, 0)
 			bv.Velocity = Vector3.new(0, power, 0)
 			bv.Parent = hrp
@@ -318,20 +303,14 @@ local MovementEngine = (function()
 	function Engine.SetSuperJump(enabled, power)
 		Engine.SuperJumpEnabled = (enabled == true)
 		if power then Engine.SuperJumpPower = tonumber(power) or 216 end
-		_G.DarlingX_SuperJump = Engine.SuperJumpEnabled
-		_G.DarlingX_SuperJumpPower = Engine.SuperJumpPower
-		local ew = _G.DarlingX_ExtraWidgets
-		if ew and ew.SetSuperJumpWidgetVisible then pcall(ew.SetSuperJumpWidgetVisible, Engine.SuperJumpEnabled) end
 	end
 
 	function Engine.SetSuperJumpPower(power)
 		Engine.SuperJumpPower = tonumber(power) or 216
-		_G.DarlingX_SuperJumpPower = Engine.SuperJumpPower
 	end
 
 	function Engine.SetInfiniteJump(enabled)
 		Engine.InfiniteJumpEnabled = (enabled == true)
-		_G.DarlingX_InfJump = Engine.InfiniteJumpEnabled
 		if Engine.InfiniteJumpEnabled and State.Running and not Engine.JumpRequestConn then
 			Engine.JumpRequestConn = UserInputService.JumpRequest:Connect(function()
 				if not State.Running or not Engine.InfiniteJumpEnabled then return end
@@ -346,14 +325,13 @@ local MovementEngine = (function()
 
 	function Engine.SetNoclip(enabled)
 		Engine.NoclipEnabled = (enabled == true)
-		_G.DarlingX_Noclip = Engine.NoclipEnabled
 		syncStepped()
 	end
 
 	local function getWaterPlatform()
 		if Engine.WaterPlatform and Engine.WaterPlatform.Parent then return Engine.WaterPlatform end
 		local plat = Instance.new("Part")
-		plat.Name = "DarlingWaterPlatform"
+		plat.Name = "EtherealWaterPlatform"
 		plat.Size = Vector3.new(200, 1, 200)
 		plat.Transparency = 1; plat.Anchored = true; plat.CanCollide = false; plat.CanTouch = false; plat.CanQuery = false; plat.CastShadow = false
 		plat.Parent = Workspace
@@ -363,7 +341,6 @@ local MovementEngine = (function()
 
 	function Engine.SetWalkOnWater(enabled)
 		Engine.WalkOnWaterEnabled = (enabled == true)
-		_G.DarlingX_WalkOnWater = Engine.WalkOnWaterEnabled
 		if Engine.WalkOnWaterEnabled and State.Running and not Engine.WaterConn then
 			Engine.WaterConn = RunService.Heartbeat:Connect(function()
 				if not State.Running or not Engine.WalkOnWaterEnabled then return end
@@ -384,7 +361,6 @@ local MovementEngine = (function()
 
 	function Engine.SetAntiLava(enabled)
 		Engine.AntiLavaEnabled = (enabled == true)
-		_G.DarlingX_AntiLava = Engine.AntiLavaEnabled
 		if Engine.AntiLavaEnabled and State.Running then
 			if not Engine.AntiLavaConn then
 				local timer = 0
@@ -440,19 +416,17 @@ local MovementEngine = (function()
 	function Engine.SetFly(enabled, speed)
 		Engine.FlyEnabled = (enabled == true)
 		if speed then Engine.FlySpeed = tonumber(speed) or 70 end
-		_G.DarlingX_Fly = Engine.FlyEnabled
-		_G.DarlingX_FlySpeed = Engine.FlySpeed
 		if Engine.FlyEnabled and State.Running then
 			local char, hum, hrp = getChar()
 			if not char or not hum or not hrp then return end
 			if not Engine.FlyBodyVelocity or not Engine.FlyBodyVelocity.Parent then
 				local bv = Instance.new("BodyVelocity")
-				bv.Name = "DarlingFlyVelocity"; bv.MaxForce = Vector3.one * 1e6; bv.Velocity = Vector3.zero; bv.Parent = hrp
+				bv.Name = "EtherealFlyVelocity"; bv.MaxForce = Vector3.one * 1e6; bv.Velocity = Vector3.zero; bv.Parent = hrp
 				Engine.FlyBodyVelocity = bv
 			end
 			if not Engine.FlyBodyGyro or not Engine.FlyBodyGyro.Parent then
 				local bg = Instance.new("BodyGyro")
-				bg.Name = "DarlingFlyGyro"; bg.MaxTorque = Vector3.one * 1e6; bg.P = 10000; bg.Parent = hrp
+				bg.Name = "EtherealFlyGyro"; bg.MaxTorque = Vector3.one * 1e6; bg.P = 10000; bg.Parent = hrp
 				Engine.FlyBodyGyro = bg
 			end
 			hum.PlatformStand = true
@@ -482,7 +456,6 @@ local MovementEngine = (function()
 
 	function Engine.SetFlySpeed(speed)
 		Engine.FlySpeed = tonumber(speed) or 70
-		_G.DarlingX_FlySpeed = Engine.FlySpeed
 	end
 
 	function Engine.ResetAll()
@@ -632,7 +605,6 @@ local ClientTweaks = (function()
 		local target = (state == true)
 		if Tweaks.NoCameraShakeEnabled == target then return end
 		Tweaks.NoCameraShakeEnabled = target
-		_G.MMHub_NoCameraShake = target
 		if target and not Tweaks.NoCameraShakeConn then
 			Tweaks.NoCameraShakeConn = RunService.RenderStepped:Connect(function()
 				if not Tweaks.NoCameraShakeEnabled or not State.Running then return end
@@ -658,7 +630,6 @@ local ClientTweaks = (function()
 		local target = (state == true)
 		if Tweaks.MuteBackgroundMusicEnabled == target then return end
 		Tweaks.MuteBackgroundMusicEnabled = target
-		_G.MMHub_MuteBackgroundMusic = target
 		if target then
 			for _, obj in ipairs(SoundService:GetDescendants()) do if obj:IsA("Sound") then muteSound(obj) end end
 			if not Tweaks.MusicAddedConn then
@@ -784,7 +755,7 @@ local SoruController = (function()
 	end
 
 	local function setupHook()
-		if Ctrl.Hooked or _G.MMHub_MouseIndexHooked or type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
+		if Ctrl.Hooked or _G.EtherealHub_SoruHooked or type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
 		local ok = pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
@@ -794,7 +765,7 @@ local SoruController = (function()
 				end
 				return oldIndex(self, key)
 			end))
-			_G.MMHub_MouseIndexHooked = true
+			_G.EtherealHub_SoruHooked = true
 			Ctrl.Hooked = true
 		end)
 		if not ok then Ctrl.Hooked = false end
@@ -1147,7 +1118,7 @@ local FastAttackEngine = (function()
 		Eng._thread = task.spawn(function()
 			while State.Running and Eng.Enabled do
 				pcall(burst)
-				task.wait(math.max(tonumber(Eng.Cooldown) or 0.045, 0.03))
+				task.wait(math.max(tonumber(Eng.Cooldown) or 0.045, 0.04))
 			end
 			Eng._thread = nil
 		end)
@@ -1166,13 +1137,12 @@ local AimbotCore = (function()
 	local Core = {
 		PlayerAimEnabled = false, NPCAimEnabled = false, TeamCheck = false,
 		AimMode = "360", TargetPriority = "Nearest", TargetPart = "Head", TargetHitbox = "Head",
-		MaxRange = 2500, PredictionEnabled = true, PredictionAmount = 0.12,
+		MaxRange = 1200, PredictionEnabled = true, PredictionAmount = 0.12,
 		BuddySwordXEnabled = false,
 		FOV = { Visible = false, Radius = 100, Mode = "Center", Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		Tracers = { Visible = false, Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		CurrentTargetPart = nil, CurrentTargetPosition = nil, CurrentTargetCharacter = nil,
-		BlacklistedKeys = { Melee = { Z = false, X = false, C = false } },
-		Hooked = false, Conn = nil, _lastScan = 0, _scanInterval = 0.12,
+		Hooked = false, Conn = nil, _lastScan = 0, _scanInterval = 0.15,
 	}
 
 	local function alive(char)
@@ -1238,7 +1208,8 @@ local AimbotCore = (function()
 		local folder = Workspace:FindFirstChild("Enemies")
 		if folder then
 			local children = folder:GetChildren()
-			for i = 1, #children do
+			local limit = math.min(#children, 120)
+			for i = 1, limit do
 				local m = children[i]
 				if m:IsA("Model") and alive(m) then
 					local part = getPart(m)
@@ -1312,37 +1283,6 @@ local AimbotCore = (function()
 				end
 				return oldIndex(self, key)
 			end))
-
-			local oldNamecall
-			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-				if State.Running and not (checkcaller and checkcaller()) and shouldRedirectAim() then
-					local method = (type(getnamecallmethod) == "function" and getnamecallmethod()) or ""
-					local part, pos = Core.CurrentTargetPart, Core.CurrentTargetPosition
-					if part and pos and (method == "FireServer" or method == "InvokeServer") then
-						local args = { ... }
-						local changed = false
-						for i = 1, #args do
-							local v = args[i]
-							if typeof(v) == "Vector3" and v.Magnitude > 5 then
-								local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-								if lpHRP and (v - lpHRP.Position).Magnitude > 6 then
-									args[i] = pos
-									changed = true
-								end
-							elseif typeof(v) == "CFrame" then
-								local lpHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-								if lpHRP and (v.Position - lpHRP.Position).Magnitude > 6 then
-									args[i] = CFrame.new(pos, pos + v.LookVector)
-									changed = true
-								end
-							end
-						end
-						if changed then return oldNamecall(self, unpack(args)) end
-					end
-				end
-				return oldNamecall(self, ...)
-			end))
-
 			_G.EtherealHub_AimHooked = true
 			Core.Hooked = true
 		end)
@@ -1353,12 +1293,16 @@ local AimbotCore = (function()
 		if Core.Conn or not State.Running then return end
 		pcall(installHooks)
 		Core._lastScan = 0
-		Core.Conn = RunService.RenderStepped:Connect(function()
+		local accum = 0
+		Core.Conn = RunService.Heartbeat:Connect(function(dt)
 			if not State.Running then return end
 			if not (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled) then
 				Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 				return
 			end
+			accum += dt
+			if accum < 0.08 then return end
+			accum = 0
 			pcall(function() Core.RefreshTargetNow(false) end)
 		end)
 	end
@@ -1531,8 +1475,7 @@ end)()
 local ESPModule = (function()
 	local ESP = {
 		Enabled = false, Style = "2D Boxes", Boxes = true, Names = true, Health = true,
-		Distance = true, Fruit = true, Bounty = true, Level = true, Tool = true, Chams = false, Tracers = false,
-		Cache = {}, Conn = nil, _lastUpdate = 0,
+		Distance = true, Chams = false, Cache = {}, Conn = nil, _lastUpdate = 0,
 	}
 	local gui = nil
 
@@ -1612,7 +1555,7 @@ local ESPModule = (function()
 		ESP.Conn = RunService.RenderStepped:Connect(function()
 			if not ESP.Enabled or not State.Running then return end
 			local now = os.clock()
-			if now - ESP._lastUpdate < 0.04 then return end
+			if now - ESP._lastUpdate < 0.05 then return end
 			ESP._lastUpdate = now
 			for _, p in ipairs(Players:GetPlayers()) do
 				if p ~= lp then
@@ -1792,7 +1735,7 @@ Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 14)
 RegisterThemeStroke(Instance.new("UIStroke", FloatingOpen))
 
 local Main = Instance.new("Frame", ScreenGui)
-Main.Name = "EtherealHub_MainWindow"; Main.Visible = false; Main.Size = UDim2.fromOffset(0, 0); Main.Position = UDim2.fromScale(0.5, 0.5)
+Main.Name = "EtherealHub_MainWindow"; Main.Visible = false; Main.Size = UDim2.fromOffset(468, 326); Main.Position = UDim2.new(0.5, -234, 0.5, -163)
 Main.BackgroundColor3 = Color3.fromRGB(12, 14, 24); Main.BackgroundTransparency = 0.12; Main.ClipsDescendants = true; Main.Active = true
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 22)
 addGlassGradient(Main, Color3.fromRGB(26, 30, 46), Color3.fromRGB(10, 12, 20), 0.1, 0.22)
@@ -1872,16 +1815,16 @@ SubTitle.Text = "by " .. APP_AUTHOR .. " • Mobile Glass UI"; SubTitle.Font = E
 RegisterThemeText(SubTitle)
 
 local function minimizeUI()
-	TweenService:Create(Main, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.In), { Size = UDim2.fromOffset(0, 0), Position = UDim2.fromScale(0.5, 0.5) }):Play()
-	task.wait(0.18)
 	Main.Visible = false; FloatingOpen.Visible = true
 end
 
 local function maximizeUI()
 	if not State.Running then return end
 	ScreenGui.Enabled = true
-	FloatingOpen.Visible = false; Main.Visible = true; Main.Size = UDim2.fromOffset(0, 0); Main.Position = UDim2.fromScale(0.5, 0.5)
-	TweenService:Create(Main, TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(468, 326), Position = UDim2.new(0.5, -234, 0.5, -163) }):Play()
+	FloatingOpen.Visible = false
+	Main.Size = UDim2.fromOffset(468, 326)
+	Main.Position = UDim2.new(0.5, -234, 0.5, -163)
+	Main.Visible = true
 	if State.RainEnabled then refreshRain() end
 end
 
@@ -2146,10 +2089,9 @@ end
 
 local loadSaved = nil
 
--- Build all 10 tabs in isolated blocks
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
-	CreateLabel(homeSec, "Mobile Glass UI + Aimbot + Buddy Sword X + ESP + Macro")
+	CreateLabel(homeSec, "Crash-Resistant Mobile Glass UI")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
 	CreateButton(homeSec, "Rejoin Server", function()
 		local ts = game:GetService("TeleportService")
@@ -2174,7 +2116,7 @@ do
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
-	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 3000, 2500, function(v) AimbotCore.MaxRange = v end)
+	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1200, function(v) AimbotCore.MaxRange = v end)
 	CreateToggle(aimSec, "Prediction", "Velocity Prediction", true, function(v) AimbotCore.PredictionEnabled = v end)
 	CreateSlider(aimSec, "PredAmt", "Prediction Amount", 0, 0.35, 0.12, function(v) AimbotCore.PredictionAmount = v end)
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
@@ -2185,7 +2127,7 @@ do
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
 	CreateToggle(pvpSec, "FastAtk", "Fast Attack Burst", false, function(v) if v then FastAttackEngine.enable() else FastAttackEngine.disable() end end)
-	CreateSlider(pvpSec, "AtkDelay", "Attack Delay (s)", 0.03, 0.25, 0.045, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
+	CreateSlider(pvpSec, "AtkDelay", "Attack Delay (s)", 0.04, 0.25, 0.05, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
 	CreateSlider(pvpSec, "AtkRange", "Attack Range", 20, 150, 65, function(v) FastAttackEngine.Distance = v end)
 	CreateToggle(pvpSec, "AutoBuso", "Auto Buso", false, function(v) HakiController.SetAutoBuso(v) end)
 	CreateToggle(pvpSec, "AutoKen", "Auto Ken", false, function(v) HakiController.SetAutoKen(v) end)
@@ -2268,24 +2210,15 @@ do
 			if exMakeDir and exIsDir and not exIsDir(CONFIG_FOLDER) then exMakeDir(CONFIG_FOLDER) end
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
-				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, buddyX = BuddySwordXModule.Enabled, teamCheck = AimbotCore.TeamCheck,
-				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
+				teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
 				maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount,
-				fovVis = FOVModule.Enabled, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode, tracers = TracersModule.Enabled,
-				fastAtk = FastAttackEngine.Enabled, atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance,
-				buso = HakiController.AutoBusoEnabled, ken = HakiController.AutoKenEnabled, v3 = HakiController.AutoV3Enabled, v4 = HakiController.AutoV4Enabled,
-				macroTrig = MacroEngine.Enabled, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton,
-				soruInf = SoruController.InfiniteEnabled, soruAim = SoruController.AimbotEnabled, soruCombo = SoruController.SkillComboEnabled,
+				fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
+				atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance,
+				macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton,
 				soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey, soruDelay = SoruController.SkillDelay,
-				espEn = ESPModule.Enabled, espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
-				lockWid = WidgetsModule.Locked,
-				walkEn = MovementEngine.WalkSpeedEnabled, walkVal = MovementEngine.WalkSpeedValue,
-				sJumpEn = MovementEngine.SuperJumpEnabled, sJumpPow = MovementEngine.SuperJumpPower,
-				infJump = MovementEngine.InfiniteJumpEnabled, noclip = MovementEngine.NoclipEnabled,
-				waterWalk = MovementEngine.WalkOnWaterEnabled, antiLava = MovementEngine.AntiLavaEnabled,
-				flyEn = MovementEngine.FlyEnabled, flySpd = MovementEngine.FlySpeed,
-				fflags = ClientTweaks.FFlags1Enabled, noAnim = ClientTweaks.NoAnimEnabled, noShake = ClientTweaks.NoCameraShakeEnabled,
-				muteMusic = ClientTweaks.MuteBackgroundMusicEnabled, showFPS = State.ShowFPS,
+				espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
+				lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue, sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed,
+				showFPS = State.ShowFPS,
 			}
 			exWrite(CONFIG_FILE, HttpService:JSONEncode(data))
 			if manual then Notify("Auto Save", "Configuration saved.", 2, true) end
@@ -2305,69 +2238,8 @@ do
 			if type(d.bgIdx) == "number" then ApplyWallpaperByIndex(d.bgIdx, true) end
 			if type(d.rain) == "boolean" then State.RainEnabled = d.rain; if Controls.RainEn then Controls.RainEn.Set(d.rain, true) end end
 			if type(d.rainCount) == "number" then State.MaxRainDrops = d.rainCount; if Controls.RainCnt then Controls.RainCnt.Set(d.rainCount, true) end end
-			local function setTog(k, v, fn) if type(v) == "boolean" then if Controls[k] then Controls[k].Set(v, true) end; if fn then fn(v) end end end
-			local function setSld(k, v, fn) if type(v) == "number" then if Controls[k] then Controls[k].Set(v, true) end; if fn then fn(v) end end end
-			local function setDrp(k, v, fn) if v ~= nil then if Controls[k] then Controls[k].Set(v, true) end; if fn then fn(v) end end end
-
-			setTog("PlayerAim", d.playerAim, function(v) AimbotCore.PlayerAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end end)
-			setTog("NPCAim", d.npcAim, function(v) AimbotCore.NPCAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end end)
-			setTog("BuddyX", d.buddyX, function(v) BuddySwordXModule.setEnabled(v) end)
-			setTog("TeamCheck", d.teamCheck, function(v) AimbotCore.TeamCheck = v end)
-			setDrp("Hitbox", d.hitbox, function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
-			setDrp("AimMode", d.aimMode, function(v) AimbotCore.AimMode = v end)
-			setDrp("Priority", d.priority, function(v) AimbotCore.TargetPriority = v end)
-			setSld("MaxRange", d.maxRange, function(v) AimbotCore.MaxRange = v end)
-			setTog("Prediction", d.pred, function(v) AimbotCore.PredictionEnabled = v end)
-			setSld("PredAmt", d.predAmt, function(v) AimbotCore.PredictionAmount = v end)
-			setTog("FOVVis", d.fovVis, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
-			setSld("FOVRad", d.fovRad, function(v) FOVModule.setRadius(v) end)
-			setDrp("FOVMode", d.fovMode, function(v) FOVModule.setMode(v) end)
-			setTog("TracersVis", d.tracers, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
-
-			setTog("FastAtk", d.fastAtk, function(v) if v then FastAttackEngine.enable() else FastAttackEngine.disable() end end)
-			setSld("AtkDelay", d.atkDelay, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
-			setSld("AtkRange", d.atkRange, function(v) FastAttackEngine.Distance = v end)
-			setTog("AutoBuso", d.buso, HakiController.SetAutoBuso)
-			setTog("AutoKen", d.ken, HakiController.SetAutoKen)
-			setTog("AutoV3", d.v3, HakiController.SetAutoV3)
-			setTog("AutoV4", d.v4, HakiController.SetAutoV4)
-
-			setTog("MacroTrig", d.macroTrig, MacroEngine.toggle)
-			setTog("MacroLoop", d.macroLoop, function(v) MacroEngine.Loop = v; MacroEngine.LoopMode = v end)
-			if type(d.macroSlot) == "number" then MacroEngine.ActiveSlot = d.macroSlot; MacroEngine.Blocks = MacroEngine.Slots[d.macroSlot].Blocks; if Controls.MacroSlot then Controls.MacroSlot.Set(tostring(d.macroSlot), true) end end
-			setTog("MacroBtn", d.macroBtn, MacroEngine.ensureMobileButton)
-
-			setTog("SoruInf", d.soruInf, SoruController.setInfinite)
-			setTog("SoruAim", d.soruAim, SoruController.setAimbot)
-			setTog("SoruCombo", d.soruCombo, SoruController.setSkillCombo)
-			setDrp("SoruWpn", d.soruWpn, function(v) SoruController.SkillWeapon = v end)
-			setDrp("SoruKey", d.soruKey, function(v) SoruController.SkillKey = v end)
-			setSld("SoruDelay", d.soruDelay, function(v) SoruController.SkillDelay = v end)
-
-			setTog("ESPEn", d.espEn, ESPModule.toggle)
-			setDrp("ESPStyle", d.espStyle, function(v) ESPModule.Style = v end)
-			setTog("ESPBoxes", d.espBoxes, function(v) ESPModule.Boxes = v end)
-			setTog("ESPHealth", d.espHealth, function(v) ESPModule.Health = v end)
-			setTog("ESPDist", d.espDist, function(v) ESPModule.Distance = v end)
-			setTog("ESPChams", d.espChams, function(v) ESPModule.Chams = v end)
-
-			setTog("LockWid", d.lockWid, WidgetsModule.SetLocked)
-			setTog("WalkEn", d.walkEn, function(v) MovementEngine.SetWalkSpeed(v) end)
-			setSld("WalkVal", d.walkVal, MovementEngine.SetWalkSpeedValue)
-			setTog("SJumpEn", d.sJumpEn, function(v) MovementEngine.SetSuperJump(v) end)
-			setSld("SJumpPow", d.sJumpPow, MovementEngine.SetSuperJumpPower)
-			setTog("InfJump", d.infJump, MovementEngine.SetInfiniteJump)
-			setTog("Noclip", d.noclip, MovementEngine.SetNoclip)
-			setTog("WaterWalk", d.waterWalk, MovementEngine.SetWalkOnWater)
-			setTog("AntiLava", d.antiLava, MovementEngine.SetAntiLava)
-			setTog("FlyEn", d.flyEn, function(v) MovementEngine.SetFly(v) end)
-			setSld("FlySpd", d.flySpd, MovementEngine.SetFlySpeed)
-
-			setTog("FFlags", d.fflags, ClientTweaks.SetFFlags1)
-			setTog("NoAnim", d.noAnim, ClientTweaks.SetNoAnimations)
-			setTog("NoShake", d.noShake, ClientTweaks.SetNoCameraShake)
-			setTog("MuteMusic", d.muteMusic, ClientTweaks.SetMuteBackgroundMusic)
-			setTog("ShowFPS", d.showFPS, SetFPSPingVisible)
+			if type(d.maxRange) == "number" then AimbotCore.MaxRange = d.maxRange; if Controls.MaxRange then Controls.MaxRange.Set(d.maxRange, true) end end
+			if type(d.showFPS) == "boolean" then SetFPSPingVisible(d.showFPS); if Controls.ShowFPS then Controls.ShowFPS.Set(d.showFPS, true) end end
 		end)
 		State.SuspendSave = false
 		return true
@@ -2375,7 +2247,7 @@ do
 
 	ThemeRegistry.TriggerSave = function() saveNow(false) end
 
-	CreateToggle(saveSec, "AutoSaveEn", "Auto Save Settings", true, function(v) State.AutoSaveEnabled = v; if v then saveNow(false) end end)
+	CreateToggle(saveSec, "AutoSaveEn", "Auto Save Settings", false, function(v) State.AutoSaveEnabled = v; if v then saveNow(false) end end)
 	CreateButton(saveSec, "Save Config Now", function() saveNow(true) end)
 	CreateButton(saveSec, "Load Saved Config", function()
 		if loadSaved() then Notify("Auto Save", "Loaded saved configuration.", 2, true)
@@ -2425,12 +2297,9 @@ _G.EtherealHub = {
 	WidgetsModule = WidgetsModule,
 }
 
-task.defer(function()
+task.delay(0.35, function()
 	if not State.Running then return end
 	pcall(function() SelectTab("Home") end)
 	pcall(maximizeUI)
-	task.delay(0.15, function()
-		if State.Running and loadSaved then pcall(loadSaved) end
-		if State.Running then Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.") end
-	end)
+	if State.Running then Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.", 2, true) end
 end)
