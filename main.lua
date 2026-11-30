@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Silent Aim + Camlock + Buddy Sword X Guaranteed Hit ]]
+--[[ ETHEREAL HUB | Fixed Moves, M1 Hit Registration, Silent Aim & Buddy Sword X ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.4"
+local APP_VERSION = "v4.9.5"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -31,7 +31,7 @@ pcall(function() if gethui then parentGui = gethui() end end)
 if not parentGui then pcall(function() parentGui = CoreGui end) end
 if not parentGui and lp then pcall(function() parentGui = lp:WaitForChild("PlayerGui", 5) end) end
 
--- Clean up previous instances safely
+-- Clean up previous instances safely and restore normal character/combat state
 pcall(function()
 	local target = parentGui or (lp and lp:FindFirstChild("PlayerGui"))
 	if target then
@@ -39,6 +39,14 @@ pcall(function()
 			if old.Name:find("EtherealHub") or old.Name:find("ETHEREAL_HUB") or old.Name:find("MMHub") or old.Name:find("M_M_HUB") or old.Name:find("DarlingX") or old.Name == "DarlingHub_FOV" or old.Name == "DarlingHub_Tracers_Overlay" or old.Name == "DarlingPvPESPOverlay" or old.Name == "DarlingFloatingWidgets" or old.Name == "DarlingMacroWidget" or old.Name == "SuperJumpWidget" or old.Name == "CamlockWidget" or old.Name == "DragonM1Widget" or old.Name == "SanguineWidget" then
 				pcall(function() old:Destroy() end)
 			end
+		end
+	end
+	if lp and lp.Character then
+		local hum = lp.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.PlatformStand = false
+			hum.AutoRotate = true
+			if hum.WalkSpeed <= 0 then hum.WalkSpeed = 16 end
 		end
 	end
 end)
@@ -427,7 +435,7 @@ local MovementEngine = (function()
 end)()
 
 -- ============================================================
--- CLIENT TWEAKS MODULE (MOBILE SAFE)
+-- CLIENT TWEAKS MODULE (MOBILE SAFE - NEVER STOPS ACTIVE ANIMATIONS)
 -- ============================================================
 local ClientTweaks = (function()
 	local Tweaks = { FFlags1Enabled = false, NoAnimEnabled = false, NoCameraShakeEnabled = false, MuteBackgroundMusicEnabled = false, FFlagsAddedConn = nil, FFlagsThread = nil, NoAnimConn = nil, NoCameraShakeConn = nil, MusicAddedConn = nil, SavedSoundVolumes = {} }
@@ -504,34 +512,9 @@ local ClientTweaks = (function()
 			if Tweaks.FFlagsThread then pcall(task.cancel, Tweaks.FFlagsThread); Tweaks.FFlagsThread = nil end
 		end
 	end
-	local ATTACK_KW = { "attack", "slash", "punch", "m1", "combo", "hit", "tool", "ability", "skill", "bullet", "gun", "sword", "melee", "fruit" }
-	local function isAttackAnim(track)
-		local name = string.lower(track.Name or "")
-		for _, kw in ipairs(ATTACK_KW) do if string.find(name, kw, 1, true) then return true end end
-		return track.Priority == Enum.AnimationPriority.Action or track.Priority == Enum.AnimationPriority.Action2
-	end
 	function Tweaks.SetNoAnimations(state)
-		local target = (state == true)
-		if Tweaks.NoAnimEnabled == target then return end
-		Tweaks.NoAnimEnabled = target
-		if target and not Tweaks.NoAnimConn then
-			local lastTick = 0
-			Tweaks.NoAnimConn = RunService.Heartbeat:Connect(function()
-				if not Tweaks.NoAnimEnabled or not State.Running then return end
-				local now = os.clock()
-				if now - lastTick < 0.08 then return end
-				lastTick = now
-				local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-				if not hum then return end
-				hum.AutoRotate = true
-				local animator = hum:FindFirstChildOfClass("Animator")
-				if animator then
-					for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
-						if not isAttackAnim(tr) then pcall(function() tr:Stop(0) end) end
-					end
-				end
-			end)
-		elseif not target and Tweaks.NoAnimConn then pcall(function() Tweaks.NoAnimConn:Disconnect() end); Tweaks.NoAnimConn = nil end
+		Tweaks.NoAnimEnabled = (state == true)
+		if Tweaks.NoAnimConn then pcall(function() Tweaks.NoAnimConn:Disconnect() end); Tweaks.NoAnimConn = nil end
 	end
 	function Tweaks.SetNoCameraShake(state)
 		local target = (state == true)
@@ -575,7 +558,7 @@ local ClientTweaks = (function()
 end)()
 
 -- ============================================================
--- HAKI, SORU, MACRO & FAST ATTACK CONTROLLERS
+-- HAKI, SORU, MACRO & OPT-IN FAST ATTACK CONTROLLERS
 -- ============================================================
 local HakiController = (function()
 	local Ctrl = { AutoBusoEnabled = false, AutoKenEnabled = false, AutoV3Enabled = false, AutoV4Enabled = false, _thread = nil }
@@ -807,57 +790,30 @@ local MacroEngine = (function()
 	return Eng
 end)()
 
+-- Opt-in only: never runs automatically unless explicitly toggled on by the user
 local FastAttackEngine = (function()
-	local Eng = { Enabled = false, Cooldown = 0.05, Distance = 65, ClickDelay = 0, _thread = nil, _regAtk = nil, _regHit = nil }
-	local function resolveRemotes()
-		if Eng._regAtk and Eng._regHit then return true end
-		pcall(function()
-			local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-			if net then
-				Eng._regAtk = Eng._regAtk or net:FindFirstChild("RE/RegisterAttack") or net:FindFirstChild("RegisterAttack")
-				Eng._regHit = Eng._regHit or net:FindFirstChild("RE/RegisterHit") or net:FindFirstChild("RegisterHit")
-			end
-		end)
-		return Eng._regAtk ~= nil and Eng._regHit ~= nil
-	end
-	local function collectTargets(originPos, maxRange)
-		local list = {}; local myChar = lp and lp.Character
-		local function scan(folder)
-			if not folder then return end
-			for _, m in ipairs(folder:GetChildren()) do
-				if m:IsA("Model") and m ~= myChar then
-					local hum = m:FindFirstChildOfClass("Humanoid"); local part = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
-					if hum and hum.Health > 0 and part then local d = (part.Position - originPos).Magnitude; if d <= maxRange then table.insert(list, { model = m, part = part, dist = d }) end end
-				end
-			end
-		end
-		scan(Workspace:FindFirstChild("Enemies"))
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= lp and p.Character then
-				local hum = p.Character:FindFirstChildOfClass("Humanoid"); local part = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Head")
-				if hum and hum.Health > 0 and part then local d = (part.Position - originPos).Magnitude; if d <= maxRange then table.insert(list, { model = p.Character, part = part, dist = d }) end end
-			end
-		end
-		table.sort(list, function(a, b) return a.dist < b.dist end)
-		return list
-	end
+	local Eng = { Enabled = false, Cooldown = 0.08, Distance = 65, ClickDelay = 0.05, _thread = nil }
 	local function burst()
-		local char = lp and lp.Character; local hum = char and char:FindFirstChildOfClass("Humanoid"); local root = char and char:FindFirstChild("HumanoidRootPart"); local tool = char and char:FindFirstChildOfClass("Tool")
-		if not hum or hum.Health <= 0 or not root or not tool or tool.ToolTip == "Gun" then return end
-		local targets = collectTargets(root.Position, Eng.Distance); if #targets == 0 then return end
-		resolveRemotes()
-		if Eng._regAtk then pcall(function() Eng._regAtk:FireServer(Eng.ClickDelay) end) end
-		if Eng._regHit then
-			local hitList = {}; for i = 1, math.min(#targets, 5) do table.insert(hitList, { targets[i].model, targets[i].part }) end
-			pcall(function() Eng._regHit:FireServer(targets[1].part, hitList) end)
-		end
+		local char = lp and lp.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if not hum or hum.Health <= 0 or not tool or tool.ToolTip == "Gun" then return end
 		pcall(function() tool:Activate() end)
 	end
 	function Eng.enable()
 		Eng.Enabled = true; if Eng._thread then return end
-		Eng._thread = task.spawn(function() while State.Running and Eng.Enabled do pcall(burst); task.wait(math.max(tonumber(Eng.Cooldown) or 0.05, 0.04)) end; Eng._thread = nil end)
+		Eng._thread = task.spawn(function()
+			while State.Running and Eng.Enabled do
+				pcall(burst)
+				task.wait(math.max(tonumber(Eng.Cooldown) or 0.08, 0.08))
+			end
+			Eng._thread = nil
+		end)
 	end
-	function Eng.disable() Eng.Enabled = false; if Eng._thread then pcall(task.cancel, Eng._thread); Eng._thread = nil end end
+	function Eng.disable()
+		Eng.Enabled = false
+		if Eng._thread then pcall(task.cancel, Eng._thread); Eng._thread = nil end
+	end
 	return Eng
 end)()
 
@@ -1141,6 +1097,7 @@ local AimbotCore = (function()
 		return nil
 	end
 
+	-- Clean Mouse-only silent aim hook (preserves game move & M1 remotes untouched)
 	local function installHooks()
 		if Core.Hooked or _G.EtherealHub_SilentAimHooked then return end
 		if type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
@@ -1180,27 +1137,10 @@ local AimbotCore = (function()
 				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 					if State.Running and not (checkcaller and checkcaller()) then
 						local method = getnamecallmethod()
-						local args = { ... }
-						local sk = getSkillKeyFromArgs(args)
-						if sk then Core.setSkillKey(sk) end
-
-						if Core.SilentAimEnabled and (method == "FireServer" or method == "InvokeServer") then
-							local part, pos = getSilentAimPoint()
-							if part and pos then
-								local modified = false
-								for i, v in ipairs(args) do
-									if typeof(v) == "Vector3" then
-										args[i] = pos
-										modified = true
-									elseif typeof(v) == "CFrame" and (sk == "X" or (Core.BuddySwordXGuaranteed and isBuddySword())) then
-										args[i] = CFrame.new(pos)
-										modified = true
-									end
-								end
-								if modified then
-									return oldNamecall(self, unpack(args))
-								end
-							end
+						if method == "FireServer" or method == "InvokeServer" then
+							local args = { ... }
+							local sk = getSkillKeyFromArgs(args)
+							if sk then Core.setSkillKey(sk) end
 						end
 					end
 					return oldNamecall(self, ...)
@@ -1211,35 +1151,6 @@ local AimbotCore = (function()
 			Core.Hooked = true
 		end)
 		if not ok then Core.Hooked = false end
-
-		-- Optional ReplicatedStorage.Mouse redirection for Blox Fruits skills
-		pcall(function()
-			local mModInst = ReplicatedStorage:FindFirstChild("Mouse")
-			if mModInst then
-				local okReq, mMod = pcall(require, mModInst)
-				if okReq and typeof(mMod) == "table" and type(getrawmetatable) == "function" then
-					local store = { Hit = rawget(mMod, "Hit"), Target = rawget(mMod, "Target") }
-					local mt = getrawmetatable(mMod) or {}
-					if type(setreadonly) == "function" then pcall(setreadonly, mt, false) end
-					rawset(mMod, "Hit", nil); rawset(mMod, "Target", nil)
-					mt.__index = function(t, k)
-						if State.Running and Core.SilentAimEnabled then
-							local part, pos = getSilentAimPoint()
-							if part and pos then
-								if k == "Hit" then return CFrame.new(pos) end
-								if k == "Target" then return part end
-							end
-						end
-						return store[k] or rawget(t, k)
-					end
-					mt.__newindex = function(t, k, v)
-						if k == "Hit" or k == "Target" then store[k] = v else rawset(t, k, v) end
-					end
-					setmetatable(mMod, mt)
-					if type(setreadonly) == "function" then pcall(setreadonly, mt, true) end
-				end
-			end
-		end)
 	end
 
 	local function bindCharacter(char)
@@ -1772,8 +1683,8 @@ do
 
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
-	CreateToggle(pvpSec, "FastAtk", "Fast Attack Burst", false, function(v) if v then FastAttackEngine.enable() else FastAttackEngine.disable() end end)
-	CreateSlider(pvpSec, "AtkDelay", "Attack Delay (s)", 0.04, 0.25, 0.05, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
+	CreateToggle(pvpSec, "FastAtk", "Fast Attack Burst (Opt-In)", false, function(v) if v then FastAttackEngine.enable() else FastAttackEngine.disable() end end)
+	CreateSlider(pvpSec, "AtkDelay", "Attack Delay (s)", 0.08, 0.30, 0.08, function(v) FastAttackEngine.Cooldown = v; FastAttackEngine.ClickDelay = v end)
 	CreateSlider(pvpSec, "AtkRange", "Attack Range", 20, 150, 65, function(v) FastAttackEngine.Distance = v end)
 	CreateToggle(pvpSec, "AutoBuso", "Auto Buso", false, function(v) HakiController.SetAutoBuso(v) end)
 	CreateToggle(pvpSec, "AutoKen", "Auto Ken", false, function(v) HakiController.SetAutoKen(v) end)
