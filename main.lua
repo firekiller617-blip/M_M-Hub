@@ -1,4 +1,4 @@
--- M_M HUB | Standalone UI + Combat Aimbot Integration
+-- M_M HUB | Standalone UI + Combat Aimbot Integration (Godhuman Z & Buddy Sword X Fixed)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -91,7 +91,6 @@ local function parentGuiSafely(gui)
 	return gui.Parent ~= nil
 end
 
--- Clean up previous M_M HUB instance if re-executed
 pcall(function()
 	local existing = (gethui and gethui()) or (LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")) or CoreGui
 	if existing then
@@ -160,6 +159,29 @@ local Core = {
 
 local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
 
+local function normalizeSkillKey(val)
+	if type(val) ~= "string" then return nil end
+	local upper = string.upper(string.match(val, "^%s*(.-)%s*$") or val)
+	if table.find(SKILL_KEYS, upper) then
+		return upper
+	end
+	return nil
+end
+
+local function extractSkillKeyFromArgs(args)
+	for _, arg in ipairs(args) do
+		local k = normalizeSkillKey(arg)
+		if k then return k end
+		if type(arg) == "table" then
+			for _, v in pairs(arg) do
+				local inner = normalizeSkillKey(v)
+				if inner then return inner end
+			end
+		end
+	end
+	return nil
+end
+
 function Core.getAimSettings()
 	return (MMHub.Settings and MMHub.Settings.Aim) or Core
 end
@@ -198,16 +220,41 @@ function Core.setTracersVisible(state)
 	Core.Tracers.Visible = (state == true)
 end
 
+function Core.isBuddySword()
+	local tool = Core.CurrentTool
+	if not tool then return false end
+	local lower = string.lower(tostring(tool.Name or ""))
+	return string.find(lower, "buddy") ~= nil
+end
+
+function Core.isGodhuman()
+	local tool = Core.CurrentTool
+	if not tool then return false end
+	local lower = string.lower(tostring(tool.Name or ""))
+	return string.find(lower, "godhuman") ~= nil or string.find(lower, "god human") ~= nil
+end
+
 function Core.getToolCategory(tool)
 	if not tool or not tool:IsA("Tool") then return "Melee" end
+	local name = string.lower(tostring(tool.Name or ""))
+
+	if string.find(name, "buddy") then
+		return "Sword"
+	end
+	if string.find(name, "godhuman") or string.find(name, "god human") then
+		return "Melee"
+	end
+
+	local tipCat = nil
 	pcall(function()
 		local tip = string.lower(tool.ToolTip or "")
-		if string.find(tip, "melee") then return "Melee" end
-		if string.find(tip, "sword") then return "Sword" end
-		if string.find(tip, "fruit") then return "Fruit" end
-		if string.find(tip, "gun") then return "Gun" end
+		if string.find(tip, "melee") then tipCat = "Melee"
+		elseif string.find(tip, "sword") then tipCat = "Sword"
+		elseif string.find(tip, "fruit") then tipCat = "Fruit"
+		elseif string.find(tip, "gun") then tipCat = "Gun" end
 	end)
-	local name = string.lower(tool.Name)
+	if tipCat then return tipCat end
+
 	for _, g in ipairs({ "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow" }) do
 		if string.find(name, g) then return "Gun" end
 	end
@@ -221,16 +268,17 @@ function Core.getToolCategory(tool)
 end
 
 function Core.isKeyBlacklisted(category, key)
-	if not key then return false end
+	local normKey = normalizeSkillKey(key) or key
+	if not normKey then return false end
 	category = category or Core.CurrentToolCategory or "Melee"
-	if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] == true then
+	if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][normKey] == true then
 		return true
 	end
-	if (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then
+	if (normKey == "V" or normKey == "F" or normKey == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[normKey] == true then
 		return true
 	end
 	local b = Core.getBlacklistSettings()
-	return (b and b[category] and b[category][key] == true) or false
+	return (b and b[category] and b[category][normKey] == true) or false
 end
 
 function Core.isPlayerBlacklisted(player)
@@ -311,7 +359,8 @@ function Core.predictPosition(targetPart)
 	local char = targetPart.Parent
 	if not isAlive(char) then return targetPart.Position end
 
-	local isSword = (Core.CurrentToolCategory == "Sword")
+	-- Buddy Sword and swords use direct target positioning without velocity lead
+	local isSword = (Core.CurrentToolCategory == "Sword") or Core.isBuddySword()
 		or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
 	if isSword then return targetPart.Position end
 
@@ -485,26 +534,86 @@ local function resolveNPCTarget(lpHRP)
 	return nil, nil, nil
 end
 
+local lastFaceTick = 0
+function Core.faceTarget(targetPos, force)
+	if not targetPos then return end
+	local now = os.clock()
+	if not force and (now - lastFaceTick) < 0.08 then return end
+	lastFaceTick = now
+	pcall(function()
+		local lp = Players.LocalPlayer or LocalPlayer
+		local char = lp and lp.Character
+		local hrp = char and getHRP(char)
+		if not hrp or not hrp.Parent then return end
+		local diff = Vector3.new(targetPos.X, hrp.Position.Y, targetPos.Z) - hrp.Position
+		if diff.Magnitude < 0.5 then return end
+		local look = diff.Unit
+		if look.X == look.X and look.Z == look.Z then
+			hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + look, Vector3.new(0, 1, 0))
+		end
+	end)
+end
+
+local function ensureTargetResolved()
+	if Core.CurrentTargetPart and Core.CurrentTargetPart.Parent and isAlive(Core.CurrentTargetCharacter) then
+		return Core.CurrentTargetPart
+	end
+	local lp = Players.LocalPlayer or LocalPlayer
+	local lpHRP = lp and lp.Character and getHRP(lp.Character)
+	if not lpHRP then return nil end
+
+	local part, pred, tChar = nil, nil, nil
+	if Core.PlayerAimEnabled then
+		part, pred, tChar = resolvePlayerTarget(lpHRP)
+	end
+	if not part and Core.NPCAimEnabled then
+		part, pred, tChar = resolveNPCTarget(lpHRP)
+	end
+	if part then
+		Core.CurrentTargetPart = part
+		Core.CurrentTargetRawPosition = part.Position
+		Core.CurrentTargetPosition = pred
+		Core.CurrentTargetCharacter = tChar
+		_G.currentSilentAimTarget = part
+	end
+	return part
+end
+
+function Core.setCurrentSkillKey(key)
+	local norm = normalizeSkillKey(key) or key
+	Core.CurrentSkillKey = norm
+	Core.LastSkillTime = os.clock()
+
+	-- Ensure Godhuman Z and Buddy Sword X aim immediately even if a skill fires before RenderStepped
+	if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and not Core.isKeyBlacklisted(Core.CurrentToolCategory, norm) then
+		local tPart = ensureTargetResolved()
+		if tPart then
+			local aimPos = (Core.isBuddySword() and norm == "X") and tPart.Position or (Core.CurrentTargetPosition or tPart.Position)
+			if (Core.isGodhuman() and norm == "Z") or (Core.isBuddySword() and norm == "X") then
+				Core.faceTarget(aimPos, true)
+			end
+		end
+	end
+
+	task.spawn(function()
+		local stamp = Core.LastSkillTime
+		task.wait(2.0)
+		if Core.LastSkillTime == stamp and Core.CurrentSkillKey == norm then
+			Core.CurrentSkillKey = nil
+		end
+	end)
+end
+
 local function getAimPositionForTarget(target)
-	local isSword = (Core.CurrentToolCategory == "Sword")
+	local key = Core.CurrentSkillKey
+	local isBuddyX = Core.isBuddySword() and (key == "X" or key == nil)
+	local isSword = (Core.CurrentToolCategory == "Sword") or Core.isBuddySword()
 		or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
-	local tp = (isSword and Core.CurrentTargetRawPosition)
+	local tp = ((isSword or isBuddyX) and Core.CurrentTargetRawPosition)
 		or (target and target.Position)
 		or Core.CurrentTargetPosition
 		or Core.CurrentTargetRawPosition
 	return (tp and tp.X == tp.X) and tp or nil
-end
-
-function Core.setCurrentSkillKey(key)
-	Core.CurrentSkillKey = key
-	Core.LastSkillTime = os.clock()
-	task.spawn(function()
-		local stamp = Core.LastSkillTime
-		task.wait(1.5)
-		if Core.LastSkillTime == stamp and Core.CurrentSkillKey == key then
-			Core.CurrentSkillKey = nil
-		end
-	end)
 end
 
 local function handleNamecall(oldFn, self, ...)
@@ -512,25 +621,27 @@ local function handleNamecall(oldFn, self, ...)
 	local args = { ... }
 	if args[1] == "TAP" then return oldFn(self, ...) end
 
-	for _, arg in ipairs(args) do
-		if type(arg) == "string" and table.find(SKILL_KEYS, arg) then
-			Core.setCurrentSkillKey(arg)
-			break
-		end
+	local detectedKey = extractSkillKeyFromArgs(args)
+	if detectedKey then
+		Core.setCurrentSkillKey(detectedKey)
 	end
 
-	local blacklisted = Core.CurrentSkillKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey)
-	if not blacklisted and (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-		local targetPos = getAimPositionForTarget(Core.CurrentTargetPart)
+	local activeKey = detectedKey or Core.CurrentSkillKey
+	local blacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey)
+	local target = (Core.PlayerAimEnabled or Core.NPCAimEnabled) and ensureTargetResolved() or nil
+
+	if not blacklisted and target then
+		local targetPos = getAimPositionForTarget(target)
 		if targetPos and (method == "FireServer" or method == "InvokeServer") then
-			local sName = tostring(self)
-			if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
-				for i, v in ipairs(args) do
-					if typeof(v) == "Vector3" then args[i] = targetPos end
+			for i, v in ipairs(args) do
+				if typeof(v) == "Vector3" then
+					args[i] = targetPos
+				elseif typeof(v) == "CFrame" then
+					args[i] = CFrame.new(targetPos)
 				end
-				if method == "InvokeServer" and type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
-					args[2] = targetPos
-				end
+			end
+			if method == "InvokeServer" and type(args[1]) == "string" and normalizeSkillKey(args[1]) then
+				args[2] = targetPos
 			end
 		end
 	end
@@ -587,6 +698,44 @@ function Core.installHooks()
 			end
 		end
 	end
+
+	-- ReplicatedStorage.Mouse hook (used by skills like Godhuman Z and Buddy Sword X)
+	task.spawn(function()
+		local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse") or ReplicatedStorage:WaitForChild("Mouse", 4)
+		if mouseModInstance then
+			local ok, mouseMod = pcall(require, mouseModInstance)
+			if ok and typeof(mouseMod) == "table" then
+				local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
+				local mmt = (getrawmetatable and getrawmetatable(mouseMod)) or {}
+				pcall(setreadonly, mmt, false)
+				rawset(mouseMod, "Hit", nil)
+				rawset(mouseMod, "Target", nil)
+				mmt.__index = function(self, key)
+					local target = Core.CurrentTargetPart or _G.currentSilentAimTarget
+					if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and target then
+						if Core.CurrentSkillKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, Core.CurrentSkillKey) then
+							return realStore[key] or rawget(self, key)
+						end
+						local tp = getAimPositionForTarget(target)
+						if tp then
+							if key == "Hit" then return CFrame.new(tp) end
+							if key == "Target" then return target end
+						end
+					end
+					return realStore[key] or rawget(self, key)
+				end
+				mmt.__newindex = function(self, key, value)
+					if key == "Hit" or key == "Target" then
+						realStore[key] = value
+					else
+						rawset(self, key, value)
+					end
+				end
+				setmetatable(mouseMod, mmt)
+				pcall(setreadonly, mmt, true)
+			end
+		end
+	end)
 
 	local okNc = false
 	if hookmetamethod and newcclosure then
@@ -910,7 +1059,6 @@ glassGrad.Color = ColorSequence.new({
 glassGrad.Rotation = 135
 glassGrad.Parent = mainFrame
 
--- Header + Dragging (PC & Mobile)
 local header = Instance.new("Frame")
 header.Name = "Header"
 header.Size = UDim2.new(1, 0, 0, 38)
@@ -918,10 +1066,7 @@ header.BackgroundColor3 = Color3.fromRGB(22, 27, 40)
 header.BackgroundTransparency = 0.25
 header.BorderSizePixel = 0
 header.Parent = mainFrame
-
-local headerCorner = Instance.new("UICorner")
-headerCorner.CornerRadius = UDim.new(0, 14)
-headerCorner.Parent = header
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 14)
 
 local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -90, 1, 0)
@@ -997,7 +1142,6 @@ closeBtn.Activated:Connect(function()
 	screenGui:Destroy()
 end)
 
--- Body: Left Tab Dock + Right Content Page
 local body = Instance.new("Frame")
 body.Name = "Body"
 body.Size = UDim2.new(1, 0, 1, -42)
@@ -1252,7 +1396,6 @@ local function addTab(name)
 	return page
 end
 
--- Build Aimbot & Visuals Tabs
 local aimPage = addTab("Aimbot")
 local visPage = addTab("Visuals")
 
