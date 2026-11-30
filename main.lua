@@ -1,4 +1,4 @@
--- M_M HUB | Mobile-Tailored UI + Safe Aimbot + PvP ESP + Fixed Client Tweaks
+-- M_M HUB | Mobile-Tailored UI + Safe Aimbot + PvP ESP + Client Tweaks + Mobility
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -67,6 +67,20 @@ MMHub.Settings = MMHub.Settings or {
 	Tweaks = {
 		FFlags1 = false,
 		NoAnim = false,
+	},
+	Mobility = {
+		WalkSpeedEnabled = false,
+		WalkSpeedValue = 150,
+		DashLengthEnabled = false,
+		DashLengthValue = 30,
+		SuperJumpEnabled = false,
+		SuperJumpPower = 216,
+		InfiniteJumpEnabled = false,
+		NoclipEnabled = false,
+		WalkOnWaterEnabled = false,
+		AntiLavaEnabled = false,
+		FlyEnabled = false,
+		FlySpeed = 70,
 	},
 	Blacklist = {
 		Melee = { Z = false, X = false, C = false },
@@ -1312,6 +1326,520 @@ end
 _G.DarlingClientTweaks = ClientTweaks
 
 -- ============================================================================
+-- MOVEMENT ENGINE (MOBILE-SAFE, STRICT GATING, NO TASK.SPAWN)
+-- ============================================================================
+local MovementEngine = {
+	WalkSpeedEnabled = false,
+	WalkSpeedValue = 150,
+
+	DashLengthEnabled = false,
+	DashLengthValue = 30,
+
+	SuperJumpEnabled = false,
+	SuperJumpPower = 216,
+
+	InfiniteJumpEnabled = false,
+	NoclipEnabled = false,
+	WalkOnWaterEnabled = false,
+	AntiLavaEnabled = false,
+	FlyEnabled = false,
+	FlySpeed = 70,
+
+	SteppedConn = nil,
+	JumpRequestConn = nil,
+	WaterConn = nil,
+	AntiLavaConn = nil,
+	FlyConn = nil,
+	FlyInputBeganConn = nil,
+	FlyInputEndedConn = nil,
+	FlyKeys = { W = false, A = false, S = false, D = false, Space = false, LeftShift = false },
+	FlyBodyVelocity = nil,
+	FlyBodyGyro = nil,
+	WaterPlatform = nil,
+	SuperJumpCleanupConn = nil,
+	OnStateChanged = nil,
+}
+
+local function notifyMobilityChanged()
+	if type(MovementEngine.OnStateChanged) == "function" then
+		pcall(MovementEngine.OnStateChanged, MovementEngine)
+	end
+end
+
+local function getMobilityCharacter()
+	local lp = Players.LocalPlayer or LocalPlayer
+	local char = lp and lp.Character
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		return char, hum, hrp
+	end
+	return nil, nil, nil
+end
+
+local lastDashAttrStep = 0
+local function checkSteppedGating()
+	local needStepped = MovementEngine.WalkSpeedEnabled or MovementEngine.NoclipEnabled or MovementEngine.DashLengthEnabled
+
+	if needStepped and not MovementEngine.SteppedConn then
+		MovementEngine.SteppedConn = RunService.Stepped:Connect(function()
+			local char, hum, hrp = getMobilityCharacter()
+			if not char or not hum or not hrp or hum.Health <= 0 then return end
+
+			if MovementEngine.WalkSpeedEnabled and hum.MoveDirection.Magnitude > 0 then
+				local spd = tonumber(MovementEngine.WalkSpeedValue) or 150
+				hum.WalkSpeed = spd
+				local curY = hrp.AssemblyLinearVelocity.Y
+				hrp.AssemblyLinearVelocity = Vector3.new(hum.MoveDirection.X * spd, curY, hum.MoveDirection.Z * spd)
+			end
+
+			if MovementEngine.NoclipEnabled then
+				for _, part in ipairs(char:GetDescendants()) do
+					if part:IsA("BasePart") and part.CanCollide then
+						part.CanCollide = false
+					end
+				end
+			end
+
+			if MovementEngine.DashLengthEnabled then
+				local now = os.clock()
+				if (now - lastDashAttrStep) >= 0.2 then
+					lastDashAttrStep = now
+					local targetLen = tonumber(MovementEngine.DashLengthValue) or 30
+					if char:GetAttribute("DashLength") ~= targetLen then
+						pcall(function()
+							char:SetAttribute("DashLength", targetLen)
+							char:SetAttribute("DashLengthAir", targetLen)
+						end)
+					end
+				end
+			end
+		end)
+	elseif not needStepped and MovementEngine.SteppedConn then
+		pcall(function() MovementEngine.SteppedConn:Disconnect() end)
+		MovementEngine.SteppedConn = nil
+	end
+end
+
+function MovementEngine.SetWalkSpeed(enabled, value)
+	MovementEngine.WalkSpeedEnabled = (enabled == true)
+	if value ~= nil then
+		MovementEngine.WalkSpeedValue = tonumber(value) or 150
+	end
+	MMHub.Settings.Mobility.WalkSpeedEnabled = MovementEngine.WalkSpeedEnabled
+	MMHub.Settings.Mobility.WalkSpeedValue = MovementEngine.WalkSpeedValue
+	_G.DarlingX_CustomWalkSpeed = MovementEngine.WalkSpeedEnabled
+	_G.DarlingX_WalkSpeedVal = MovementEngine.WalkSpeedValue
+
+	if not MovementEngine.WalkSpeedEnabled then
+		pcall(function()
+			local _, hum = getMobilityCharacter()
+			if hum then hum.WalkSpeed = 16 end
+		end)
+	end
+
+	checkSteppedGating()
+	notifyMobilityChanged()
+end
+
+function MovementEngine.SetWalkSpeedValue(val)
+	MovementEngine.WalkSpeedValue = tonumber(val) or 150
+	MMHub.Settings.Mobility.WalkSpeedValue = MovementEngine.WalkSpeedValue
+	_G.DarlingX_WalkSpeedVal = MovementEngine.WalkSpeedValue
+end
+
+function MovementEngine.SetDashLength(enabled, value)
+	MovementEngine.DashLengthEnabled = (enabled == true)
+	if value ~= nil then
+		MovementEngine.DashLengthValue = tonumber(value) or 30
+	end
+	MMHub.Settings.Mobility.DashLengthEnabled = MovementEngine.DashLengthEnabled
+	MMHub.Settings.Mobility.DashLengthValue = MovementEngine.DashLengthValue
+	_G.DarlingX_DashLengthEnabled = MovementEngine.DashLengthEnabled
+	_G.DarlingX_DashLength = MovementEngine.DashLengthValue
+
+	if not MovementEngine.DashLengthEnabled then
+		pcall(function()
+			local lp = Players.LocalPlayer or LocalPlayer
+			local char = lp and lp.Character
+			if char then
+				char:SetAttribute("DashLength", 1)
+				char:SetAttribute("DashLengthAir", 1)
+			end
+		end)
+	end
+
+	checkSteppedGating()
+	notifyMobilityChanged()
+end
+
+function MovementEngine.SetDashDistance(val)
+	MovementEngine.DashLengthValue = tonumber(val) or 30
+	MMHub.Settings.Mobility.DashLengthValue = MovementEngine.DashLengthValue
+	_G.DarlingX_DashLength = MovementEngine.DashLengthValue
+end
+
+function MovementEngine.DoSuperJump()
+	local char, hum, hrp = getMobilityCharacter()
+	if not char or not hum or not hrp or hum.Health <= 0 then return end
+
+	pcall(function()
+		hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		hum.Jump = true
+
+		local existing = hrp:FindFirstChild("DarlingSuperJump")
+		if existing then existing:Destroy() end
+
+		local power = tonumber(MovementEngine.SuperJumpPower) or 216
+		local bv = Instance.new("BodyVelocity")
+		bv.Name = "DarlingSuperJump"
+		bv.MaxForce = Vector3.new(0, 1e7, 0)
+		bv.Velocity = Vector3.new(0, power, 0)
+		bv.Parent = hrp
+
+		local vel = hrp.AssemblyLinearVelocity or Vector3.zero
+		hrp.AssemblyLinearVelocity = Vector3.new(vel.X, power, vel.Z)
+
+		if MovementEngine.SuperJumpCleanupConn then
+			MovementEngine.SuperJumpCleanupConn:Disconnect()
+			MovementEngine.SuperJumpCleanupConn = nil
+		end
+		local startedAt = os.clock()
+		MovementEngine.SuperJumpCleanupConn = RunService.Heartbeat:Connect(function()
+			if (os.clock() - startedAt) >= 0.18 then
+				if MovementEngine.SuperJumpCleanupConn then
+					MovementEngine.SuperJumpCleanupConn:Disconnect()
+					MovementEngine.SuperJumpCleanupConn = nil
+				end
+				if bv and bv.Parent then pcall(function() bv:Destroy() end) end
+			end
+		end)
+	end)
+end
+
+function MovementEngine.SetSuperJump(enabled, power)
+	MovementEngine.SuperJumpEnabled = (enabled == true)
+	if power ~= nil then
+		MovementEngine.SuperJumpPower = tonumber(power) or 216
+	end
+	MMHub.Settings.Mobility.SuperJumpEnabled = MovementEngine.SuperJumpEnabled
+	MMHub.Settings.Mobility.SuperJumpPower = MovementEngine.SuperJumpPower
+	_G.DarlingX_SuperJump = MovementEngine.SuperJumpEnabled
+	_G.DarlingX_SuperJumpPower = MovementEngine.SuperJumpPower
+
+	local ew = _G.DarlingX_ExtraWidgets
+	if ew and ew.SetSuperJumpWidgetVisible then
+		pcall(ew.SetSuperJumpWidgetVisible, MovementEngine.SuperJumpEnabled)
+	end
+	notifyMobilityChanged()
+end
+
+function MovementEngine.SetSuperJumpPower(power)
+	MovementEngine.SuperJumpPower = tonumber(power) or 216
+	MMHub.Settings.Mobility.SuperJumpPower = MovementEngine.SuperJumpPower
+	_G.DarlingX_SuperJumpPower = MovementEngine.SuperJumpPower
+end
+
+function MovementEngine.SetInfiniteJump(enabled)
+	MovementEngine.InfiniteJumpEnabled = (enabled == true)
+	MMHub.Settings.Mobility.InfiniteJumpEnabled = MovementEngine.InfiniteJumpEnabled
+	_G.DarlingX_InfJump = MovementEngine.InfiniteJumpEnabled
+
+	if MovementEngine.InfiniteJumpEnabled and not MovementEngine.JumpRequestConn then
+		MovementEngine.JumpRequestConn = UserInputService.JumpRequest:Connect(function()
+			if not MovementEngine.InfiniteJumpEnabled then return end
+			local _, hum = getMobilityCharacter()
+			if hum and hum.Health > 0 then
+				pcall(function()
+					hum:ChangeState(Enum.HumanoidStateType.Jumping)
+				end)
+			end
+		end)
+	elseif not MovementEngine.InfiniteJumpEnabled and MovementEngine.JumpRequestConn then
+		pcall(function() MovementEngine.JumpRequestConn:Disconnect() end)
+		MovementEngine.JumpRequestConn = nil
+	end
+	notifyMobilityChanged()
+end
+
+function MovementEngine.SetNoclip(enabled)
+	MovementEngine.NoclipEnabled = (enabled == true)
+	MMHub.Settings.Mobility.NoclipEnabled = MovementEngine.NoclipEnabled
+	_G.DarlingX_Noclip = MovementEngine.NoclipEnabled
+	checkSteppedGating()
+	notifyMobilityChanged()
+end
+
+local function getWaterPlatform()
+	if MovementEngine.WaterPlatform and MovementEngine.WaterPlatform.Parent then
+		return MovementEngine.WaterPlatform
+	end
+	local plat = Instance.new("Part")
+	plat.Name = "DarlingWaterPlatform"
+	plat.Size = Vector3.new(200, 1, 200)
+	plat.Transparency = 1
+	plat.Anchored = true
+	plat.CanCollide = false
+	plat.CanTouch = false
+	plat.CanQuery = false
+	plat.CastShadow = false
+	plat.Parent = Workspace
+	MovementEngine.WaterPlatform = plat
+	return plat
+end
+
+function MovementEngine.SetWalkOnWater(enabled)
+	MovementEngine.WalkOnWaterEnabled = (enabled == true)
+	MMHub.Settings.Mobility.WalkOnWaterEnabled = MovementEngine.WalkOnWaterEnabled
+	_G.DarlingX_WalkOnWater = MovementEngine.WalkOnWaterEnabled
+
+	if MovementEngine.WalkOnWaterEnabled and not MovementEngine.WaterConn then
+		MovementEngine.WaterConn = RunService.Heartbeat:Connect(function()
+			if not MovementEngine.WalkOnWaterEnabled then return end
+			local _, _, hrp = getMobilityCharacter()
+			local plat = getWaterPlatform()
+			if hrp and plat then
+				if hrp.Position.Y >= 8.5 then
+					plat.Position = Vector3.new(hrp.Position.X, 8.8, hrp.Position.Z)
+					plat.CanCollide = true
+				else
+					plat.CanCollide = false
+				end
+			elseif plat then
+				plat.CanCollide = false
+			end
+		end)
+	elseif not MovementEngine.WalkOnWaterEnabled and MovementEngine.WaterConn then
+		pcall(function() MovementEngine.WaterConn:Disconnect() end)
+		MovementEngine.WaterConn = nil
+		if MovementEngine.WaterPlatform then
+			pcall(function() MovementEngine.WaterPlatform:Destroy() end)
+			MovementEngine.WaterPlatform = nil
+		end
+	end
+	notifyMobilityChanged()
+end
+
+function MovementEngine.SetAntiLava(enabled)
+	MovementEngine.AntiLavaEnabled = (enabled == true)
+	MMHub.Settings.Mobility.AntiLavaEnabled = MovementEngine.AntiLavaEnabled
+	_G.DarlingX_AntiLava = MovementEngine.AntiLavaEnabled
+
+	if MovementEngine.AntiLavaEnabled then
+		if not MovementEngine.AntiLavaConn then
+			local timer = 0
+			MovementEngine.AntiLavaConn = RunService.Stepped:Connect(function(_, dt)
+				timer = timer + dt
+				if timer < 0.25 then return end
+				timer = 0
+				if not MovementEngine.AntiLavaEnabled then return end
+				pcall(function()
+					local char = getMobilityCharacter()
+					if char then
+						for _, part in ipairs(char:GetDescendants()) do
+							if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart"
+								and part.Name ~= "Torso" and part.Name ~= "UpperTorso"
+								and part.Name ~= "LowerTorso" and part.Name ~= "Head" then
+								part.CanTouch = false
+							end
+						end
+					end
+				end)
+			end)
+		end
+		pcall(function()
+			for _, v in ipairs(Workspace:GetDescendants()) do
+				if v.Name == "Lava" or v.Name == "LavaParts" then
+					pcall(function() v:Destroy() end)
+				end
+			end
+		end)
+	else
+		if MovementEngine.AntiLavaConn then
+			pcall(function() MovementEngine.AntiLavaConn:Disconnect() end)
+			MovementEngine.AntiLavaConn = nil
+		end
+		pcall(function()
+			local char = getMobilityCharacter()
+			if char then
+				for _, part in ipairs(char:GetDescendants()) do
+					if part:IsA("BasePart") then
+						part.CanTouch = true
+					end
+				end
+			end
+		end)
+	end
+	notifyMobilityChanged()
+end
+
+local function updateFlyMovement()
+	if not MovementEngine.FlyEnabled then return end
+	local char, hum, hrp = getMobilityCharacter()
+	if not char or not hum or not hrp or hum.Health <= 0 then return end
+	if not MovementEngine.FlyBodyVelocity or not MovementEngine.FlyBodyGyro then return end
+
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	MovementEngine.FlyBodyGyro.CFrame = cam.CFrame
+
+	local moveDir = Vector3.new(0, 0, 0)
+	local camCF = cam.CFrame
+
+	local m = hum.MoveDirection
+	if m.Magnitude > 0 then
+		local fwd = m:Dot(camCF.LookVector)
+		local rgt = m:Dot(camCF.RightVector)
+		moveDir = (camCF.LookVector * fwd + camCF.RightVector * rgt)
+	end
+
+	local keys = MovementEngine.FlyKeys
+	if keys.W then moveDir = moveDir + camCF.LookVector end
+	if keys.S then moveDir = moveDir - camCF.LookVector end
+	if keys.A then moveDir = moveDir - camCF.RightVector end
+	if keys.D then moveDir = moveDir + camCF.RightVector end
+	if keys.Space then moveDir = moveDir + Vector3.new(0, 1, 0) end
+	if keys.LeftShift then moveDir = moveDir - Vector3.new(0, 1, 0) end
+
+	local spd = tonumber(MovementEngine.FlySpeed) or 70
+	if moveDir.Magnitude > 0 then
+		MovementEngine.FlyBodyVelocity.Velocity = moveDir.Unit * spd
+	else
+		MovementEngine.FlyBodyVelocity.Velocity = Vector3.new(0, 0, 0)
+	end
+end
+
+function MovementEngine.SetFly(enabled, speed)
+	MovementEngine.FlyEnabled = (enabled == true)
+	if speed ~= nil then
+		MovementEngine.FlySpeed = tonumber(speed) or 70
+	end
+	MMHub.Settings.Mobility.FlyEnabled = MovementEngine.FlyEnabled
+	MMHub.Settings.Mobility.FlySpeed = MovementEngine.FlySpeed
+	_G.DarlingX_Fly = MovementEngine.FlyEnabled
+	_G.DarlingX_FlySpeed = MovementEngine.FlySpeed
+
+	if MovementEngine.FlyEnabled then
+		local char, hum, hrp = getMobilityCharacter()
+		if not char or not hum or not hrp then
+			notifyMobilityChanged()
+			return
+		end
+
+		local cam = Workspace.CurrentCamera
+
+		if not MovementEngine.FlyBodyVelocity or not MovementEngine.FlyBodyVelocity.Parent then
+			local bv = Instance.new("BodyVelocity")
+			bv.Name = "DarlingFlyVelocity"
+			bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+			bv.Velocity = Vector3.new(0, 0, 0)
+			bv.Parent = hrp
+			MovementEngine.FlyBodyVelocity = bv
+		end
+
+		if not MovementEngine.FlyBodyGyro or not MovementEngine.FlyBodyGyro.Parent then
+			local bg = Instance.new("BodyGyro")
+			bg.Name = "DarlingFlyGyro"
+			bg.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+			bg.P = 10000
+			if cam then bg.CFrame = cam.CFrame end
+			bg.Parent = hrp
+			MovementEngine.FlyBodyGyro = bg
+		end
+
+		hum.PlatformStand = true
+
+		if not MovementEngine.FlyInputBeganConn then
+			MovementEngine.FlyInputBeganConn = UserInputService.InputBegan:Connect(function(inp)
+				if inp.KeyCode == Enum.KeyCode.W then MovementEngine.FlyKeys.W = true end
+				if inp.KeyCode == Enum.KeyCode.A then MovementEngine.FlyKeys.A = true end
+				if inp.KeyCode == Enum.KeyCode.S then MovementEngine.FlyKeys.S = true end
+				if inp.KeyCode == Enum.KeyCode.D then MovementEngine.FlyKeys.D = true end
+				if inp.KeyCode == Enum.KeyCode.Space then MovementEngine.FlyKeys.Space = true end
+				if inp.KeyCode == Enum.KeyCode.LeftShift then MovementEngine.FlyKeys.LeftShift = true end
+			end)
+		end
+		if not MovementEngine.FlyInputEndedConn then
+			MovementEngine.FlyInputEndedConn = UserInputService.InputEnded:Connect(function(inp)
+				if inp.KeyCode == Enum.KeyCode.W then MovementEngine.FlyKeys.W = false end
+				if inp.KeyCode == Enum.KeyCode.A then MovementEngine.FlyKeys.A = false end
+				if inp.KeyCode == Enum.KeyCode.S then MovementEngine.FlyKeys.S = false end
+				if inp.KeyCode == Enum.KeyCode.D then MovementEngine.FlyKeys.D = false end
+				if inp.KeyCode == Enum.KeyCode.Space then MovementEngine.FlyKeys.Space = false end
+				if inp.KeyCode == Enum.KeyCode.LeftShift then MovementEngine.FlyKeys.LeftShift = false end
+			end)
+		end
+
+		if not MovementEngine.FlyConn then
+			MovementEngine.FlyConn = RunService.Stepped:Connect(function()
+				updateFlyMovement()
+			end)
+		end
+	else
+		if MovementEngine.FlyConn then
+			pcall(function() MovementEngine.FlyConn:Disconnect() end)
+			MovementEngine.FlyConn = nil
+		end
+		if MovementEngine.FlyInputBeganConn then
+			pcall(function() MovementEngine.FlyInputBeganConn:Disconnect() end)
+			MovementEngine.FlyInputBeganConn = nil
+		end
+		if MovementEngine.FlyInputEndedConn then
+			pcall(function() MovementEngine.FlyInputEndedConn:Disconnect() end)
+			MovementEngine.FlyInputEndedConn = nil
+		end
+		for k in pairs(MovementEngine.FlyKeys) do
+			MovementEngine.FlyKeys[k] = false
+		end
+		if MovementEngine.FlyBodyVelocity then
+			pcall(function() MovementEngine.FlyBodyVelocity:Destroy() end)
+			MovementEngine.FlyBodyVelocity = nil
+		end
+		if MovementEngine.FlyBodyGyro then
+			pcall(function() MovementEngine.FlyBodyGyro:Destroy() end)
+			MovementEngine.FlyBodyGyro = nil
+		end
+
+		local _, hum = getMobilityCharacter()
+		if hum then
+			hum.PlatformStand = false
+			hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+	end
+	notifyMobilityChanged()
+end
+
+function MovementEngine.SetFlySpeed(speed)
+	MovementEngine.FlySpeed = tonumber(speed) or 70
+	MMHub.Settings.Mobility.FlySpeed = MovementEngine.FlySpeed
+	_G.DarlingX_FlySpeed = MovementEngine.FlySpeed
+end
+
+function MovementEngine.ResetAll()
+	MovementEngine.SetWalkSpeed(false, 150)
+	MovementEngine.SetDashLength(false, 30)
+	MovementEngine.SetSuperJump(false, 216)
+	MovementEngine.SetInfiniteJump(false)
+	MovementEngine.SetNoclip(false)
+	MovementEngine.SetWalkOnWater(false)
+	MovementEngine.SetAntiLava(false)
+	MovementEngine.SetFly(false, 70)
+
+	pcall(function()
+		local _, hum = getMobilityCharacter()
+		if hum then
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+		end
+	end)
+	notifyMobilityChanged()
+end
+
+_G.DarlingMovementEngine = MovementEngine
+
+-- ============================================================================
 -- MOBILE FOV & TRACERS
 -- ============================================================================
 local fovGui, fovRing, fovStroke, fovGrad, fovConn
@@ -1568,17 +2096,21 @@ body.Position = UDim2.fromOffset(0, 44)
 body.BackgroundTransparency = 1
 body.Parent = mainFrame
 
-local dock = Instance.new("Frame")
+local dock = Instance.new("ScrollingFrame")
 dock.Size = UDim2.fromOffset(104, 236)
 dock.Position = UDim2.fromOffset(8, 2)
 dock.BackgroundColor3 = Color3.fromRGB(20, 24, 36)
 dock.BackgroundTransparency = 0.35
 dock.BorderSizePixel = 0
+dock.ScrollBarThickness = 2
+dock.CanvasSize = UDim2.fromOffset(0, 0)
+dock.AutomaticCanvasSize = Enum.AutomaticSize.Y
 dock.Parent = body
 Instance.new("UICorner", dock).CornerRadius = UDim.new(0, 10)
 Instance.new("UIListLayout", dock).Padding = UDim.new(0, 6)
 local dPad = Instance.new("UIPadding", dock)
 dPad.PaddingTop = UDim.new(0, 8)
+dPad.PaddingBottom = UDim.new(0, 8)
 dPad.PaddingLeft = UDim.new(0, 6)
 dPad.PaddingRight = UDim.new(0, 6)
 
@@ -1768,6 +2300,13 @@ local function addSlider(card, labelText, minVal, maxVal, defaultVal, callback)
 		if callback then callback(val) end
 	end
 
+	local function setValue(newVal)
+		val = math.clamp(tonumber(newVal) or minVal, minVal, maxVal)
+		local rel = (maxVal > minVal) and ((val - minVal) / (maxVal - minVal)) or 0
+		fill.Size = UDim2.new(rel, 0, 1, 0)
+		lbl.Text = string.format("%s: %s", labelText, tostring(math.floor(val)))
+	end
+
 	bar.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
@@ -1784,6 +2323,8 @@ local function addSlider(card, labelText, minVal, maxVal, defaultVal, callback)
 			dragging = false
 		end
 	end)
+
+	return { setValue = setValue }
 end
 
 local function selectTab(name)
@@ -1813,6 +2354,7 @@ local aimPage = addTab("Aimbot")
 local visPage = addTab("Visuals")
 local espPage = addTab("ESP")
 local tweaksPage = addTab("Tweaks")
+local mobPage = addTab("Mobility")
 
 local cAim = createCard(aimPage, "M_M HUB Aimbot")
 addToggle(cAim, "Player Aimbot", false, function(v)
@@ -1895,5 +2437,66 @@ end
 addButton(cTweaks, "Reset All Tweaks", function()
 	ClientTweaks.ResetAll()
 end)
+
+local cMobSpeed = createCard(mobPage, "Speed & Dash")
+local wsToggleUi = addToggle(cMobSpeed, "WalkSpeed", false, function(v)
+	MovementEngine.SetWalkSpeed(v, MovementEngine.WalkSpeedValue)
+end)
+local wsSliderUi = addSlider(cMobSpeed, "WalkSpeed Value", 16, 400, MovementEngine.WalkSpeedValue, function(v)
+	MovementEngine.SetWalkSpeedValue(v)
+end)
+local dashToggleUi = addToggle(cMobSpeed, "Dash Length", false, function(v)
+	MovementEngine.SetDashLength(v, MovementEngine.DashLengthValue)
+end)
+local dashSliderUi = addSlider(cMobSpeed, "Dash Distance", 1, 150, MovementEngine.DashLengthValue, function(v)
+	MovementEngine.SetDashDistance(v)
+end)
+
+local cMobJumpFly = createCard(mobPage, "Jump, Fly & World")
+local sjToggleUi = addToggle(cMobJumpFly, "Super Jump", false, function(v)
+	MovementEngine.SetSuperJump(v, MovementEngine.SuperJumpPower)
+end)
+local sjSliderUi = addSlider(cMobJumpFly, "Super Jump Power", 50, 450, MovementEngine.SuperJumpPower, function(v)
+	MovementEngine.SetSuperJumpPower(v)
+end)
+addButton(cMobJumpFly, "Do Super Jump", function()
+	MovementEngine.DoSuperJump()
+end)
+local infJumpToggleUi = addToggle(cMobJumpFly, "Infinite Jump", false, function(v)
+	MovementEngine.SetInfiniteJump(v)
+end)
+local noclipToggleUi = addToggle(cMobJumpFly, "Noclip", false, function(v)
+	MovementEngine.SetNoclip(v)
+end)
+local waterToggleUi = addToggle(cMobJumpFly, "Walk On Water", false, function(v)
+	MovementEngine.SetWalkOnWater(v)
+end)
+local lavaToggleUi = addToggle(cMobJumpFly, "Anti-Lava", false, function(v)
+	MovementEngine.SetAntiLava(v)
+end)
+local flyToggleUi = addToggle(cMobJumpFly, "Fly", false, function(v)
+	MovementEngine.SetFly(v, MovementEngine.FlySpeed)
+end)
+local flySliderUi = addSlider(cMobJumpFly, "Fly Speed", 10, 250, MovementEngine.FlySpeed, function(v)
+	MovementEngine.SetFlySpeed(v)
+end)
+addButton(cMobJumpFly, "Reset All Mobility", function()
+	MovementEngine.ResetAll()
+end)
+
+MovementEngine.OnStateChanged = function(m)
+	if wsToggleUi and wsToggleUi.setState then wsToggleUi.setState(m.WalkSpeedEnabled) end
+	if wsSliderUi and wsSliderUi.setValue then wsSliderUi.setValue(m.WalkSpeedValue) end
+	if dashToggleUi and dashToggleUi.setState then dashToggleUi.setState(m.DashLengthEnabled) end
+	if dashSliderUi and dashSliderUi.setValue then dashSliderUi.setValue(m.DashLengthValue) end
+	if sjToggleUi and sjToggleUi.setState then sjToggleUi.setState(m.SuperJumpEnabled) end
+	if sjSliderUi and sjSliderUi.setValue then sjSliderUi.setValue(m.SuperJumpPower) end
+	if infJumpToggleUi and infJumpToggleUi.setState then infJumpToggleUi.setState(m.InfiniteJumpEnabled) end
+	if noclipToggleUi and noclipToggleUi.setState then noclipToggleUi.setState(m.NoclipEnabled) end
+	if waterToggleUi and waterToggleUi.setState then waterToggleUi.setState(m.WalkOnWaterEnabled) end
+	if lavaToggleUi and lavaToggleUi.setState then lavaToggleUi.setState(m.AntiLavaEnabled) end
+	if flyToggleUi and flyToggleUi.setState then flyToggleUi.setState(m.FlyEnabled) end
+	if flySliderUi and flySliderUi.setValue then flySliderUi.setValue(m.FlySpeed) end
+end
 
 selectTab("Aimbot")
