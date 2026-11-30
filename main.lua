@@ -1,5 +1,5 @@
 --[[
-    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Movement
+    M_M HUB | Modern Glass UI + Live Wallpapers + Aimbot + ESP + Client Tweaks + Soru + Movement + Widgets
 ]]
 
 local Players = game:GetService("Players")
@@ -88,7 +88,9 @@ pcall(function()
         for _, old in ipairs(target:GetChildren()) do
             if old.Name:find("MMHub") or old.Name:find("M_M_HUB") or old.Name:find("DarlingX")
                 or old.Name == "DarlingHub_FOV" or old.Name == "DarlingHub_Tracers_Overlay"
-                or old.Name == "DarlingPvPESPOverlay" then
+                or old.Name == "DarlingPvPESPOverlay" or old.Name == "DarlingFloatingWidgets"
+                or old.Name == "SuperJumpWidget" or old.Name == "CamlockWidget"
+                or old.Name == "DragonM1Widget" or old.Name == "SanguineWidget" then
                 pcall(function() old:Destroy() end)
             end
         end
@@ -1259,7 +1261,7 @@ local SoruController = (function()
 end)()
 
 -- ============================================================
--- FAST ATTACK ENGINE
+-- FAST ATTACK ENGINE (UI LOOP + MODULES/PVP/FAST_ATTACK.LUA)
 -- ============================================================
 local FastAttackEngine = {
     Enabled = false,
@@ -1412,6 +1414,1099 @@ function FastAttackEngine.disable()
         FastAttackEngine._loopThread = nil
     end
 end
+
+-- Module variant matching fast_attack.lua
+local FastAttackModule = (function()
+    local FastAttack = {
+        Enabled = false,
+        Distance = 85,
+        ClickDelay = 0,
+        Running = false,
+    }
+
+    local RegisterAttack = nil
+    local RegisterHit = nil
+
+    local function resolveRemotes()
+        if RegisterAttack and RegisterHit then return true end
+        pcall(function()
+            local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+            if net then
+                RegisterAttack = net:FindFirstChild("RE/RegisterAttack") or net:FindFirstChild("RegisterAttack")
+                RegisterHit = net:FindFirstChild("RE/RegisterHit") or net:FindFirstChild("RegisterHit")
+            end
+            if not (RegisterAttack and RegisterHit) then
+                for _, v in ipairs(ReplicatedStorage:GetDescendants()) do
+                    if v:IsA("RemoteEvent") then
+                        if v.Name == "RE/RegisterHit" or v.Name == "RegisterHit" then
+                            RegisterHit = v
+                        elseif v.Name == "RE/RegisterAttack" or v.Name == "RegisterAttack" then
+                            RegisterAttack = v
+                        end
+                    end
+                    if RegisterHit and RegisterAttack then break end
+                end
+            end
+        end)
+        return (RegisterAttack ~= nil and RegisterHit ~= nil)
+    end
+
+    resolveRemotes()
+
+    local function isAlive(char)
+        if not char then return false end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        return hum and hum.Health > 0
+    end
+
+    local function collectEnemies()
+        local char = lp and lp.Character
+        local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+        if not root then return nil, {} end
+
+        local myPos = root.Position
+        local enemiesList = {}
+        local basePart = nil
+        local shortestDist = FastAttack.Distance
+
+        local function processFolder(folder)
+            if not folder then return end
+            for _, enemy in ipairs(folder:GetChildren()) do
+                if enemy ~= char and isAlive(enemy) then
+                    local head = enemy:FindFirstChild("Head") or enemy:FindFirstChild("HumanoidRootPart")
+                    if head then
+                        local d = (head.Position - myPos).Magnitude
+                        if d <= FastAttack.Distance then
+                            table.insert(enemiesList, { enemy, head })
+                            if d < shortestDist then
+                                shortestDist = d
+                                basePart = head
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        processFolder(Workspace:FindFirstChild("Enemies"))
+        processFolder(Workspace:FindFirstChild("Characters"))
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= lp and p.Character then
+                local enemyChar = p.Character
+                if isAlive(enemyChar) then
+                    local head = enemyChar:FindFirstChild("Head") or enemyChar:FindFirstChild("HumanoidRootPart")
+                    if head then
+                        local d = (head.Position - myPos).Magnitude
+                        if d <= FastAttack.Distance then
+                            table.insert(enemiesList, { enemyChar, head })
+                            if d < shortestDist then
+                                shortestDist = d
+                                basePart = head
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        return basePart, enemiesList
+    end
+
+    local function performAttack(basePart, enemiesList)
+        if not basePart or #enemiesList == 0 then return end
+        resolveRemotes()
+        if RegisterAttack then
+            pcall(function() RegisterAttack:FireServer(FastAttack.ClickDelay) end)
+        end
+        if RegisterHit then
+            pcall(function() RegisterHit:FireServer(basePart, enemiesList) end)
+        end
+    end
+
+    local attackThread = nil
+
+    function FastAttack.enable()
+        FastAttack.Enabled = true
+        FastAttack.Running = true
+        if attackThread then return end
+        attackThread = task.spawn(function()
+            while IsScriptRunning and FastAttack.Enabled do
+                task.wait(0.05)
+                pcall(function()
+                    local char = lp and lp.Character
+                    if not char then return end
+
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if not tool or tool.ToolTip == "Gun" then return end
+
+                    local basePart, enemiesList = collectEnemies()
+                    if basePart and #enemiesList > 0 then
+                        performAttack(basePart, enemiesList)
+                    end
+                end)
+            end
+            FastAttack.Running = false
+            attackThread = nil
+        end)
+    end
+
+    function FastAttack.disable()
+        FastAttack.Enabled = false
+        FastAttack.Running = false
+        if attackThread then
+            pcall(task.cancel, attackThread)
+            attackThread = nil
+        end
+    end
+
+    function FastAttack.toggle(state)
+        if state == nil then state = not FastAttack.Enabled end
+        if state then FastAttack.enable() else FastAttack.disable() end
+    end
+
+    return FastAttack
+end)()
+
+-- ============================================================
+-- FLOATING WIDGET FRAMEWORK & EXTRA FLOATING WIDGETS
+-- ============================================================
+local FloatingWidgetModule = (function()
+    local LocalPlayer = Players.LocalPlayer
+
+    local FloatingWidget = {
+        Locked = false,
+        AllWidgets = {},
+    }
+    FloatingWidget.__index = FloatingWidget
+
+    local function getGuiContainer()
+        local ok, h = pcall(function() return gethui and gethui() end)
+        if ok and h and typeof(h) == "Instance" then return h end
+        local ok2, c = pcall(function() return CoreGui end)
+        if ok2 and c and typeof(c) == "Instance" then
+            local pOk = pcall(function()
+                local t = Instance.new("Folder")
+                t.Parent = c
+                t:Destroy()
+            end)
+            if pOk then return c end
+        end
+        local currentLp = LocalPlayer or Players.LocalPlayer
+        return currentLp and (currentLp:FindFirstChildOfClass("PlayerGui") or currentLp:WaitForChild("PlayerGui", 3))
+    end
+
+    local SharedScreenGui = nil
+
+    local function getSharedScreenGui()
+        if SharedScreenGui and SharedScreenGui.Parent then
+            return SharedScreenGui
+        end
+
+        local container = getGuiContainer()
+        local existing = container and container:FindFirstChild("DarlingFloatingWidgets")
+        if existing then
+            SharedScreenGui = existing
+            return SharedScreenGui
+        end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "DarlingFloatingWidgets"
+        gui.ResetOnSpawn = false
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        gui.DisplayOrder = 2147482000
+        if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+        pcall(function() gui.Parent = container end)
+        SharedScreenGui = gui
+        return SharedScreenGui
+    end
+
+    function FloatingWidget.LockAll(locked)
+        FloatingWidget.Locked = (locked == true)
+    end
+
+    function FloatingWidget.create(config)
+        config = config or {}
+        local id = config.Id or ("Widget_" .. tostring(os.clock()))
+        local label = config.Label or config.Title or "ACT"
+        local widgetType = config.Type or "Toggle"
+        local enabled = config.Default == true
+        local accentColor = config.AccentColor or Color3.fromRGB(255, 255, 255)
+        local defaultPos = config.Position or UDim2.new(0.85, 0, 0.45, 0)
+        local callback = config.Callback or function() end
+        local uiElementKey = config.UIElementKey or id
+
+        local screenGui = getSharedScreenGui()
+
+        local oldPill = screenGui and screenGui:FindFirstChild(id)
+        if oldPill then pcall(function() oldPill:Destroy() end) end
+
+        local pill = Instance.new("TextButton")
+        pill.Name = id
+        pill.Size = UDim2.fromOffset(66, 36)
+        pill.AutomaticSize = Enum.AutomaticSize.X
+        pill.Position = defaultPos
+        pill.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
+        pill.BackgroundTransparency = 0.25
+        pill.BorderSizePixel = 0
+        pill.AutoButtonColor = false
+        pill.Text = ""
+        pill.Active = true
+        pill.Visible = (config.Visible == true)
+        if screenGui then pcall(function() pill.Parent = screenGui end) end
+
+        local sizeConstraint = Instance.new("UISizeConstraint")
+        sizeConstraint.MinSize = Vector2.new(66, 36)
+        sizeConstraint.MaxSize = Vector2.new(200, 36)
+        sizeConstraint.Parent = pill
+
+        local padding = Instance.new("UIPadding")
+        padding.PaddingLeft = UDim.new(0, 10)
+        padding.PaddingRight = UDim.new(0, (widgetType == "Toggle" and 18 or 10))
+        padding.PaddingTop = UDim.new(0, 2)
+        padding.PaddingBottom = UDim.new(0, 2)
+        padding.Parent = pill
+
+        local pillCorner = Instance.new("UICorner")
+        pillCorner.CornerRadius = UDim.new(0, 10)
+        pillCorner.Parent = pill
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Name = "Stroke"
+        stroke.Color = enabled and accentColor or Color3.fromRGB(50, 42, 68)
+        stroke.Thickness = 1.2
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        stroke.Parent = pill
+
+        local textLabel = Instance.new("TextLabel")
+        textLabel.Name = "Label"
+        textLabel.BackgroundTransparency = 1
+        textLabel.Size = UDim2.fromScale(1, 1)
+        textLabel.Font = Enum.Font.GothamBold
+        textLabel.TextSize = 10
+        textLabel.TextColor3 = enabled and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 175, 200)
+        textLabel.Text = label
+        textLabel.Parent = pill
+
+        local dot = nil
+        if widgetType == "Toggle" then
+            dot = Instance.new("Frame")
+            dot.Name = "StatusDot"
+            dot.Size = UDim2.fromOffset(6, 6)
+            dot.Position = UDim2.new(1, -6, 0.5, -3)
+            dot.BackgroundColor3 = enabled and accentColor or Color3.fromRGB(80, 75, 95)
+            dot.BorderSizePixel = 0
+            Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+            dot.Parent = pill
+        end
+
+        local self = setmetatable({
+            Id = id,
+            UIElementKey = uiElementKey,
+            Pill = pill,
+            Stroke = stroke,
+            TextLabel = textLabel,
+            Dot = dot,
+            Type = widgetType,
+            Enabled = enabled,
+            BaseLabel = label,
+            AccentColor = accentColor,
+            Callback = callback,
+            Connections = {},
+        }, FloatingWidget)
+
+        FloatingWidget.AllWidgets[id] = self
+
+        local function updateVisuals()
+            local isAct = self.Enabled
+            local col = isAct and self.AccentColor or Color3.fromRGB(50, 42, 68)
+            TweenService:Create(self.Stroke, TweenInfo.new(0.18), { Color = col }):Play()
+            if self.Dot then
+                local dotCol = isAct and self.AccentColor or Color3.fromRGB(80, 75, 95)
+                TweenService:Create(self.Dot, TweenInfo.new(0.18), { BackgroundColor3 = dotCol }):Play()
+            end
+            local txtCol = isAct and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 175, 200)
+            TweenService:Create(self.TextLabel, TweenInfo.new(0.18), { TextColor3 = txtCol }):Play()
+        end
+        self.UpdateVisuals = updateVisuals
+
+        local dragging = false
+        local dragStart = nil
+        local startPos = nil
+        local startTime = 0
+
+        table.insert(self.Connections, pill.InputBegan:Connect(function(input)
+            if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and not FloatingWidget.Locked then
+                dragging = true
+                dragStart = input.Position
+                startPos = pill.Position
+                startTime = os.clock()
+            end
+        end))
+
+        table.insert(self.Connections, UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - dragStart
+                pill.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end))
+
+        table.insert(self.Connections, UserInputService.InputEnded:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                dragging = false
+                local movedDist = dragStart and (input.Position - dragStart).Magnitude or 0
+                local elapsed = os.clock() - startTime
+                if movedDist < 12 and elapsed < 0.4 then
+                    if self.Type == "Action" then
+                        self:TriggerAction()
+                    else
+                        self:Toggle()
+                    end
+                end
+            end
+        end))
+
+        return self
+    end
+
+    function FloatingWidget:TriggerAction()
+        TweenService:Create(self.Pill, TweenInfo.new(0.08), { BackgroundTransparency = 0 }):Play()
+        task.delay(0.1, function()
+            if self.Pill and self.Pill.Parent then
+                TweenService:Create(self.Pill, TweenInfo.new(0.15), { BackgroundTransparency = 0.25 }):Play()
+            end
+        end)
+        if self.Callback then pcall(self.Callback) end
+    end
+
+    function FloatingWidget:Set(state, suppressCallback)
+        self.Enabled = (state == true)
+        self.UpdateVisuals()
+        if not suppressCallback and self.Callback then
+            pcall(self.Callback, self.Enabled)
+        end
+    end
+
+    function FloatingWidget:SetState(state)
+        self.Enabled = (state == true)
+        self.UpdateVisuals()
+    end
+
+    function FloatingWidget:Toggle()
+        self:Set(not self.Enabled)
+    end
+
+    function FloatingWidget:SetVisible(visible)
+        if self.Pill and self.Pill.Parent then
+            self.Pill.Visible = (visible == true)
+        end
+    end
+
+    function FloatingWidget:SetLabel(lbl)
+        self.BaseLabel = lbl
+        if self.TextLabel then self.TextLabel.Text = lbl end
+    end
+
+    function FloatingWidget:Destroy()
+        for _, conn in ipairs(self.Connections) do pcall(function() conn:Disconnect() end) end
+        table.clear(self.Connections)
+        if self.Pill and self.Pill.Parent then pcall(function() self.Pill:Destroy() end) end
+    end
+
+    function FloatingWidget.DestroyAll()
+        for id, w in pairs(FloatingWidget.AllWidgets) do
+            pcall(function() w:Destroy() end)
+            FloatingWidget.AllWidgets[id] = nil
+        end
+        if SharedScreenGui then
+            pcall(function() SharedScreenGui:Destroy() end)
+            SharedScreenGui = nil
+        end
+    end
+
+    function FloatingWidget.GetWidget(id)
+        return FloatingWidget.AllWidgets[id]
+    end
+
+    function FloatingWidget.SetWidgetVisible(id, visible)
+        local w = FloatingWidget.GetWidget(id)
+        if w then
+            w:SetVisible(visible)
+        end
+    end
+
+    return FloatingWidget
+end)()
+
+local ExtraWidgetsModule = (function()
+    local LocalPlayer = Players.LocalPlayer
+
+    local function getGuiParent()
+        local ok, h = pcall(function() return gethui and gethui() end)
+        if ok and h and ((typeof and typeof(h) == "Instance") or type(h) == "userdata" or type(h) == "table") then return h end
+        local ok2, c = pcall(function() return CoreGui end)
+        if ok2 and c and ((typeof and typeof(c) == "Instance") or type(c) == "userdata" or type(c) == "table") then
+            local pOk = pcall(function()
+                local t = Instance.new("Folder")
+                t.Parent = c
+                t:Destroy()
+            end)
+            if pOk then return c end
+        end
+        local currentLp = LocalPlayer or Players.LocalPlayer
+        if currentLp then
+            local pg = nil
+            pcall(function()
+                pg = currentLp:FindFirstChildOfClass("PlayerGui") or currentLp:FindFirstChild("PlayerGui")
+            end)
+            if pg then return pg end
+            pcall(function()
+                pg = currentLp:WaitForChild("PlayerGui", 2)
+            end)
+            if pg then return pg end
+        end
+        return nil
+    end
+
+    local function ensureParent(gui)
+        if not gui then return end
+        local p = getGuiParent()
+        if p and gui.Parent ~= p then
+            pcall(function() gui.Parent = p end)
+        end
+    end
+
+    local function makeDraggable(targetFrame, dragHandle, onClick)
+        dragHandle = dragHandle or targetFrame
+        local dragging = false
+        local dragStart = nil
+        local startPos = nil
+        local startTime = 0
+        local isDrag = false
+        local lastClickTick = 0
+
+        local function fireClick()
+            local now = os.clock()
+            if now - lastClickTick < 0.25 then return end
+            lastClickTick = now
+            if onClick then
+                pcall(onClick)
+            end
+        end
+
+        dragHandle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                isDrag = false
+                dragStart = input.Position
+                startPos = targetFrame.Position
+                startTime = os.clock()
+            end
+        end)
+
+        dragHandle.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                if dragStart and startPos then
+                    local delta = input.Position - dragStart
+                    if delta.Magnitude > 28 then
+                        isDrag = true
+                        targetFrame.Position = UDim2.new(
+                            startPos.X.Scale,
+                            startPos.X.Offset + delta.X,
+                            startPos.Y.Scale,
+                            startPos.Y.Offset + delta.Y
+                        )
+                    end
+                end
+            end
+        end)
+
+        dragHandle.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                if dragging then
+                    dragging = false
+                    local duration = os.clock() - startTime
+                    local totalDist = dragStart and (input.Position - dragStart).Magnitude or 0
+                    if not isDrag or totalDist < 25 or duration < 0.28 then
+                        fireClick()
+                    end
+                end
+            end
+        end)
+
+        pcall(function()
+            if dragHandle:IsA("GuiButton") or dragHandle.Activated then
+                dragHandle.Activated:Connect(function()
+                    if not isDrag then
+                        fireClick()
+                    end
+                end)
+            end
+        end)
+
+        pcall(function()
+            if dragHandle:IsA("GuiButton") then
+                dragHandle.MouseButton1Click:Connect(function()
+                    if not isDrag then
+                        fireClick()
+                    end
+                end)
+            end
+        end)
+    end
+
+    local function createGlassWidget(name, size, pos)
+        local gui = Instance.new("ScreenGui")
+        gui.Name = name
+        gui.ResetOnSpawn = false
+        gui.DisplayOrder = 99999
+        gui.IgnoreGuiInset = true
+        gui.Enabled = false
+        pcall(function()
+            if syn and syn.protect_gui then syn.protect_gui(gui) end
+            gui.Parent = getGuiParent()
+        end)
+
+        local container = Instance.new("Frame", gui)
+        container.Name = name .. "_Container"
+        container.Size = size
+        container.Position = pos
+        container.BackgroundColor3 = Color3.fromRGB(18, 14, 28)
+        container.BackgroundTransparency = 0.45
+        container.Active = true
+
+        local corner = Instance.new("UICorner", container)
+        corner.CornerRadius = UDim.new(0, 10)
+
+        local stroke = Instance.new("UIStroke", container)
+        stroke.Color = Color3.fromRGB(255, 255, 255)
+        stroke.Thickness = 1.0
+        stroke.Transparency = 0.6
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+        local btn = Instance.new("TextButton", container)
+        btn.Name = name .. "_Btn"
+        btn.Size = UDim2.new(1, -6, 1, -6)
+        btn.Position = UDim2.new(0, 3, 0, 3)
+        btn.BackgroundColor3 = Color3.fromRGB(48, 38, 72)
+        btn.BackgroundTransparency = 0.5
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 11
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.AutoButtonColor = false
+
+        local btnCorner = Instance.new("UICorner", btn)
+        btnCorner.CornerRadius = UDim.new(0, 8)
+
+        return gui, container, btn
+    end
+
+    -- 1. Super Jump Widget
+    local SuperJumpUI = nil
+    local jumpBtnRef = nil
+
+    local function doSuperJump()
+        if not IsScriptRunning or not _G.DarlingX_SuperJump then return end
+        pcall(function()
+            local char = LocalPlayer and LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local force = _G.DarlingX_SuperJumpPower or 216
+                hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, force, hrp.AssemblyLinearVelocity.Z)
+            end
+        end)
+    end
+
+    local function initSuperJumpUI()
+        if SuperJumpUI and SuperJumpUI.Parent then return end
+        local gui, container, btn = createGlassWidget("SuperJumpWidget", UDim2.new(0, 92, 0, 38), UDim2.new(0.85, 0, 0.58, 0))
+        SuperJumpUI = gui
+        jumpBtnRef = btn
+        btn.Text = "JUMP"
+        btn.TextSize = 12
+
+        makeDraggable(container, btn, function()
+            doSuperJump()
+        end)
+    end
+
+    -- 2. Camlock Widget
+    local CamlockUI = nil
+    local lockBtnRef = nil
+
+    local function updateLockVisual(state)
+        if not lockBtnRef then return end
+        local active = (state ~= nil) and state or (_G.DarlingX_Camlock == true)
+        if active then
+            lockBtnRef.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+            lockBtnRef.BackgroundTransparency = 0.2
+            local targetName = rawget(_G, "DarlingX_CamlockTargetName")
+            if targetName and tostring(targetName) ~= "" then
+                local cleanName = tostring(targetName)
+                if #cleanName > 8 then
+                    cleanName = cleanName:sub(1, 7) .. ".."
+                end
+                lockBtnRef.Text = "LOCK: " .. cleanName
+            else
+                lockBtnRef.Text = "LOCK: ON"
+            end
+        else
+            lockBtnRef.BackgroundColor3 = Color3.fromRGB(36, 30, 50)
+            lockBtnRef.BackgroundTransparency = 0.5
+            lockBtnRef.Text = "LOCK: OFF"
+        end
+    end
+
+    local function initCamlockUI()
+        if CamlockUI and CamlockUI.Parent then return end
+        local gui, container, btn = createGlassWidget("CamlockWidget", UDim2.new(0, 96, 0, 38), UDim2.new(0.85, 0, 0.50, 0))
+        CamlockUI = gui
+        lockBtnRef = btn
+        updateLockVisual(false)
+
+        makeDraggable(container, btn, function()
+            if not IsScriptRunning then return end
+            if _G.DarlingX_CamlockMod and _G.DarlingX_CamlockMod.Toggle then
+                _G.DarlingX_CamlockMod.Toggle()
+            elseif _G.DarlingX_ToggleCamlock then
+                _G.DarlingX_ToggleCamlock()
+            else
+                local cl = rawget(_G, "DarlingX_GetModule") and _G.DarlingX_GetModule("modules/pvp/camlock.lua")
+                if cl and cl.Toggle then
+                    cl.Toggle()
+                else
+                    _G.DarlingX_Camlock = not (_G.DarlingX_Camlock == true)
+                    updateLockVisual(_G.DarlingX_Camlock)
+                end
+            end
+        end)
+    end
+
+    -- 3. Dragon Gun M1 Widget
+    local DragonM1UI = nil
+    local m1BtnRef = nil
+
+    local function updateDragonM1Visual(state)
+        if not m1BtnRef then return end
+        local active = (state ~= nil) and state or (_G.G_DragonGunM1 == true)
+        if active then
+            m1BtnRef.BackgroundColor3 = Color3.fromRGB(0, 190, 90)
+            m1BtnRef.BackgroundTransparency = 0.3
+            m1BtnRef.Text = "M1: ON"
+        else
+            m1BtnRef.BackgroundColor3 = Color3.fromRGB(48, 38, 72)
+            m1BtnRef.BackgroundTransparency = 0.5
+            m1BtnRef.Text = "M1: OFF"
+        end
+    end
+
+    local function initDragonM1UI()
+        if DragonM1UI and DragonM1UI.Parent then return end
+        local gui, container, btn = createGlassWidget("DragonM1Widget", UDim2.new(0, 96, 0, 38), UDim2.new(0.85, 0, 0.42, 0))
+        DragonM1UI = gui
+        m1BtnRef = btn
+        updateDragonM1Visual()
+
+        makeDraggable(container, btn, function()
+            if not IsScriptRunning or not _G.DarlingX_DragonM1Enabled then return end
+            _G.G_DragonGunM1 = not _G.G_DragonGunM1
+            updateDragonM1Visual(_G.G_DragonGunM1)
+        end)
+    end
+
+    -- 4. Sanguine Boost Widget
+    local SanguineUI = nil
+    local sanguineBtnRef = nil
+    local sanguinePulseActive = false
+
+    local function doSanguineBoost()
+        if not IsScriptRunning or not _G.DarlingX_SanguineBoost then return end
+        pcall(function()
+            local char = LocalPlayer and LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+
+            local cam = Workspace.CurrentCamera
+            local dir = cam and cam.CFrame.LookVector or hrp.CFrame.LookVector
+            local power = 400
+            local duration = 0.9
+
+            local att = Instance.new("Attachment", hrp)
+            local lv = Instance.new("LinearVelocity", hrp)
+            lv.MaxForce = math.huge
+            lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+            lv.VectorVelocity = dir * power
+            lv.Attachment0 = att
+
+            task.delay(duration, function()
+                if lv and lv.Parent then lv:Destroy() end
+                if att and att.Parent then att:Destroy() end
+            end)
+        end)
+    end
+
+    local function updateSanguineVisual(isBoosting)
+        if not sanguineBtnRef then return end
+        if isBoosting then
+            sanguineBtnRef.BackgroundColor3 = Color3.fromRGB(0, 220, 100)
+            sanguineBtnRef.BackgroundTransparency = 0.2
+            sanguineBtnRef.Text = "BOOST!"
+        else
+            sanguineBtnRef.BackgroundColor3 = Color3.fromRGB(110, 45, 170)
+            sanguineBtnRef.BackgroundTransparency = 0.4
+            sanguineBtnRef.Text = "BOOST Z"
+        end
+    end
+
+    local function triggerSanguineAction()
+        if not IsScriptRunning or not _G.DarlingX_SanguineBoost or sanguinePulseActive then return end
+        sanguinePulseActive = true
+        doSanguineBoost()
+        updateSanguineVisual(true)
+        task.delay(0.35, function()
+            updateSanguineVisual(false)
+            sanguinePulseActive = false
+        end)
+    end
+
+    local function initSanguineUI()
+        if SanguineUI and SanguineUI.Parent then return end
+        local gui, container, btn = createGlassWidget("SanguineWidget", UDim2.new(0, 92, 0, 38), UDim2.new(0.85, 0, 0.34, 0))
+        SanguineUI = gui
+        sanguineBtnRef = btn
+        updateSanguineVisual(false)
+
+        makeDraggable(container, btn, function()
+            triggerSanguineAction()
+        end)
+    end
+
+    initSuperJumpUI()
+    initCamlockUI()
+    initDragonM1UI()
+    initSanguineUI()
+
+    local Widgets = {
+        SetSuperJumpWidgetVisible = function(state)
+            if not SuperJumpUI or not SuperJumpUI.Parent then initSuperJumpUI() end
+            if SuperJumpUI then
+                ensureParent(SuperJumpUI)
+                SuperJumpUI.Enabled = (state == true)
+            end
+        end,
+        DoSuperJump = doSuperJump,
+
+        SetCamlockWidgetVisible = function(state)
+            if not CamlockUI or not CamlockUI.Parent then initCamlockUI() end
+            if CamlockUI then
+                ensureParent(CamlockUI)
+                CamlockUI.Enabled = (state == true)
+                updateLockVisual(false)
+            end
+        end,
+        UpdateCamlockVisual = updateLockVisual,
+
+        SetDragonM1WidgetVisible = function(state)
+            if not DragonM1UI or not DragonM1UI.Parent then initDragonM1UI() end
+            if DragonM1UI then
+                ensureParent(DragonM1UI)
+                DragonM1UI.Enabled = (state == true)
+                updateDragonM1Visual()
+            end
+        end,
+        UpdateDragonM1Visual = updateDragonM1Visual,
+
+        SetSanguineWidgetVisible = function(state)
+            if not SanguineUI or not SanguineUI.Parent then initSanguineUI() end
+            if SanguineUI then
+                ensureParent(SanguineUI)
+                SanguineUI.Enabled = (state == true)
+                updateSanguineVisual(false)
+            end
+        end,
+        UpdateSanguineVisual = updateSanguineVisual,
+        DoSanguineBoost = triggerSanguineAction,
+
+        DestroyAll = function()
+            for _, g in ipairs({ SuperJumpUI, CamlockUI, DragonM1UI, SanguineUI }) do
+                if g then pcall(function() g:Destroy() end) end
+            end
+            SuperJumpUI, jumpBtnRef = nil, nil
+            CamlockUI, lockBtnRef = nil, nil
+            DragonM1UI, m1BtnRef = nil, nil
+            SanguineUI, sanguineBtnRef = nil, nil
+        end,
+    }
+
+    _G.DarlingX_ExtraWidgets = Widgets
+    return Widgets
+end)()
+
+-- ============================================================
+-- DRAGON GUN M1 ENGINE MODULE
+-- ============================================================
+local DragonGunModule = (function()
+    local LocalPlayer = Players.LocalPlayer
+
+    _G.G_DragonGunM1 = false
+    _G.DarlingX_DragonM1Enabled = false
+    _G.G_AttackMobs = true
+    _G.G_AttackPlayers = true
+    _G.G_AttackSeaEvents = true
+    _G.G_MaxDistance = 400
+    _G.G_ShotsPerFrame = 3
+
+    local ModulesFolder = ReplicatedStorage:FindFirstChild("Modules")
+    local DragonNet = ModulesFolder and ModulesFolder:FindFirstChild("Net")
+    local ShootGunEvent = DragonNet and DragonNet:FindFirstChild("RE/ShootGunEvent")
+    local RemotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+    local Validator2 = RemotesFolder and RemotesFolder:FindFirstChild("Validator2")
+
+    local getupval = debug.getupvalue or getupvalue
+    local setupval = debug.setupvalue or setupvalue
+    local getupvals = debug.getupvalues or getupvalues
+
+    local ShootFunction
+    local V_Idx = { v26 = 12, v22 = 13, v25 = 14, v21 = 15, v23 = 16, v24 = 17, v27 = 18 }
+
+    local function resolveRemotesLazy()
+        if not ShootGunEvent or not Validator2 then
+            pcall(function()
+                local mods = ReplicatedStorage:FindFirstChild("Modules")
+                local net = mods and mods:FindFirstChild("Net")
+                if net then
+                    ShootGunEvent = ShootGunEvent or net:FindFirstChild("RE/ShootGunEvent")
+                end
+                local rem = ReplicatedStorage:FindFirstChild("Remotes")
+                if rem then
+                    Validator2 = Validator2 or rem:FindFirstChild("Validator2")
+                end
+            end)
+        end
+    end
+
+    local function InitDragonGun()
+        if not getupval then return end
+        local controllers = ReplicatedStorage:FindFirstChild("Controllers")
+        local combatCtrl = controllers and controllers:FindFirstChild("CombatController")
+        if not combatCtrl then return end
+        local success, result = pcall(require, combatCtrl)
+        if success and type(result) == "table" and result.Attack then
+            local okUp, fn = pcall(getupval, result.Attack, 9)
+            if okUp then
+                ShootFunction = fn
+            end
+        end
+    end
+
+    local function GetNextValidator()
+        if not getupval or not setupval or not getupvals then return 0, 0 end
+        if not ShootFunction then InitDragonGun() end
+        if not ShootFunction then return 0, 0 end
+        local okList, upvals = pcall(getupvals, ShootFunction)
+        if not okList or not upvals then return 0, 0 end
+
+        if upvals[V_Idx.v21] ~= 727595 then
+            for i, v in pairs(upvals) do
+                if v == 727595 then
+                    local offset = i - 15
+                    V_Idx.v21 = i; V_Idx.v22 = 13 + offset; V_Idx.v23 = 16 + offset
+                    V_Idx.v24 = 17 + offset; V_Idx.v26 = 12 + offset; V_Idx.v25 = 14 + offset
+                    V_Idx.v27 = 18 + offset
+                    break
+                end
+            end
+        end
+
+        local v1 = getupval(ShootFunction, V_Idx.v21)
+        local v2 = getupval(ShootFunction, V_Idx.v22)
+        local v3 = getupval(ShootFunction, V_Idx.v23)
+        local v4 = getupval(ShootFunction, V_Idx.v24)
+        local v5 = getupval(ShootFunction, V_Idx.v25)
+        local v6 = getupval(ShootFunction, V_Idx.v26)
+        local v7 = getupval(ShootFunction, V_Idx.v27)
+
+        if not (v1 and v2 and v3 and v4 and v5 and v6 and v7) then return 0, 0 end
+
+        local v8 = v6 * v2
+        local v9 = (v5 * v2 + v6 * v1) % v3
+        v9 = (v9 * v3 + v8) % v4
+        v5 = math.floor(v9 / v3)
+        v6 = v9 - v5 * v3
+        v7 = v7 + 1
+
+        setupval(ShootFunction, V_Idx.v25, v5)
+        setupval(ShootFunction, V_Idx.v26, v6)
+        setupval(ShootFunction, V_Idx.v27, v7)
+        return math.floor(v9 / v4 * 16777215), v7
+    end
+
+    local function GetEntityPart(entity)
+        return entity:FindFirstChild("HumanoidRootPart")
+            or entity:FindFirstChild("Engine")
+            or entity:FindFirstChild("Head")
+            or entity:FindFirstChild("Base")
+            or entity.PrimaryPart
+    end
+
+    local function GetClosestTarget()
+        local char = LocalPlayer and LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return nil end
+
+        local closest, dist = nil, tonumber(_G.G_MaxDistance) or 400
+        local myPos = root.Position
+
+        if _G.G_AttackMobs then
+            local enemies = Workspace:FindFirstChild("Enemies")
+            if enemies then
+                for _, enemy in ipairs(enemies:GetChildren()) do
+                    local hum = enemy:FindFirstChildOfClass("Humanoid")
+                    local r = GetEntityPart(enemy)
+                    if hum and hum.Health > 0 and r then
+                        local d = (r.Position - myPos).Magnitude
+                        if d < dist then dist = d; closest = r end
+                    end
+                end
+            end
+        end
+
+        if _G.G_AttackSeaEvents then
+            local seaFolders = { Workspace:FindFirstChild("SeaBeasts"), Workspace:FindFirstChild("SeaEvents") }
+            for _, folder in ipairs(seaFolders) do
+                if folder then
+                    for _, seaMob in ipairs(folder:GetChildren()) do
+                        local hum = seaMob:FindFirstChildOfClass("Humanoid")
+                        local r = GetEntityPart(seaMob)
+                        if r and (not hum or hum.Health > 0) then
+                            local d = (r.Position - myPos).Magnitude
+                            if d < dist then dist = d; closest = r end
+                        end
+                    end
+                end
+            end
+
+            for _, obj in ipairs(Workspace:GetChildren()) do
+                if obj:IsA("Model") and obj ~= char then
+                    local name = obj.Name:lower()
+                    if name:find("ship") or name:find("boat") or name:find("beast") or name:find("terror") or name:find("piranha") or name:find("leviathan") then
+                        local hum = obj:FindFirstChildOfClass("Humanoid")
+                        local r = GetEntityPart(obj)
+                        if r and (not hum or hum.Health > 0) then
+                            local d = (r.Position - myPos).Magnitude
+                            if d < dist then dist = d; closest = r end
+                        end
+                    end
+                end
+            end
+        end
+
+        if _G.G_AttackPlayers then
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer and player.Character then
+                    local hum = player.Character:FindFirstChildOfClass("Humanoid")
+                    local r = player.Character:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and r then
+                        local d = (r.Position - myPos).Magnitude
+                        if d < dist then dist = d; closest = r end
+                    end
+                end
+            end
+        end
+
+        return closest
+    end
+
+    local renderConn = RunService.RenderStepped:Connect(function()
+        if not IsScriptRunning or not _G.G_DragonGunM1 then return end
+
+        local char = LocalPlayer and LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+
+        if tool and tool.ToolTip == "Gun" then
+            local target = GetClosestTarget()
+            if target then
+                resolveRemotesLazy()
+                local shots = math.clamp(tonumber(_G.G_ShotsPerFrame) or 3, 1, 20)
+                for _ = 1, shots do
+                    local code, count = GetNextValidator()
+                    if code ~= 0 and Validator2 then
+                        pcall(function() Validator2:FireServer(code, count) end)
+                    end
+
+                    pcall(function()
+                        tool:SetAttribute("LocalOverheat", 0)
+                        tool:SetAttribute("LocalTotalShots", (tool:GetAttribute("LocalTotalShots") or 0) + 1)
+                    end)
+
+                    if ShootGunEvent then
+                        pcall(function() ShootGunEvent:FireServer(target.Position, { target }) end)
+                    end
+                end
+            end
+        end
+    end)
+    trackConn(renderConn)
+
+    local function getWidgets()
+        if rawget(_G, "DarlingX_ExtraWidgets") then
+            return _G.DarlingX_ExtraWidgets
+        end
+        return ExtraWidgetsModule
+    end
+
+    local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+        if gameProcessed or not IsScriptRunning then return end
+        if input.KeyCode == Enum.KeyCode.G and _G.DarlingX_DragonM1Enabled then
+            _G.G_DragonGunM1 = not _G.G_DragonGunM1
+            local widgets = getWidgets()
+            if widgets and widgets.UpdateDragonM1Visual then
+                widgets.UpdateDragonM1Visual(_G.G_DragonGunM1)
+            end
+        end
+    end)
+    trackConn(keyConn)
+
+    local Module = {
+        SetEnabled = function(state)
+            _G.G_DragonGunM1 = (state == true)
+            local widgets = getWidgets()
+            if widgets and widgets.UpdateDragonM1Visual then
+                widgets.UpdateDragonM1Visual(_G.G_DragonGunM1)
+            end
+        end,
+        SetKeybindEnabled = function(state)
+            _G.DarlingX_DragonM1Enabled = (state == true)
+        end,
+        SetWidgetVisible = function(state)
+            local widgets = getWidgets()
+            if widgets and widgets.SetDragonM1WidgetVisible then
+                widgets.SetDragonM1WidgetVisible(state == true)
+            end
+        end,
+        UpdateVisual = function(state)
+            local widgets = getWidgets()
+            if widgets and widgets.UpdateDragonM1Visual then
+                widgets.UpdateDragonM1Visual(state)
+            end
+        end,
+        DisableAll = function()
+            _G.G_DragonGunM1 = false
+            _G.DarlingX_DragonM1Enabled = false
+            local widgets = getWidgets()
+            if widgets and widgets.UpdateDragonM1Visual then
+                widgets.UpdateDragonM1Visual(false)
+            end
+        end,
+    }
+
+    return Module
+end)()
 
 -- ============================================================
 -- AIMBOT CORE, BLACKLIST, FOV, PLAYER AIMBOT, NPC AIMBOT & TRACERS
@@ -3276,7 +4371,10 @@ local function GetLogoAsset()
 end
 
 local LoadedModules = {
-    ["modules/pvp/fast_attack.lua"] = FastAttackEngine,
+    ["modules/pvp/fast_attack.lua"] = FastAttackModule,
+    ["modules/pvp/dragon_gun_m1.lua"] = DragonGunModule,
+    ["modules/pvp/extra_widgets.lua"] = ExtraWidgetsModule,
+    ["modules/ui/floating_widget.lua"] = FloatingWidgetModule,
     ["modules/combat/aimbot_core.lua"] = AimbotCore,
     ["modules/combat/blacklist.lua"] = BlacklistModule,
     ["modules/combat/player_aimbot.lua"] = PlayerAimbotModule,
@@ -3328,14 +4426,20 @@ _G.MMHub = {
     Tracers = TracersModule,
     ESP = ESPModule,
     FastAttack = FastAttackEngine,
+    FastAttackModule = FastAttackModule,
+    DragonGunM1 = DragonGunModule,
+    ExtraWidgets = ExtraWidgetsModule,
+    FloatingWidget = FloatingWidgetModule,
     ClientTweaks = ClientTweaks,
     SoruController = SoruController,
     MovementEngine = MovementEngine,
     Require = function(_, path) return RequireModule(path) end,
+    GetModule = function(path) return RequireModule(path) end,
 }
 _G.MMHubCombatCore = AimbotCore
 _G.DarlingCombatCore = AimbotCore
 _G.DarlingMovementEngine = MovementEngine
+_G.DarlingX_GetModule = RequireModule
 _G.DarlingX = _G.MMHub
 _G.DarlingHub = _G.MMHub
 
@@ -3345,6 +4449,7 @@ if getgenv then
         getgenv().MMHubCombatCore = AimbotCore
         getgenv().DarlingCombatCore = AimbotCore
         getgenv().DarlingMovementEngine = MovementEngine
+        getgenv().DarlingX_GetModule = RequireModule
         getgenv().DarlingX = _G.MMHub
         getgenv().DarlingHub = _G.MMHub
     end)
@@ -3360,6 +4465,7 @@ local WINDUI_LUCIDE_FALLBACK = {
     Macro    = "rbxassetid://80451686744860",
     Soru     = "rbxassetid://130551565616516",
     Esp      = "rbxassetid://100033680381365",
+    Widgets  = "rbxassetid://80451686744860",
     Config   = "rbxassetid://85538382643347",
     Themes   = "rbxassetid://86350350950064",
 }
@@ -4040,6 +5146,10 @@ local function fullCloseUI()
     SoruController.disableAll()
     ClientTweaks.ResetAll()
     FastAttackEngine.disable()
+    FastAttackModule.disable()
+    DragonGunModule.DisableAll()
+    pcall(function() ExtraWidgetsModule.DestroyAll() end)
+    pcall(function() FloatingWidgetModule.DestroyAll() end)
     PlayerAimbotModule.disable()
     NPCAimbotModule.disable()
     FOVModule.disable()
@@ -4092,7 +5202,7 @@ BottomDock.ZIndex = 15
 BottomDock.BorderSizePixel = 0
 BottomDock.ScrollBarThickness = 0
 BottomDock.AutomaticCanvasSize = Enum.AutomaticSize.Y
-BottomDock.CanvasSize = UDim2.new(0, 0, 0, 240)
+BottomDock.CanvasSize = UDim2.new(0, 0, 0, 260)
 BottomDock.Active = true
 Instance.new("UICorner", BottomDock).CornerRadius = UDim.new(0, 14)
 table.insert(GlassFrames, BottomDock)
@@ -4122,14 +5232,15 @@ local DockButtons = {}
 local TabOrderCounter = 0
 
 local TABS_MANIFEST = {
-    { id = "Home",   name = "Home" },
-    { id = "Aimbot", name = "Aimbot" },
-    { id = "PvP",    name = "PvP" },
-    { id = "Macro",  name = "Macro" },
-    { id = "Soru",   name = "Soru" },
-    { id = "Esp",    name = "Visuals" },
-    { id = "Config", name = "Tweaks" },
-    { id = "Themes", name = "Themes" },
+    { id = "Home",    name = "Home" },
+    { id = "Aimbot",  name = "Aimbot" },
+    { id = "PvP",     name = "PvP" },
+    { id = "Macro",   name = "Macro" },
+    { id = "Soru",    name = "Soru" },
+    { id = "Esp",     name = "Visuals" },
+    { id = "Widgets", name = "Widgets" },
+    { id = "Config",  name = "Tweaks" },
+    { id = "Themes",  name = "Themes" },
 }
 
 local TAB_MIN_CANVAS = {
@@ -4139,6 +5250,7 @@ local TAB_MIN_CANVAS = {
     Macro = 800,
     Soru = 1100,
     Esp = 1150,
+    Widgets = 1650,
     Config = 1550,
     Themes = 1550,
 }
@@ -4998,7 +6110,7 @@ pcall(function()
     AddChoice(comboCard, "Combo Weapon", { "Fruit", "Melee", "Sword", "Gun" }, 1, function(val)
         SoruController.SkillWeapon = val
     end)
-    AddChoice(comboCard, "Combo Skill Key", { "Z", "X", "C", "V", "F" }, 1, function(val)
+    AddChoice(comboCard, "Combo Key", { "Z", "X", "C", "V", "F" }, 1, function(val)
         SoruController.SkillKey = val
     end)
     AddSlider(comboCard, "Combo Delay (ms)", 50, 1000, 250, 25, function(val)
@@ -5006,257 +6118,237 @@ pcall(function()
     end)
 end)
 
--- 6. VISUALS TAB
-local ESPPage = Pages["Esp"]
+-- 6. ESP / VISUALS TAB
+local EspPage = Pages["Esp"]
 pcall(function()
-    local espCard = CreateCard(ESPPage, "PvP ESP")
-    AddToggle(espCard, "PvP ESP", "Toggle player visuals (boxes, billboards, chams)", false, function(state)
-        if state then ESPModule.enable() else ESPModule.disable() end
+    local espMainCard = CreateCard(EspPage, "Player ESP")
+    AddToggle(espMainCard, "Enable Player ESP", "Show player visuals across the map", false, function(state)
+        ESPModule.toggle(state)
     end)
-    AddChoice(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, 1, function(val)
+    AddChoice(espMainCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, 1, function(val)
         ESPModule.Style = val
     end)
-    AddToggle(espCard, "ESP Boxes", "Show 2D bounding box around players", true, function(state)
-        ESPModule.Boxes = state
-    end)
-    AddToggle(espCard, "ESP Health", "Show dynamic health bar or HP percentage", true, function(state)
-        ESPModule.Health = state
-    end)
-    AddToggle(espCard, "ESP Names & Level", "Display player name and level tag", true, function(state)
-        ESPModule.Names = state
-        ESPModule.Level = state
-    end)
-    AddToggle(espCard, "ESP Info (Dist/Fruit/Bounty)", "Show distance, fruit, tool, and bounty info", true, function(state)
-        ESPModule.Distance = state
-        ESPModule.Fruit = state
-        ESPModule.Bounty = state
-        ESPModule.Tool = state
-    end)
-    AddToggle(espCard, "ESP Chams", "Highlight player characters through walls", false, function(state)
-        ESPModule.Chams = state
-    end)
-    AddToggle(espCard, "ESP Tracers", "Draw 2D lines from bottom screen to players", false, function(state)
-        ESPModule.Tracers = state
+    AddSlider(espMainCard, "Text Size", 9, 20, 13, 1, function(val)
+        ESPModule.TextSize = val
     end)
 
-    local vCard = CreateCard(ESPPage, "Aimbot Visuals")
-    AddToggle(vCard, "Show FOV Circle", "Display aim boundary circle when Aim Mode is FOV", false, function(state)
-        if state then FOVModule.enable() else FOVModule.disable() end
+    local espOptsCard = CreateCard(EspPage, "ESP Elements")
+    AddToggle(espOptsCard, "Boxes", "Show bounding boxes in 2D mode", true, function(s) ESPModule.Boxes = s end)
+    AddToggle(espOptsCard, "Names", "Show player display names", true, function(s) ESPModule.Names = s end)
+    AddToggle(espOptsCard, "Health Bar", "Show player health bar / HP%", true, function(s) ESPModule.Health = s end)
+    AddToggle(espOptsCard, "Distance", "Show distance in studs / meters", true, function(s) ESPModule.Distance = s end)
+    AddToggle(espOptsCard, "Fruit", "Show equipped devil fruit", true, function(s) ESPModule.Fruit = s end)
+    AddToggle(espOptsCard, "Bounty", "Show player bounty/honor", true, function(s) ESPModule.Bounty = s end)
+    AddToggle(espOptsCard, "Level", "Show player level", true, function(s) ESPModule.Level = s end)
+    AddToggle(espOptsCard, "Held Tool", "Show active equipped tool", true, function(s) ESPModule.Tool = s end)
+    AddToggle(espOptsCard, "PvP Status", "Show PVP ON/OFF tag", true, function(s) ESPModule.PvPStatus = s end)
+    AddToggle(espOptsCard, "Chams Highlight", "Highlight player characters through walls", false, function(s) ESPModule.Chams = s end)
+    AddToggle(espOptsCard, "ESP Tracers", "Draw screen lines to players", false, function(s) ESPModule.Tracers = s end)
+end)
+
+-- 7. WIDGETS TAB (floating_widget.lua + extra_widgets.lua + dragon_gun_m1.lua + fast_attack.lua)
+local WidgetsPage = Pages["Widgets"]
+pcall(function()
+    local extraCard = CreateCard(WidgetsPage, "Floating Glass Widgets")
+    AddToggle(extraCard, "Super Jump Widget", "Show floating JUMP widget & enable super jump", false, function(state)
+        MovementEngine.SetSuperJump(state)
+        ExtraWidgetsModule.SetSuperJumpWidgetVisible(state)
     end)
-    AddToggle(vCard, "Show Target Tracers", "Draw 3D beam & 2D snapline to active target", false, function(state)
-        if state then TracersModule.enable() else TracersModule.disable() end
+    AddButton(extraCard, "Trigger Super Jump Now", function()
+        MovementEngine.DoSuperJump()
+        ExtraWidgetsModule.DoSuperJump()
+    end)
+    AddToggle(extraCard, "Camlock Widget", "Show floating LOCK widget", false, function(state)
+        ExtraWidgetsModule.SetCamlockWidgetVisible(state)
+    end)
+    AddToggle(extraCard, "Dragon Gun M1 Widget", "Show floating M1 toggle widget", false, function(state)
+        DragonGunModule.SetWidgetVisible(state)
+    end)
+    AddToggle(extraCard, "Sanguine Boost Widget", "Show floating BOOST Z widget & enable boost", false, function(state)
+        _G.DarlingX_SanguineBoost = (state == true)
+        ExtraWidgetsModule.SetSanguineWidgetVisible(state)
+    end)
+    AddButton(extraCard, "Trigger Sanguine Boost Now", function()
+        _G.DarlingX_SanguineBoost = true
+        ExtraWidgetsModule.DoSanguineBoost()
+    end)
+
+    local dragonCard = CreateCard(WidgetsPage, "Dragon Gun M1 Loop")
+    AddToggle(dragonCard, "Dragon Gun M1 Active", "Rapid gun shooting at closest target", false, function(state)
+        DragonGunModule.SetEnabled(state)
+    end)
+    AddToggle(dragonCard, "G Keybind Toggle", "Press G in-game to toggle Dragon Gun M1", false, function(state)
+        DragonGunModule.SetKeybindEnabled(state)
+    end)
+    AddToggle(dragonCard, "Target Enemies / Mobs", "Include Workspace.Enemies in target scan", true, function(state)
+        _G.G_AttackMobs = (state == true)
+    end)
+    AddToggle(dragonCard, "Target Sea Events", "Include sea beasts, boats, and ships", true, function(state)
+        _G.G_AttackSeaEvents = (state == true)
+    end)
+    AddToggle(dragonCard, "Target Players", "Include other players in target scan", true, function(state)
+        _G.G_AttackPlayers = (state == true)
+    end)
+    AddSlider(dragonCard, "Max Target Distance", 50, 1500, 400, 25, function(val)
+        _G.G_MaxDistance = val
+    end)
+    AddSlider(dragonCard, "Shots Per Frame", 1, 15, 3, 1, function(val)
+        _G.G_ShotsPerFrame = val
+    end)
+
+    local pillCard = CreateCard(WidgetsPage, "Pill Widgets & Melee Loop")
+    AddToggle(pillCard, "Lock Pill Dragging", "Prevent moving FloatingWidget pills", false, function(state)
+        FloatingWidgetModule.LockAll(state)
+    end)
+    AddToggle(pillCard, "Fast Attack (Module Loop)", "Run standalone non-gun hit-registration loop", false, function(state)
+        FastAttackModule.toggle(state)
+    end)
+    AddSlider(pillCard, "Module Attack Distance", 20, 250, 85, 5, function(val)
+        FastAttackModule.Distance = val
+    end)
+
+    local customPillWidget = FloatingWidgetModule.create({
+        Id = "MMHub_CustomFastAtkPill",
+        Label = "FAST ATK",
+        Type = "Toggle",
+        Default = false,
+        Visible = false,
+        AccentColor = Color3.fromRGB(6, 182, 212),
+        Position = UDim2.new(0.85, 0, 0.26, 0),
+        Callback = function(state)
+            FastAttackModule.toggle(state)
+            if state then FastAttackEngine.enable() else FastAttackEngine.disable() end
+        end,
+    })
+
+    AddToggle(pillCard, "Show Custom Fast Attack Pill", "Toggle draggable pill button on screen", false, function(state)
+        customPillWidget:SetVisible(state)
     end)
 end)
 
--- 7. MOVEMENT, CLIENT TWEAKS & SERVER TAB
+-- 8. CONFIG / TWEAKS TAB
 local ConfigPage = Pages["Config"]
 pcall(function()
-    local moveCard = CreateCard(ConfigPage, "Movement Engine")
-    AddToggle(moveCard, "Custom WalkSpeed", "Override movement velocity while moving", false, function(state)
-        MovementEngine.SetWalkSpeed(state)
-    end)
-    AddSlider(moveCard, "WalkSpeed Value", 16, 400, 150, 5, function(val)
-        MovementEngine.SetWalkSpeedValue(val)
-    end)
-    AddToggle(moveCard, "Custom Dash Length", "Set DashLength and DashLengthAir attributes", false, function(state)
-        MovementEngine.SetDashLength(state)
-    end)
-    AddSlider(moveCard, "Dash Distance", 1, 150, 30, 1, function(val)
-        MovementEngine.SetDashDistance(val)
-    end)
-    AddToggle(moveCard, "Super Jump", "Enable high-impulse vertical leap", false, function(state)
-        MovementEngine.SetSuperJump(state)
-    end)
-    AddSlider(moveCard, "Super Jump Power", 50, 500, 216, 4, function(val)
-        MovementEngine.SetSuperJumpPower(val)
-    end)
-    AddButton(moveCard, "Trigger Super Jump Leap", function()
-        MovementEngine.DoSuperJump()
-    end)
-    AddToggle(moveCard, "Infinite Jump", "Allow mid-air jump state triggers", false, function(state)
-        MovementEngine.SetInfiniteJump(state)
-    end)
-    AddToggle(moveCard, "Noclip", "Disable character part collisions", false, function(state)
-        MovementEngine.SetNoclip(state)
-    end)
-    AddToggle(moveCard, "Walk On Water", "Spawn dynamic water platform above Y = 8.5", false, function(state)
-        MovementEngine.SetWalkOnWater(state)
-    end)
-    AddToggle(moveCard, "Anti-Lava", "Disable limb touch and clear Lava parts", false, function(state)
-        MovementEngine.SetAntiLava(state)
-    end)
-    AddToggle(moveCard, "Fly", "3D camera-aligned flight with WASD/Space/Shift", false, function(state)
-        MovementEngine.SetFly(state)
-    end)
-    AddSlider(moveCard, "Fly Speed", 10, 300, 70, 5, function(val)
-        MovementEngine.SetFlySpeed(val)
-    end)
-
-    local tweaksCard = CreateCard(ConfigPage, "Client Tweaks & FFlags")
+    local tweaksCard = CreateCard(ConfigPage, "Client Tweaks")
     AddToggle(tweaksCard, "FFlags 1 Boost", "120 FPS cap, smooth plastic, atmosphere & debris boost", false, function(state)
         ClientTweaks.SetFFlags1(state)
         Notify("Client Tweaks", "FFlags 1 Boost: " .. (state and "Enabled" or "Restored"))
     end)
-    AddToggle(tweaksCard, "No Animations", "Stop movement anims while preserving attack anims", false, function(state)
+    AddToggle(tweaksCard, "No Animations", "Stop movement anims while keeping attack anims", false, function(state)
         ClientTweaks.SetNoAnimations(state)
         Notify("Client Tweaks", "No Animations: " .. (state and "Enabled" or "Disabled"))
     end)
-    AddButton(tweaksCard, "Reset All Movement & Tweaks", function()
-        MovementEngine.ResetAll()
+    AddButton(tweaksCard, "Reset Client Tweaks", function()
         ClientTweaks.ResetAll()
-        Notify("Client Tweaks", "Movement, tweaks, and FFlags restored")
+        Notify("Client Tweaks", "Reset to default game settings")
     end)
 
-    local serverCard = CreateCard(ConfigPage, "Server")
-    AddButton(serverCard, "Copy Server JobId", function()
-        pcall(function()
-            if setclipboard then
-                setclipboard(tostring(game.JobId))
-                Notify("Server", "Copied JobId to clipboard!")
-            end
-        end)
+    local moveCard = CreateCard(ConfigPage, "Mobility & Movement")
+    AddToggle(moveCard, "Walk Speed", "Apply custom movement speed", false, function(state)
+        MovementEngine.SetWalkSpeed(state)
     end)
-    AddButton(serverCard, "Rejoin Current Server", function()
+    AddSlider(moveCard, "Walk Speed Value", 16, 400, 150, 5, function(val)
+        MovementEngine.SetWalkSpeedValue(val)
+    end)
+    AddToggle(moveCard, "Dash Length", "Override dash and air dash length attributes", false, function(state)
+        MovementEngine.SetDashLength(state)
+    end)
+    AddSlider(moveCard, "Dash Distance", 5, 120, 30, 5, function(val)
+        MovementEngine.SetDashDistance(val)
+    end)
+    AddToggle(moveCard, "Super Jump", "Enable high vertical jump boost", false, function(state)
+        MovementEngine.SetSuperJump(state)
+    end)
+    AddSlider(moveCard, "Super Jump Power", 50, 500, 216, 10, function(val)
+        MovementEngine.SetSuperJumpPower(val)
+    end)
+    AddToggle(moveCard, "Infinite Jump", "Allow jumping mid-air", false, function(state)
+        MovementEngine.SetInfiniteJump(state)
+    end)
+    AddToggle(moveCard, "Noclip", "Disable collision on character parts", false, function(state)
+        MovementEngine.SetNoclip(state)
+    end)
+    AddToggle(moveCard, "Walk on Water", "Generate a dynamic water platform", false, function(state)
+        MovementEngine.SetWalkOnWater(state)
+    end)
+    AddToggle(moveCard, "Anti Lava", "Disable lava/hazard touch damage", false, function(state)
+        MovementEngine.SetAntiLava(state)
+    end)
+    AddToggle(moveCard, "Fly", "3D directional flight with WASD / movement", false, function(state)
+        MovementEngine.SetFly(state)
+    end)
+    AddSlider(moveCard, "Fly Speed", 15, 250, 70, 5, function(val)
+        MovementEngine.SetFlySpeed(val)
+    end)
+    AddButton(moveCard, "Reset All Movement", function()
+        MovementEngine.ResetAll()
+        Notify("Movement", "All movement modifiers reset")
+    end)
+
+    local utilCard = CreateCard(ConfigPage, "Session & Server")
+    AddToggle(utilCard, "Show FPS & Ping", "Display real-time FPS and ping overlay", false, function(state)
+        SetFPSPingVisible(state)
+    end)
+    AddButton(utilCard, "Rejoin Server", function()
         RejoinServer()
+    end)
+    AddButton(utilCard, "Unload Script", function()
+        fullCloseUI()
     end)
 end)
 
--- 8. THEMES & LIVE WALLPAPERS TAB
+-- 9. THEMES TAB
 local ThemesPage = Pages["Themes"]
 pcall(function()
-    local themeCard = CreateCard(ThemesPage, "Themes")
-    local tGrid = Instance.new("Frame", themeCard)
-    tGrid.Size = UDim2.new(1, 0, 0, 60)
-    tGrid.BackgroundTransparency = 1
-    tGrid.ZIndex = 11
-    local tgLayout = Instance.new("UIGridLayout", tGrid)
-    tgLayout.CellSize = UDim2.fromOffset(62, 26)
-    tgLayout.CellPadding = UDim2.fromOffset(5, 4)
-    tgLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        tGrid.Size = UDim2.new(1, 0, 0, math.max(tgLayout.AbsoluteContentSize.Y, 60))
-        UpdateCardGeometry(themeCard)
+    local themeCard = CreateCard(ThemesPage, "Accent Theme")
+    AddChoice(themeCard, "Accent Color", THEME_ORDER, 8, function(val)
+        ApplyTheme(val)
+    end)
+    AddSlider(themeCard, "Rainbow Speed", 0.1, 2.0, 0.4, 0.05, function(val)
+        RainbowSpeed = val
+    end)
+    AddChoice(themeCard, "UI Font", FONT_ORDER, 1, function(val)
+        ApplyFont(val)
+    end)
+    AddButton(themeCard, "Reset Theme", function()
+        ResetTheme()
+        ApplyFont("Gotham")
     end)
 
-    for _, name in ipairs(THEME_ORDER) do
-        local col = THEMES[name]
-        local tBtn = Instance.new("TextButton", tGrid)
-        tBtn.BackgroundColor3 = col
-        tBtn.Text = name
-        tBtn.TextColor3 = (name == "White") and Color3.fromRGB(0, 0, 0) or Color3.fromRGB(255, 255, 255)
-        tBtn.Font = Enum.Font.GothamBold
-        tBtn.TextSize = 7.5
-        tBtn.ZIndex = 12
-        Instance.new("UICorner", tBtn).CornerRadius = UDim.new(0, 6)
-        local btnStr = Instance.new("UIStroke", tBtn)
-        btnStr.Color = (name == CurrentThemeName) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 35, 55)
-        btnStr.Thickness = (name == CurrentThemeName) and 1.5 or 0.8
-        ThemeButtons[name] = tBtn
-        ConnectButton(tBtn, function()
-            ApplyTheme(name)
-            for btnName, b in pairs(ThemeButtons) do
-                local s = b:FindFirstChildOfClass("UIStroke")
-                if s then
-                    s.Color = (btnName == name) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 35, 55)
-                    s.Thickness = (btnName == name) and 1.5 or 0.8
-                end
-            end
-            Notify("Theme", "Theme updated to " .. name)
-        end)
+    local wpCard = CreateCard(ThemesPage, "Wallpaper & Rain")
+    local wpNamesList = {}
+    for i, wp in ipairs(WALLPAPERS) do
+        table.insert(wpNamesList, string.format("[%02d] %s", i, wp.name))
     end
-    UpdateThemeColors()
-    UpdateCardGeometry(themeCard)
-
-    local liveCard = CreateCard(ThemesPage, "Live Wallpaper Motion")
-    AddChoice(liveCard, "Motion Mode", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
-        LiveWallpaperMode = val
+    local wpChoice = AddChoice(wpCard, "Wallpaper", wpNamesList, currentBgIdx, function(_, idx)
+        SetWallpaper(idx)
     end)
-    AddSlider(liveCard, "Motion Speed", 0.2, 3.0, 1.0, 0.1, function(val)
-        LiveWallpaperSpeed = val
+    RegisterWallpaperListener(function(idx)
+        if wpChoice then wpChoice.SetIndex(idx) end
     end)
-
-    local wpCustomCard = CreateCard(ThemesPage, "Custom Wallpaper")
-    local customInput = AddInput(wpCustomCard, "Roblox Asset ID", "e.g. 103674761222554 or rbxassetid://...", "", function(val)
+    AddInput(wpCard, "Custom Wallpaper ID", "Numeric Asset ID or rbxassetid://", "", function(val)
         ApplyCustomWallpaper(val)
     end)
-
-    local btnRow = Instance.new("Frame", wpCustomCard)
-    btnRow.Size = UDim2.new(1, 0, 0, 28)
-    btnRow.BackgroundTransparency = 1
-    btnRow.ZIndex = 11
-    local bLayout = Instance.new("UIGridLayout", btnRow)
-    bLayout.CellSize = UDim2.new(0.5, -4, 1, 0)
-    bLayout.CellPadding = UDim2.fromOffset(8, 0)
-
-    local applyBtn = Instance.new("TextButton", btnRow)
-    applyBtn.BackgroundColor3 = Color3.fromRGB(26, 24, 42)
-    applyBtn.BackgroundTransparency = 0.35
-    applyBtn.Text = "Apply Wallpaper"
-    applyBtn.Font = Enum.Font.GothamBold
-    applyBtn.TextSize = 8.5
-    applyBtn.TextColor3 = CurrentAccent
-    applyBtn.ZIndex = 12
-    RegisterThemeText(applyBtn)
-    Instance.new("UICorner", applyBtn).CornerRadius = UDim.new(0, 7)
-    ConnectButton(applyBtn, function() ApplyCustomWallpaper(customInput.GetText()) end)
-
-    local clearBtn = Instance.new("TextButton", btnRow)
-    clearBtn.BackgroundColor3 = Color3.fromRGB(26, 24, 42)
-    clearBtn.BackgroundTransparency = 0.35
-    clearBtn.Text = "Clear / Dark Glass"
-    clearBtn.Font = Enum.Font.GothamBold
-    clearBtn.TextSize = 8.5
-    clearBtn.TextColor3 = Color3.fromRGB(205, 202, 224)
-    clearBtn.ZIndex = 12
-    Instance.new("UICorner", clearBtn).CornerRadius = UDim.new(0, 7)
-    ConnectButton(clearBtn, function() ApplyCustomWallpaper("none") end)
-    UpdateCardGeometry(wpCustomCard)
-
-    local vfxCard = CreateCard(ThemesPage, "Interface Effects")
-    AddToggle(vfxCard, "Neon Rain Layer", "Toggle animated falling rain streaks", RainEnabled, function(state)
-        RainEnabled = state
-        if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
+    AddChoice(wpCard, "Live Motion", { "Drift", "Pulse", "Cyber Grid", "Static" }, 1, function(val)
+        LiveWallpaperMode = val
     end)
-    AddSlider(vfxCard, "Raindrop Density", 4, 30, MaxRainDrops, 2, function(val)
+    AddSlider(wpCard, "Motion Speed", 0.2, 3.0, 1.0, 0.1, function(val)
+        LiveWallpaperSpeed = val
+    end)
+    AddToggle(wpCard, "Rain Effect", "Show falling accent rain particles", true, function(state)
+        RainEnabled = state
+        if state then StartRainAnimation() else StopRainAnimation() end
+    end)
+    AddSlider(wpCard, "Rain Drops", 1, RainPoolCapacity, MaxRainDrops, 1, function(val)
         MaxRainDrops = val
-        if RainEnabled and Main.Visible then
+        if RainEnabled then
             StopRainAnimation()
             StartRainAnimation()
         end
     end)
-    AddChoice(vfxCard, "Glass Transparency", { "Subtle (42%)", "Balanced (55%)", "Crystal (72%)" }, 2, function(_, index)
-        local transparency = ({ 0.42, 0.55, 0.72 })[index]
-        for _, frame in ipairs(GlassFrames) do
-            if frame and frame.Parent then frame.BackgroundTransparency = transparency end
-        end
-    end)
-    AddChoice(vfxCard, "Typography Font", FONT_ORDER, 1, function(val)
-        ApplyFont(val)
-    end)
-    AddChoice(vfxCard, "Interface Scale", { "Compact (80%)", "Standard (100%)", "Large (120%)" }, 2, function(_, index)
-        MainScale.Scale = ({ 0.8, 1, 1.2 })[index]
-    end)
-
-    local resetCard = CreateCard(ThemesPage, "Theme Reset")
-    AddButton(resetCard, "Reset All Settings to Defaults", function()
-        ApplyFont("Gotham")
-        SetWallpaper(1)
-        LiveWallpaperMode = "Drift"
-        LiveWallpaperSpeed = 1.0
-        UpdateMobileScale()
-        MaxRainDrops = 14
-        RainEnabled = true
-        RainbowSpeed = 0.4
-        ResetTheme()
-        for _, frame in ipairs(GlassFrames) do
-            if frame and frame.Parent then frame.BackgroundTransparency = 0.55 end
-        end
-        Notify(APP_TITLE, "All UI settings reset to defaults")
-    end)
 end)
 
--- ============================================================
--- INITIALIZATION
--- ============================================================
 SelectTabById("Home")
+ApplyTheme("Cyan")
 uiReadyToOpen = true
 triggerUIOpen()
