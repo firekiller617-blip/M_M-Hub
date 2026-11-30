@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Crash-Resistant Mobile Glass UI ]]
+--[[ ETHEREAL HUB | Safe Non-Hook Aimbot Mobile Glass UI ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.1"
+local APP_VERSION = "v4.9.2"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -716,13 +716,11 @@ local HakiController = (function()
 end)()
 
 local SoruController = (function()
-	local Mouse = nil
-	pcall(function() Mouse = lp and lp:GetMouse() end)
 	local Ctrl = {
 		MasterEnabled = false, InfiniteEnabled = false, AimbotEnabled = false,
 		TargetMode = "Nearest Player", SelectedPlayer = nil, MaxDistance = 2000,
 		SkillComboEnabled = false, SkillWeapon = "Fruit", SkillKey = "Z", SkillDelay = 0.25,
-		Hooked = false, InfiniteLoopRunning = false, CharConns = {},
+		InfiniteLoopRunning = false, CharConns = {},
 	}
 	local FLASH_NAMES = { "FlashStepRegular", "FlashStepDraco", "FlashStep", "Flashstep", "Soru" }
 	local FLASH_IDS = { "17555632156", "18461649274", "616006778", "616010882", "5403485593", "5403491911" }
@@ -734,41 +732,6 @@ local SoruController = (function()
 		local id = track.Animation and track.Animation.AnimationId and track.Animation.AnimationId:match("%d+") or ""
 		for _, fid in ipairs(FLASH_IDS) do if id == fid then return true end end
 		return false
-	end
-
-	local function getTargetHRP()
-		local myHRP = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-		if not myHRP then return nil end
-		local bestDist = Ctrl.MaxDistance
-		local bestHRP = nil
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= lp and p.Character then
-				local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
-				local eHum = p.Character:FindFirstChildOfClass("Humanoid")
-				if eHRP and eHum and eHum.Health > 0 then
-					local d = (myHRP.Position - eHRP.Position).Magnitude
-					if d < bestDist then bestDist = d; bestHRP = eHRP end
-				end
-			end
-		end
-		return bestHRP
-	end
-
-	local function setupHook()
-		if Ctrl.Hooked or _G.EtherealHub_SoruHooked or type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
-		local ok = pcall(function()
-			local oldIndex
-			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-				if State.Running and not (checkcaller and checkcaller()) and Mouse and self == Mouse and (key == "Hit" or key == "Target") and Ctrl.AimbotEnabled then
-					local tHRP = getTargetHRP()
-					if tHRP then return (key == "Hit") and CFrame.new(tHRP.Position) or tHRP end
-				end
-				return oldIndex(self, key)
-			end))
-			_G.EtherealHub_SoruHooked = true
-			Ctrl.Hooked = true
-		end)
-		if not ok then Ctrl.Hooked = false end
 	end
 
 	local function equipMatching(tType)
@@ -848,7 +811,7 @@ local SoruController = (function()
 		end
 	end
 
-	function Ctrl.setAimbot(s) Ctrl.AimbotEnabled = (s == true); if Ctrl.AimbotEnabled then setupHook() end end
+	function Ctrl.setAimbot(s) Ctrl.AimbotEnabled = (s == true) end
 	function Ctrl.setSkillCombo(s) Ctrl.SkillComboEnabled = (s == true) end
 	function Ctrl.disableAll()
 		Ctrl.MasterEnabled, Ctrl.InfiniteEnabled, Ctrl.AimbotEnabled, Ctrl.SkillComboEnabled = false, false, false, false
@@ -1053,7 +1016,7 @@ local MacroEngine = (function()
 end)()
 
 local FastAttackEngine = (function()
-	local Eng = { Enabled = false, Cooldown = 0.045, Distance = 65, ClickDelay = 0, _thread = nil, _regAtk = nil, _regHit = nil }
+	local Eng = { Enabled = false, Cooldown = 0.05, Distance = 65, ClickDelay = 0, _thread = nil, _regAtk = nil, _regHit = nil }
 	local function resolveRemotes()
 		if Eng._regAtk and Eng._regHit then return true end
 		pcall(function()
@@ -1118,7 +1081,7 @@ local FastAttackEngine = (function()
 		Eng._thread = task.spawn(function()
 			while State.Running and Eng.Enabled do
 				pcall(burst)
-				task.wait(math.max(tonumber(Eng.Cooldown) or 0.045, 0.04))
+				task.wait(math.max(tonumber(Eng.Cooldown) or 0.05, 0.04))
 			end
 			Eng._thread = nil
 		end)
@@ -1131,18 +1094,18 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT, BUDDY SWORD X, FOV, TRACERS & ESP MODULES
+-- SAFE NON-HOOK AIMBOT, BUDDY SWORD X, FOV, TRACERS & ESP
 -- ============================================================
 local AimbotCore = (function()
 	local Core = {
-		PlayerAimEnabled = false, NPCAimEnabled = false, TeamCheck = false,
+		PlayerAimEnabled = false, NPCAimEnabled = false, CameraLockEnabled = false, TeamCheck = false,
 		AimMode = "360", TargetPriority = "Nearest", TargetPart = "Head", TargetHitbox = "Head",
-		MaxRange = 1200, PredictionEnabled = true, PredictionAmount = 0.12,
+		MaxRange = 1000, PredictionEnabled = true, PredictionAmount = 0.12,
 		BuddySwordXEnabled = false,
 		FOV = { Visible = false, Radius = 100, Mode = "Center", Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		Tracers = { Visible = false, Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
 		CurrentTargetPart = nil, CurrentTargetPosition = nil, CurrentTargetCharacter = nil,
-		Hooked = false, Conn = nil, _lastScan = 0, _scanInterval = 0.15,
+		Conn = nil, _lastScan = 0, _scanInterval = 0.15,
 	}
 
 	local function alive(char)
@@ -1208,7 +1171,7 @@ local AimbotCore = (function()
 		local folder = Workspace:FindFirstChild("Enemies")
 		if folder then
 			local children = folder:GetChildren()
-			local limit = math.min(#children, 120)
+			local limit = math.min(#children, 100)
 			for i = 1, limit do
 				local m = children[i]
 				if m:IsA("Model") and alive(m) then
@@ -1244,59 +1207,25 @@ local AimbotCore = (function()
 		end
 
 		Core.CurrentTargetPosition = (Core.CurrentTargetPart and Core.CurrentTargetPart.Parent) and predict(Core.CurrentTargetPart) or nil
+		if Core.CameraLockEnabled and Core.CurrentTargetPosition and Workspace.CurrentCamera then
+			local cam = Workspace.CurrentCamera
+			local desired = CFrame.lookAt(cam.CFrame.Position, Core.CurrentTargetPosition)
+			cam.CFrame = cam.CFrame:Lerp(desired, 0.25)
+		end
 		return Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter
 	end
 
-	local function isSwordOrBuddyEquipped()
-		local char = lp and lp.Character
-		local tool = char and char:FindFirstChildOfClass("Tool")
-		if not tool then return false end
-		local n = string.lower(tool.Name)
-		local tt = string.lower(tool.ToolTip or "")
-		return string.find(n, "buddy", 1, true) ~= nil or string.find(n, "sword", 1, true) ~= nil or string.find(tt, "sword", 1, true) ~= nil
-	end
-
-	local function shouldRedirectAim()
-		if not State.Running then return false end
-		if Core.PlayerAimEnabled or Core.NPCAimEnabled then return true end
-		if Core.BuddySwordXEnabled and isSwordOrBuddyEquipped() then return true end
-		return false
-	end
-
-	local function installHooks()
-		if Core.Hooked or _G.EtherealHub_AimHooked or type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
-		local mouse = nil
-		pcall(function() mouse = lp and lp:GetMouse() end)
-		local ok = pcall(function()
-			local oldIndex
-			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-				if State.Running and not (checkcaller and checkcaller()) and shouldRedirectAim() then
-					local part, pos = Core.CurrentTargetPart, Core.CurrentTargetPosition
-					if part and pos and mouse and self == mouse then
-						if key == "Hit" then return CFrame.new(pos)
-						elseif key == "Target" then return part
-						elseif key == "UnitRay" and Workspace.CurrentCamera then
-							local origin = Workspace.CurrentCamera.CFrame.Position
-							return Ray.new(origin, (pos - origin).Unit)
-						end
-					end
-				end
-				return oldIndex(self, key)
-			end))
-			_G.EtherealHub_AimHooked = true
-			Core.Hooked = true
-		end)
-		if not ok then Core.Hooked = false end
+	local function anyAimActive()
+		return Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled or Core.CameraLockEnabled
 	end
 
 	function Core.startLoop()
 		if Core.Conn or not State.Running then return end
-		pcall(installHooks)
 		Core._lastScan = 0
 		local accum = 0
 		Core.Conn = RunService.Heartbeat:Connect(function(dt)
 			if not State.Running then return end
-			if not (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled) then
+			if not anyAimActive() then
 				Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 				return
 			end
@@ -1308,13 +1237,13 @@ local AimbotCore = (function()
 	end
 
 	function Core.stopLoop()
-		if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.BuddySwordXEnabled then return end
+		if anyAimActive() then return end
 		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
 		Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 	end
 
 	function Core.forceStopAll()
-		Core.PlayerAimEnabled = false; Core.NPCAimEnabled = false; Core.BuddySwordXEnabled = false
+		Core.PlayerAimEnabled = false; Core.NPCAimEnabled = false; Core.BuddySwordXEnabled = false; Core.CameraLockEnabled = false
 		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
 		Core.CurrentTargetPart, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil
 	end
@@ -1614,9 +1543,9 @@ local WidgetsModule = (function()
 
 	makePill("SuperJumpWidget", "SUPER JUMP", UDim2.new(0.84, 0, 0.58, 0), function() MovementEngine.DoSuperJump() end)
 	makePill("CamlockWidget", "AIM: OFF", UDim2.new(0.84, 0, 0.50, 0), function(btn)
-		AimbotCore.PlayerAimEnabled = not AimbotCore.PlayerAimEnabled
-		if AimbotCore.PlayerAimEnabled then AimbotCore.startLoop() else AimbotCore.stopLoop() end
-		btn.Text = AimbotCore.PlayerAimEnabled and "AIM: ON" or "AIM: OFF"
+		AimbotCore.CameraLockEnabled = not AimbotCore.CameraLockEnabled
+		if AimbotCore.CameraLockEnabled then AimbotCore.startLoop() else AimbotCore.stopLoop() end
+		btn.Text = AimbotCore.CameraLockEnabled and "AIM: ON" or "AIM: OFF"
 	end)
 	makePill("DragonM1Widget", "ATK: OFF", UDim2.new(0.84, 0, 0.42, 0), function(btn)
 		if FastAttackEngine.Enabled then FastAttackEngine.disable() else FastAttackEngine.enable() end
@@ -2091,7 +2020,7 @@ local loadSaved = nil
 
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
-	CreateLabel(homeSec, "Crash-Resistant Mobile Glass UI")
+	CreateLabel(homeSec, "Safe Non-Hook Mobile Glass UI")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
 	CreateButton(homeSec, "Rejoin Server", function()
 		local ts = game:GetService("TeleportService")
@@ -2099,14 +2028,17 @@ do
 	end)
 
 	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
-	local aimSec = CreateSection(aimPage, "Silent Aim, Buddy Sword X & FOV")
-	CreateToggle(aimSec, "PlayerAim", "Player Silent Aim", false, function(v)
+	local aimSec = CreateSection(aimPage, "Target Tracker, Camera Lock & FOV")
+	CreateToggle(aimSec, "CamLock", "Camera Aim Lock (Safe)", false, function(v)
+		AimbotCore.CameraLockEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
+	end)
+	CreateToggle(aimSec, "PlayerAim", "Track Nearest Player", false, function(v)
 		AimbotCore.PlayerAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
-	CreateToggle(aimSec, "NPCAim", "NPC / Enemy Silent Aim", false, function(v)
+	CreateToggle(aimSec, "NPCAim", "Track Nearest NPC / Enemy", false, function(v)
 		AimbotCore.NPCAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
-	CreateToggle(aimSec, "BuddyX", "Buddy Sword X Always Hit", false, function(v)
+	CreateToggle(aimSec, "BuddyX", "Buddy Sword X Snap", false, function(v)
 		BuddySwordXModule.setEnabled(v)
 	end)
 	CreateButton(aimSec, "Snap Buddy Sword X to Target Now", function()
@@ -2116,7 +2048,7 @@ do
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
-	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1200, function(v) AimbotCore.MaxRange = v end)
+	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1000, function(v) AimbotCore.MaxRange = v end)
 	CreateToggle(aimSec, "Prediction", "Velocity Prediction", true, function(v) AimbotCore.PredictionEnabled = v end)
 	CreateSlider(aimSec, "PredAmt", "Prediction Amount", 0, 0.35, 0.12, function(v) AimbotCore.PredictionAmount = v end)
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
@@ -2153,7 +2085,7 @@ do
 	local soruPage = CreateTabPage("Soru", "Soru", 5)
 	local soruSec = CreateSection(soruPage, "Flashstep / Soru Controller")
 	CreateToggle(soruSec, "SoruInf", "Infinite Soru / Flashstep", false, function(v) SoruController.setInfinite(v) end)
-	CreateToggle(soruSec, "SoruAim", "Soru Mouse Aimbot", false, function(v) SoruController.setAimbot(v) end)
+	CreateToggle(soruSec, "SoruAim", "Soru Target Tracker", false, function(v) SoruController.setAimbot(v) end)
 	CreateToggle(soruSec, "SoruCombo", "Auto Skill After Soru ([R])", false, function(v) SoruController.setSkillCombo(v) end)
 	CreateDropdown(soruSec, "SoruWpn", "Soru Weapon", { "Fruit", "Melee", "Sword", "Gun" }, "Fruit", function(v) SoruController.SkillWeapon = v end)
 	CreateDropdown(soruSec, "SoruKey", "Soru Key", { "Z", "X", "C", "V", "F" }, "Z", function(v) SoruController.SkillKey = v end)
