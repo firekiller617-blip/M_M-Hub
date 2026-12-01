@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Silent Aim (Players/NPCs + Buddy Sword X) & Avatar-to-Target Tracers ]]
+--[[ ETHEREAL HUB | Silent Aim + Avatar Facing Alignment (Buddy Sword X) & Tracers ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.8"
+local APP_VERSION = "v4.9.9"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -856,13 +856,14 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- SILENT AIM (PLAYER / NPC TOGGLE + INTEGRATED BUDDY SWORD X)
+-- SILENT AIM (PLAYER / NPC TOGGLE + AVATAR FACING FOR BUDDY X)
 -- ============================================================
 local AimbotCore = (function()
 	local Core = {
 		SilentAimEnabled = true,
 		TargetPlayers = true,
 		TargetNPCs = true,
+		FaceTargetEnabled = true, -- Turns avatar toward target cleanly for moves like Buddy Sword X
 		TeamCheck = false,
 
 		AimMode = "360", -- "360", "FOV", "180"
@@ -886,7 +887,8 @@ local AimbotCore = (function()
 	}
 
 	local function getMouse()
-		if Core._mouse then return Core._mouse end
+		if Core._mouse and Core._mouse.Parent then return Core._mouse end
+		Core._mouse = nil
 		pcall(function() if lp then Core._mouse = lp:GetMouse() end end)
 		return Core._mouse
 	end
@@ -922,7 +924,7 @@ local AimbotCore = (function()
 			or char:FindFirstChild("Head")
 	end
 
-	-- Buddy Sword X integrated directly into Silent Aim (90-100% accuracy via direct position)
+	-- Buddy Sword X integrated into Silent Aim: direct position (no velocity jitter) for high accuracy
 	local function getAimPosition(part)
 		if not part or not part.Parent then return nil end
 		if isBuddySwordEquipped() then
@@ -1014,7 +1016,7 @@ local AimbotCore = (function()
 			for _, folder in ipairs(folders) do
 				if folder then
 					local children = folder:GetChildren()
-					for i = 1, math.min(#children, 160) do
+					for i = 1, math.min(#children, 180) do
 						local m = children[i]
 						if m:IsA("Model") and not Players:GetPlayerFromCharacter(m) and alive(m) then
 							local part = getPart(m)
@@ -1029,6 +1031,25 @@ local AimbotCore = (function()
 		end
 
 		return bestPart, bestChar
+	end
+
+	-- Rotates the character's root horizontally toward the target without locking movement or AutoRotate
+	local function faceTarget(aimPos)
+		if not Core.FaceTargetEnabled or not aimPos then return end
+		local char = lp and lp.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hrp or not hum or hum.Health <= 0 or hum.PlatformStand then return end
+		local flatTarget = Vector3.new(aimPos.X, hrp.Position.Y, aimPos.Z)
+		local delta = flatTarget - hrp.Position
+		if delta.Magnitude < 0.25 then return end
+		pcall(function()
+			hum.AutoRotate = true
+			local targetCF = CFrame.lookAt(hrp.Position, flatTarget)
+			-- Snap faster when Buddy Sword is equipped so X move direction matches immediately
+			local alpha = isBuddySwordEquipped() and 0.65 or 0.35
+			hrp.CFrame = hrp.CFrame:Lerp(targetCF, alpha)
+		end)
 	end
 
 	local function getSilentAimPoint()
@@ -1093,8 +1114,13 @@ local AimbotCore = (function()
 			local part, char = Core.resolveTargetNow()
 			Core.CurrentTargetPart = part
 			Core.CurrentTargetRawPosition = part and part.Position or nil
-			Core.CurrentTargetPosition = part and getAimPosition(part) or nil
+			local aimPos = part and getAimPosition(part) or nil
+			Core.CurrentTargetPosition = aimPos
 			Core.CurrentTargetCharacter = char
+
+			if Core.SilentAimEnabled and aimPos then
+				faceTarget(aimPos)
+			end
 		end)
 	end
 
@@ -1141,7 +1167,7 @@ local FOVModule = (function()
 	return Mod
 end)()
 
--- Avatar-to-Target Tracers (starts from local character's root/head, not bottom of screen)
+-- Avatar-to-Target Tracers (starts from avatar's root/head screen position, not bottom of screen)
 local TracersModule = (function()
 	local Mod = { Enabled = false }
 	local gui, line, conn = nil, nil, nil
@@ -1149,10 +1175,9 @@ local TracersModule = (function()
 		local char = lp and lp.Character
 		local anchor = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
 		if not anchor then return nil end
-		local sp = cam:WorldToViewportPoint(anchor.Position)
-		if sp.Z <= 0 then
-			-- If slightly behind camera, clamp to screen center rather than bottom edge
-			return Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+		local sp, onScr = cam:WorldToViewportPoint(anchor.Position)
+		if not onScr or sp.Z <= 0 then
+			return nil
 		end
 		return Vector2.new(sp.X, sp.Y)
 	end
@@ -1554,6 +1579,9 @@ do
 	CreateToggle(aimSec, "TargetNPCs", "Target NPCs / Enemies", true, function(v)
 		AimbotCore.TargetNPCs = v
 	end)
+	CreateToggle(aimSec, "FaceTarget", "Face Target (Buddy X Aim)", true, function(v)
+		AimbotCore.FaceTargetEnabled = v
+	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
@@ -1654,13 +1682,14 @@ do
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
 				silentAim = AimbotCore.SilentAimEnabled, targetPlayers = AimbotCore.TargetPlayers, targetNPCs = AimbotCore.TargetNPCs,
-				teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
-				maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius,
-				fovMode = FOVModule.Mode, atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop,
-				macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey,
-				soruDelay = SoruController.SkillDelay, espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health,
-				espDist = ESPModule.Distance, espChams = ESPModule.Chams, lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue,
-				sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed, showFPS = State.ShowFPS,
+				faceTarget = AimbotCore.FaceTargetEnabled, teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox,
+				aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled,
+				predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode, atkDelay = FastAttackEngine.Cooldown,
+				atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton,
+				soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey, soruDelay = SoruController.SkillDelay, espStyle = ESPModule.Style,
+				espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
+				lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue, sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed,
+				showFPS = State.ShowFPS,
 			}
 			exWrite(CONFIG_FILE, HttpService:JSONEncode(data))
 			if manual then Notify("Auto Save", "Configuration saved.", 2, true) end
