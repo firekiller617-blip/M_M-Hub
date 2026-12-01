@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.8.6 | Off-Screen Silent Aim + Separate Camlock + Idle-Safe Hook ]]
+--[[ ETHEREAL HUB v5.8.7 | Move-Safe Silent Aim + Separate Camlock + Idle-Safe Hook ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -20,7 +20,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.8.6"
+local APP_VERSION = "v5.8.7"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -160,7 +160,7 @@ local function ConnectButton(button, callback)
 			end
 		end)
 		button.InputEnded:Connect(function(inp)
-			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType.MouseButton1) and downPos then
+			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1) and downPos then
 				local dist = (inp.Position - downPos).Magnitude
 				downPos = nil
 				if dist < 28 then fire() end
@@ -885,7 +885,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (MERGED WITH aimbot_core.lua & blacklist.lua)
+-- AIMBOT CORE (MOVE-SAFE SILENT AIM & CAMLOCK)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -895,6 +895,7 @@ local AimbotCore = (function()
 		PlayerAimEnabled = false,
 		NPCAimEnabled = false,
 		TeamCheck = false,
+		SafeMoveMode = true, -- Prevents rewriting non-combat/movement vectors & avoids hard camera lock
 		CameraAssistEnabled = false,
 		CameraAssistStrength = 0.22,
 
@@ -1326,6 +1327,28 @@ local AimbotCore = (function()
 		return nil
 	end
 
+	local function isMovementOrDashRemote(remote, args)
+		local rName = remote and string.lower(remote.Name) or ""
+		if string.find(rName, "dash", 1, true)
+			or string.find(rName, "move", 1, true)
+			or string.find(rName, "walk", 1, true)
+			or string.find(rName, "jump", 1, true)
+			or string.find(rName, "soru", 1, true)
+			or string.find(rName, "flashstep", 1, true)
+			or string.find(rName, "dodge", 1, true) then
+			return true
+		end
+		for _, arg in ipairs(args) do
+			if type(arg) == "string" then
+				local low = string.lower(arg)
+				if low == "dash" or low == "flashstep" or low == "soru" or low == "dodge" or low == "sprint" then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
 	local function getRedirectPoint(target)
 		if not target or not target.Parent then return nil end
 		local ok, pos = pcall(function() return target.Position end)
@@ -1340,16 +1363,25 @@ local AimbotCore = (function()
 		return pos
 	end
 
-	local function redirectArg(val, targetPos)
+	local function redirectArgSafe(val, targetPos, depth)
+		depth = depth or 0
+		if depth > 3 then return val end
 		if typeof(val) == "Vector3" then
-			return targetPos
-		elseif typeof(val) == "CFrame" then
-			return CFrame.new(targetPos) * (val - val.Position)
-		elseif typeof(val) == "table" then
-			for k, v in pairs(val) do
-				val[k] = redirectArg(v, targetPos)
+			if val.Magnitude > 8 then
+				return targetPos
 			end
 			return val
+		elseif typeof(val) == "CFrame" then
+			if val.Position.Magnitude > 8 then
+				return CFrame.new(targetPos) * (val - val.Position)
+			end
+			return val
+		elseif typeof(val) == "table" then
+			local copy = {}
+			for k, v in pairs(val) do
+				copy[k] = redirectArgSafe(v, targetPos, depth + 1)
+			end
+			return copy
 		end
 		return val
 	end
@@ -1385,6 +1417,12 @@ local AimbotCore = (function()
 				rawset(mouseMod, "Hit", nil)
 				rawset(mouseMod, "Target", nil)
 				mmt.__index = function(self, key)
+					if Core.SafeMoveMode then
+						local hum = lp and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+						if hum and hum.MoveDirection.Magnitude > 0.1 then
+							return realStore[key] or rawget(self, key)
+						end
+					end
 					local target = getActiveTarget()
 					local tp = target and getRedirectPoint(target)
 					if tp and isValidVec3(tp) then
@@ -1466,6 +1504,10 @@ local AimbotCore = (function()
 					end
 
 					local args = { ... }
+					if Core.SafeMoveMode and isMovementOrDashRemote(self, args) then
+						return oldNamecall(self, ...)
+					end
+
 					local skillKey = getSkillKeyFromArgs(args)
 					if skillKey then
 						Core.setCurrentSkillKey(skillKey)
@@ -1478,8 +1520,17 @@ local AimbotCore = (function()
 						return oldNamecall(self, ...)
 					end
 
+					local modified = false
 					for i, v in ipairs(args) do
-						args[i] = redirectArg(v, targetPos)
+						local nextVal = redirectArgSafe(v, targetPos, 0)
+						if nextVal ~= v then
+							args[i] = nextVal
+							modified = true
+						end
+					end
+
+					if not modified then
+						return oldNamecall(self, ...)
 					end
 
 					return oldNamecall(self, unpack(args))
@@ -1545,7 +1596,10 @@ local AimbotCore = (function()
 							local camPos = cam.CFrame.Position
 							local aimPos = tPart.Position + Vector3.new(0, 1.5, 0)
 							if (aimPos - camPos).Magnitude > 0.5 and isValidVec3(aimPos) and isValidVec3(camPos) then
-								pcall(function() cam.CFrame = CFrame.lookAt(camPos, aimPos) end)
+								pcall(function()
+									local goal = CFrame.lookAt(camPos, aimPos)
+									cam.CFrame = Core.SafeMoveMode and cam.CFrame:Lerp(goal, 0.35) or goal
+								end)
 							end
 						end
 						return
@@ -2392,6 +2446,7 @@ do
 
 	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
 	local aimSec = CreateSection(aimPage, "Player & NPC Silent Aim")
+	CreateToggle(aimSec, "SafeMoveMode", "Safe Move Mode (Protect Moves)", true, function(v) AimbotCore.SafeMoveMode = v end)
 	CreateToggle(aimSec, "PlayerAim", "Player Aimbot", false, function(v)
 		AimbotCore.PlayerAimEnabled = v
 		if not v then _G.G_PlayerSilentAim = false end
@@ -2507,7 +2562,7 @@ do
 			if exMakeDir and exIsDir and not exIsDir(CONFIG_FOLDER) then exMakeDir(CONFIG_FOLDER) end
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
-				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, teamCheck = AimbotCore.TeamCheck,
+				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, teamCheck = AimbotCore.TeamCheck, safeMoveMode = AimbotCore.SafeMoveMode,
 				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange,
 				pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
 				tracerType = TracersModule.Type, tracerOrig = TracersModule.Origin, tracerThick = TracersModule.Thickness, tracerRain = TracersModule.Rainbow,
@@ -2535,6 +2590,7 @@ do
 			if type(d.bgIdx) == "number" then ApplyWallpaperByIndex(d.bgIdx, true) end
 			if type(d.rain) == "boolean" then State.RainEnabled = d.rain; if Controls.RainEn then Controls.RainEn.Set(d.rain, true) end end
 			if type(d.rainCount) == "number" then State.MaxRainDrops = d.rainCount; if Controls.RainCnt then Controls.RainCnt.Set(d.rainCount, true) end end
+			if type(d.safeMoveMode) == "boolean" then AimbotCore.SafeMoveMode = d.safeMoveMode; if Controls.SafeMoveMode then Controls.SafeMoveMode.Set(d.safeMoveMode, true) end end
 			if type(d.maxRange) == "number" then AimbotCore.MaxRange = d.maxRange; if Controls.MaxRange then Controls.MaxRange.Set(d.maxRange, true) end end
 			if type(d.pred) == "boolean" then AimbotCore.PredictionEnabled = d.pred; if Controls.Prediction then Controls.Prediction.Set(d.pred, true) end end
 			if type(d.predAmt) == "number" then AimbotCore.PredictionAmount = d.predAmt; if Controls.PredAmt then Controls.PredAmt.Set(d.predAmt, true) end end
