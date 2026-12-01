@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Full AimbotCore + Buddy Sword X Fix + 3D/2D Tracers Module ]]
+--[[ ETHEREAL HUB v5.4.0 | Buddy Sword (Heat Slash Z / Lightning Wave X) + Tracers ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.2.0"
+local APP_VERSION = "v5.4.0"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -858,7 +858,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (IMPLEMENTED FROM USER AIMBOT FILES + BUDDY X FIX)
+-- AIMBOT CORE (BUDDY SWORD Z: HEAT SLASH / X: LIGHTNING WAVE)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -869,9 +869,9 @@ local AimbotCore = (function()
 		NPCAimEnabled = false,
 		TeamCheck = false,
 
-		AimMode = "360", -- "360", "FOV", "180"
-		TargetPriority = "Nearest", -- "Nearest", "Low HP", "Looking At Me"
-		TargetPart = "Head", -- "Head", "HumanoidRootPart"
+		AimMode = "360",
+		TargetPriority = "Nearest",
+		TargetPart = "Head",
 		TargetHitbox = "Head",
 		MaxRange = 1000,
 		PredictionEnabled = true,
@@ -938,30 +938,13 @@ local AimbotCore = (function()
 		return "Sword"
 	end
 
-	local function getEquippedTool()
-		if Core.CurrentTool and Core.CurrentTool.Parent then
-			return Core.CurrentTool
-		end
-		local char = lp and lp.Character
-		if char then
-			local t = char:FindFirstChildOfClass("Tool")
-			if t then
-				Core.CurrentTool = t
-				Core.CurrentToolCategory = Core.getToolCategory(t)
-				return t
-			end
-		end
-		return nil
-	end
-
 	local function isBuddySword()
-		local t = getEquippedTool()
-		if not t then return false end
-		return string.find(string.lower(t.Name), "buddy") ~= nil
+		local t = Core.CurrentTool
+		return t ~= nil and string.find(string.lower(t.Name), "buddy") ~= nil
 	end
 
 	local function isSwordLikeTool()
-		local t = getEquippedTool()
+		local t = Core.CurrentTool
 		return (Core.CurrentToolCategory == "Sword")
 			or (t and (string.find(t.Name, "Sword") or string.find(t.Name, "Buddy")))
 	end
@@ -996,13 +979,6 @@ local AimbotCore = (function()
 
 	local function getEntityPart(char)
 		if not char then return nil end
-		-- Buddy Sword X lands best when aimed directly at HumanoidRootPart / torso center
-		if isBuddySword() and Core.CurrentSkillKey == "X" then
-			return char:FindFirstChild("HumanoidRootPart")
-				or char:FindFirstChild("UpperTorso")
-				or char:FindFirstChild("Torso")
-				or char:FindFirstChild("Head")
-		end
 		local prefPart = Core.TargetHitbox or Core.TargetPart or "HumanoidRootPart"
 		return char:FindFirstChild(prefPart)
 			or char:FindFirstChild("HumanoidRootPart")
@@ -1062,11 +1038,13 @@ local AimbotCore = (function()
 	end
 
 	function Core.predictPosition(targetPart)
-		if not targetPart then return nil end
+		if not targetPart or not targetPart.Parent then return nil end
 		local char = targetPart.Parent
 		if not isAlive(char) then return targetPart.Position end
 
-		if isSwordLikeTool() then
+		-- Buddy Sword X (Lightning Wave) and Z (Heat Slash) are fast ranged shots;
+		-- raw position avoids over-leading a long-range linear lightning ray.
+		if isSwordLikeTool() or isBuddySword() then
 			return targetPart.Position
 		end
 
@@ -1310,75 +1288,21 @@ local AimbotCore = (function()
 		return resolveNPCTarget(lpHRP)
 	end
 
-	local lastFaceTargetTick = 0
-	function Core.faceTarget(targetPos)
-		if not targetPos then return end
-		local now = os.clock()
-		if (now - lastFaceTargetTick) < 0.05 then return end
-		lastFaceTargetTick = now
-		pcall(function()
-			local char = lp and lp.Character
-			local hrp = char and getHRP(char)
-			if not hrp or not hrp.Parent then return end
-
-			local currentPos = hrp.Position
-			local diff = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z) - currentPos
-			if diff.Magnitude < 0.5 then return end
-
-			local look = diff.Unit
-			if (look.X == look.X) and (look.Z == look.Z) then
-				hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0))
-			end
-		end)
-	end
-
-	local function alignBuddySwordX(targetPart)
-		if not targetPart or not targetPart.Parent then return end
-		if not isBuddySword() or Core.CurrentSkillKey ~= "X" then return end
-		local rawPos = targetPart.Position
-		Core.CurrentTargetRawPosition = rawPos
-		Core.CurrentTargetPosition = rawPos
-		Core.faceTarget(rawPos)
-		-- Buddy Sword X teleports/dashes right as the X skill activates; re-align briefly during the dash window
-		task.spawn(function()
-			for _ = 1, 8 do
-				if not State.Running or Core.CurrentSkillKey ~= "X" or not targetPart or not targetPart.Parent then break end
-				local curRaw = targetPart.Position
-				Core.CurrentTargetPart = targetPart
-				Core.CurrentTargetRawPosition = curRaw
-				Core.CurrentTargetPosition = curRaw
-				_G.DarlingSilentAimTarget = targetPart
-				_G.currentSilentAimTarget = targetPart
-				Core.faceTarget(curRaw)
-				task.wait(0.03)
-			end
-		end)
-	end
-
 	function Core.setCurrentSkillKey(key)
 		Core.CurrentSkillKey = key
 		Core.LastSkillTime = os.clock()
 
-		local targetPart = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-		if not targetPart or not targetPart.Parent then
-			targetPart = Core.resolveAnyTarget()
-		end
-
-		if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer) and targetPart and targetPart.Parent then
-			if not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
-				if key == "X" and isBuddySword() then
-					alignBuddySwordX(targetPart)
-				else
-					local aimPos = isSwordLikeTool() and targetPart.Position or (Core.CurrentTargetPosition or targetPart.Position)
-					task.spawn(function() Core.faceTarget(aimPos) end)
-				end
+		local tPart = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+		if tPart and tPart.Parent and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+			local rawPos = tPart.Position
+			Core.CurrentTargetRawPosition = rawPos
+			if isSwordLikeTool() or isBuddySword() then
+				Core.CurrentTargetPosition = rawPos
 			end
 		end
 
-		task.spawn(function()
-			local capturedTime = Core.LastSkillTime
-			task.wait(1.5)
-			if Core.LastSkillTime == capturedTime and Core.CurrentSkillKey == key then
+		task.delay(1.5, function()
+			if State.Running and Core.CurrentSkillKey == key then
 				Core.CurrentSkillKey = nil
 			end
 		end)
@@ -1394,11 +1318,11 @@ local AimbotCore = (function()
 	end
 
 	local function getRedirectPoint(target)
-		local isSword = isSwordLikeTool()
-		if isSword then
-			return (target and target.Parent and target.Position) or Core.CurrentTargetRawPosition or Core.CurrentTargetPosition
+		if not target or not target.Parent then return nil end
+		if isSwordLikeTool() or isBuddySword() then
+			return target.Position or Core.CurrentTargetRawPosition
 		end
-		return (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+		return Core.CurrentTargetPosition or target.Position or Core.CurrentTargetRawPosition
 	end
 
 	function Core.installHooks()
@@ -1407,7 +1331,7 @@ local AimbotCore = (function()
 
 		local mouse = Mouse or (lp and lp:GetMouse())
 		if mouse and type(hookmetamethod) == "function" and type(newcclosure) == "function" then
-			local okHook = pcall(function()
+			pcall(function()
 				local oldIndex
 				oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
 					if not State.Running or self ~= mouse or (checkcaller and checkcaller()) then
@@ -1417,7 +1341,7 @@ local AimbotCore = (function()
 						return oldIndex(self, key)
 					end
 					local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-					if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+					if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target and target.Parent then
 						local activeKey = Core.CurrentSkillKey
 						if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 							return oldIndex(self, key)
@@ -1444,120 +1368,39 @@ local AimbotCore = (function()
 					return oldIndex(self, key)
 				end))
 			end)
-
-			if not okHook and type(getrawmetatable) == "function" then
-				local rawMt = getrawmetatable(game)
-				if rawMt then
-					local oldIndex = rawMt.__index
-					pcall(setreadonly, rawMt, false)
-					rawMt.__index = newcclosure(function(t, k)
-						if not State.Running or t ~= mouse or (checkcaller and checkcaller()) then
-							return oldIndex(t, k)
-						end
-						if k ~= "Hit" and k ~= "Target" and k ~= "UnitRay" and k ~= "Origin" and k ~= "Direction" then
-							return oldIndex(t, k)
-						end
-						local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-						if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
-							local activeKey = Core.CurrentSkillKey
-							if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-								return oldIndex(t, k)
-							end
-							local tp = getRedirectPoint(target)
-							if tp and (tp.X == tp.X) then
-								local cam = camera or Workspace.CurrentCamera
-								local cp = cam and cam.CFrame.Position or Vector3.zero
-								if k == "Hit" then return CFrame.new(tp)
-								elseif k == "Target" then return target
-								elseif k == "UnitRay" then
-									local diff = tp - cp
-									if diff.Magnitude > 0.01 then return Ray.new(cp, diff.Unit) end
-								elseif k == "Origin" then return CFrame.new(cp, tp)
-								elseif k == "Direction" then
-									local diff = tp - cp
-									if diff.Magnitude > 0.01 then return diff.Unit end
-								end
-							end
-						end
-						return oldIndex(t, k)
-					end)
-					pcall(setreadonly, rawMt, true)
-				end
-			end
 		end
 
-		local function hookMouseModule()
-			local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
-			if not mouseModInstance then
-				pcall(function() mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2) end)
-			end
-			if mouseModInstance and type(getrawmetatable) == "function" then
-				local ok, mouseMod = pcall(require, mouseModInstance)
-				if ok and typeof(mouseMod) == "table" then
-					local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
-					local mmt = getrawmetatable(mouseMod) or {}
-					pcall(setreadonly, mmt, false)
-					rawset(mouseMod, "Hit", nil)
-					rawset(mouseMod, "Target", nil)
-					mmt.__index = function(self, key)
-						local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-						if State.Running and (Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimSkill) and target then
-							local activeKey = Core.CurrentSkillKey
-							if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-								return realStore[key] or rawget(self, key)
-							end
-							local tp = getRedirectPoint(target)
-							if tp then
-								if key == "Hit" then return CFrame.new(tp) end
-								if key == "Target" then return target end
-							end
-						end
-						return realStore[key] or rawget(self, key)
-					end
-					mmt.__newindex = function(self, key, value)
-						if key == "Hit" or key == "Target" then
-							realStore[key] = value
-						else
-							rawset(self, key, value)
-						end
-					end
-					setmetatable(mouseMod, mmt)
-					pcall(setreadonly, mmt, true)
-				end
-			end
-		end
-		hookMouseModule()
-		task.spawn(function() task.wait(1); hookMouseModule() end)
-
-		local okNamecall = false
 		if type(hookmetamethod) == "function" and type(newcclosure) == "function" and type(getnamecallmethod) == "function" then
-			local ok = pcall(function()
+			pcall(function()
 				local oldNamecall
 				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 					local method = getnamecallmethod()
+					if method ~= "FireServer" and method ~= "InvokeServer" then
+						return oldNamecall(self, ...)
+					end
 					local args = { ... }
-
 					if args[1] == "TAP" then
 						return oldNamecall(self, ...)
 					end
 
 					local skillKey = getSkillKeyFromArgs(args)
 					if skillKey then
-						Core.setCurrentSkillKey(skillKey)
+						Core.CurrentSkillKey = skillKey
+						Core.LastSkillTime = os.clock()
 					end
 
 					local activeKey = skillKey or Core.CurrentSkillKey
 					local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
 
-					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart and Core.CurrentTargetPart.Parent then
 						local targetPos = getRedirectPoint(Core.CurrentTargetPart)
-						if targetPos and (method == "FireServer" or method == "InvokeServer") then
+						if targetPos and (targetPos.X == targetPos.X) then
 							local sName = tostring(self)
 							if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
 								for i, v in ipairs(args) do
 									if typeof(v) == "Vector3" then
 										args[i] = targetPos
-									elseif typeof(v) == "CFrame" and isSwordLikeTool() then
+									elseif typeof(v) == "CFrame" and (isSwordLikeTool() or isBuddySword()) then
 										args[i] = CFrame.new(targetPos)
 									end
 								end
@@ -1570,54 +1413,7 @@ local AimbotCore = (function()
 
 					return oldNamecall(self, unpack(args))
 				end))
-				okNamecall = true
 			end)
-		end
-
-		if not okNamecall and type(getrawmetatable) == "function" and type(getnamecallmethod) == "function" then
-			local rawMt = getrawmetatable(game)
-			if rawMt then
-				local oldNamecall = rawMt.__namecall
-				pcall(setreadonly, rawMt, false)
-				rawMt.__namecall = newcclosure(function(self, ...)
-					local method = getnamecallmethod()
-					local args = { ... }
-
-					if args[1] == "TAP" then
-						return oldNamecall(self, ...)
-					end
-
-					local skillKey = getSkillKeyFromArgs(args)
-					if skillKey then
-						Core.setCurrentSkillKey(skillKey)
-					end
-
-					local activeKey = skillKey or Core.CurrentSkillKey
-					local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
-
-					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-						local targetPos = getRedirectPoint(Core.CurrentTargetPart)
-						if targetPos and (method == "FireServer" or method == "InvokeServer") then
-							local sName = tostring(self)
-							if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
-								for i, v in ipairs(args) do
-									if typeof(v) == "Vector3" then
-										args[i] = targetPos
-									elseif typeof(v) == "CFrame" and isSwordLikeTool() then
-										args[i] = CFrame.new(targetPos)
-									end
-								end
-								if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
-									args[2] = targetPos
-								end
-							end
-						end
-					end
-
-					return oldNamecall(self, unpack(args))
-				end)
-				pcall(setreadonly, rawMt, true)
-			end
 		end
 	end
 
@@ -1749,7 +1545,7 @@ local AimbotCore = (function()
 	function Core.stopLoop()
 		if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer then return end
 		if Core.RenderConnection then
-			Core.RenderConnection:Disconnect()
+			pcall(function() Core.RenderConnection:Disconnect() end)
 			Core.RenderConnection = nil
 		end
 		lastTargetScanTick = 0
@@ -1819,30 +1615,6 @@ local AimbotCore = (function()
 		end
 	end))
 
-	task.spawn(function()
-		while State.Running and (not lp or not lp:FindFirstChild("PlayerGui")) do task.wait(0.5) end
-		if not State.Running then return end
-		local pGui = lp.PlayerGui
-		local main = pGui:WaitForChild("Main", 10)
-		if main then
-			local skills = main:WaitForChild("Skills", 10)
-			if skills then
-				local function hookBtn(b)
-					if (b:IsA("ImageButton") or b:IsA("TextButton")) and table.find(SKILL_KEYS, b.Name) then
-						trackConn(b.Activated:Connect(function()
-							if State.Running then Core.setCurrentSkillKey(b.Name) end
-						end))
-					end
-				end
-				for _, wf in ipairs(skills:GetChildren()) do
-					if wf:IsA("GuiObject") then
-						for _, b in ipairs(wf:GetChildren()) do hookBtn(b) end
-					end
-				end
-			end
-		end
-	end)
-
 	pcall(function() Core.installHooks() end)
 	_G.DarlingCombatCore = Core
 	if getgenv then pcall(function() getgenv().DarlingCombatCore = Core end) end
@@ -1907,22 +1679,6 @@ local TracersModule = (function()
 		return ColorSequence.new(kps)
 	end
 
-	local function safeParentGui(gui)
-		if not gui then return false end
-		if gethui then
-			local ok, h = pcall(gethui)
-			if ok and h and typeof(h) == "Instance" then
-				if pcall(function() gui.Parent = h end) and gui.Parent == h then return true end
-			end
-		end
-		if lp then
-			local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")
-			if pg and pcall(function() gui.Parent = pg end) and gui.Parent == pg then return true end
-		end
-		if CoreGui and pcall(function() gui.Parent = CoreGui end) and gui.Parent == CoreGui then return true end
-		return gui.Parent ~= nil
-	end
-
 	local function getOverlayGui()
 		if overlayGui and overlayGui.Parent then return overlayGui end
 		local gui = Instance.new("ScreenGui")
@@ -1932,9 +1688,7 @@ local TracersModule = (function()
 		gui.DisplayOrder = 2147483647
 		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 		gui.Enabled = true
-		pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
-		if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
-		safeParentGui(gui)
+		pcall(function() gui.Parent = parentGui end)
 		overlayGui = gui
 		return overlayGui
 	end
@@ -2041,9 +1795,11 @@ local TracersModule = (function()
 	end
 
 	local function hideVisuals()
-		if tracerBeam then tracerBeam.Enabled = false end
-		if drawingLine then pcall(function() drawingLine.Visible = false end) end
-		if guiLine then guiLine.Visible = false end
+		pcall(function()
+			if tracerBeam then tracerBeam.Enabled = false end
+			if drawingLine then drawingLine.Visible = false end
+			if guiLine then guiLine.Visible = false end
+		end)
 	end
 
 	local function resolveTargetPart()
@@ -2106,96 +1862,87 @@ local TracersModule = (function()
 	end
 
 	local function onRender()
-		if not Mod.Enabled or not State.Running then
-			hideVisuals()
-			return
-		end
-
-		local char = lp and lp.Character
-		local lpHRP = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
-		local targetPart = resolveTargetPart()
-		if not targetPart or not lpHRP then
-			hideVisuals()
-			return
-		end
-
-		local activeColor = (Mod.Rainbow or State.Rainbow) and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or State.Accent
-		local want3D = (Mod.Type == "3D Beam" or Mod.Type == "Both")
-		local want2D = (Mod.Type == "2D Line" or Mod.Type == "Both")
-
-		if want3D then
-			if not tracerBeam or not tracerBeam.Parent then
-				createBeamTracer()
-			end
-			if tracerBeam and tracerAttachment0 and tracerAttachment1 then
-				tracerAttachment0.WorldPosition = lpHRP.Position
-				tracerAttachment1.WorldPosition = targetPart.Position
-				if Mod.Rainbow or State.Rainbow then
-					tracerBeam.Color = makeRainbowSequence((os.clock() * 0.5) % 1)
-				else
-					tracerBeam.Color = ColorSequence.new(activeColor)
-				end
-				tracerBeam.Enabled = true
-			end
-		elseif tracerBeam then
-			tracerBeam.Enabled = false
-		end
-
-		if want2D then
-			local cam = Workspace.CurrentCamera
-			if not cam then hideVisuals(); return end
-
-			local sPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
-			if not onScreen or sPos.Z <= 0 then
-				if drawingLine then pcall(function() drawingLine.Visible = false end) end
-				if guiLine then guiLine.Visible = false end
+		pcall(function()
+			if not Mod.Enabled or not State.Running then
+				hideVisuals()
 				return
 			end
 
-			local fromPos = getOriginPosition(lpHRP)
-			local toPos = Vector2.new(sPos.X, sPos.Y)
+			local char = lp and lp.Character
+			local lpHRP = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
+			local targetPart = resolveTargetPart()
+			if not targetPart or not lpHRP then
+				hideVisuals()
+				return
+			end
 
-			local dLine = ensureDrawingLine()
-			if dLine then
-				local ok = pcall(function()
+			local activeColor = (Mod.Rainbow or State.Rainbow) and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or State.Accent
+			local want3D = (Mod.Type == "3D Beam" or Mod.Type == "Both")
+			local want2D = (Mod.Type == "2D Line" or Mod.Type == "Both")
+
+			if want3D then
+				if not tracerBeam or not tracerBeam.Parent then
+					createBeamTracer()
+				end
+				if tracerBeam and tracerAttachment0 and tracerAttachment1 then
+					tracerAttachment0.WorldPosition = lpHRP.Position
+					tracerAttachment1.WorldPosition = targetPart.Position
+					if Mod.Rainbow or State.Rainbow then
+						tracerBeam.Color = makeRainbowSequence((os.clock() * 0.5) % 1)
+					else
+						tracerBeam.Color = ColorSequence.new(activeColor)
+					end
+					tracerBeam.Enabled = true
+				end
+			elseif tracerBeam then
+				tracerBeam.Enabled = false
+			end
+
+			if want2D then
+				local cam = Workspace.CurrentCamera
+				if not cam then hideVisuals(); return end
+
+				local sPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
+				if not onScreen or sPos.Z <= 0 then
+					if drawingLine then drawingLine.Visible = false end
+					if guiLine then guiLine.Visible = false end
+					return
+				end
+
+				local fromPos = getOriginPosition(lpHRP)
+				local toPos = Vector2.new(sPos.X, sPos.Y)
+
+				local dLine = ensureDrawingLine()
+				if dLine then
 					dLine.From = fromPos
 					dLine.To = toPos
 					dLine.Color = activeColor
 					dLine.Thickness = Mod.Thickness
 					dLine.Visible = true
-				end)
-				if ok then
 					if guiLine then guiLine.Visible = false end
 					return
 				end
-			end
 
-			local frame = ensureGuiLine()
-			if frame then
-				local delta = toPos - fromPos
-				local dist = delta.Magnitude
-				if dist < 2 then
-					frame.Visible = false
-					return
-				end
-				local angle = math.atan2(delta.Y, delta.X)
-				local originX, originY = 0, 0
-				pcall(function()
-					if overlayGui and overlayGui:IsA("GuiObject") then
-						originX = overlayGui.AbsolutePosition.X
-						originY = overlayGui.AbsolutePosition.Y
+				local frame = ensureGuiLine()
+				if frame then
+					local delta = toPos - fromPos
+					local dist = delta.Magnitude
+					if dist < 2 then
+						frame.Visible = false
+						return
 					end
-				end)
-				frame.Size = UDim2.fromOffset(dist, Mod.Thickness)
-				frame.Position = UDim2.fromOffset((fromPos.X + toPos.X) / 2 - originX, (fromPos.Y + toPos.Y) / 2 - originY)
-				frame.Rotation = math.deg(angle)
-				frame.BackgroundColor3 = activeColor
-				frame.Visible = true
+					local angle = math.atan2(delta.Y, delta.X)
+					frame.Size = UDim2.fromOffset(dist, Mod.Thickness)
+					frame.Position = UDim2.fromOffset((fromPos.X + toPos.X) / 2, (fromPos.Y + toPos.Y) / 2)
+					frame.Rotation = math.deg(angle)
+					frame.BackgroundColor3 = activeColor
+					frame.Visible = true
+				end
+			else
+				if drawingLine then drawingLine.Visible = false end
+				if guiLine then guiLine.Visible = false end
 			end
-		else
-			if drawingLine then pcall(function() drawingLine.Visible = false end) end
-			if guiLine then guiLine.Visible = false end
-		end
+		end)
 	end
 
 	function Mod.enable()
@@ -2244,21 +1991,25 @@ local TracersModule = (function()
 	function Mod.setThickness(t)
 		local th = tonumber(t) or 2
 		Mod.Thickness = th
-		if tracerBeam then
-			local w = math.clamp(th * 0.08, 0.1, 0.6)
-			tracerBeam.Width0 = w
-			tracerBeam.Width1 = w
-		end
-		if drawingLine then pcall(function() drawingLine.Thickness = th end) end
-		if guiLine then guiLine.Size = UDim2.fromOffset(guiLine.Size.X.Offset, th) end
+		pcall(function()
+			if tracerBeam then
+				local w = math.clamp(th * 0.08, 0.1, 0.6)
+				tracerBeam.Width0 = w
+				tracerBeam.Width1 = w
+			end
+			if drawingLine then drawingLine.Thickness = th end
+			if guiLine then guiLine.Size = UDim2.fromOffset(guiLine.Size.X.Offset, th) end
+		end)
 	end
 
 	function Mod.destroy()
 		Mod.disable()
 		destroyBeamTracer()
-		if drawingLine then pcall(function() drawingLine:Remove() end); drawingLine = nil end
-		if guiLine then pcall(function() guiLine:Destroy() end); guiLine = nil end
-		if overlayGui then pcall(function() overlayGui:Destroy() end); overlayGui = nil end
+		pcall(function()
+			if drawingLine then drawingLine:Remove(); drawingLine = nil end
+			if guiLine then guiLine:Destroy(); guiLine = nil end
+			if overlayGui then overlayGui:Destroy(); overlayGui = nil end
+		end)
 	end
 
 	return Mod
