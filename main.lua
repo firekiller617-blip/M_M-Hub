@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Full AimbotCore + Player/NPC Aim + Remote/Mouse Hooks ]]
+--[[ ETHEREAL HUB | Full AimbotCore + Buddy Sword X Fix + 3D/2D Tracers Module ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.1.0"
+local APP_VERSION = "v5.2.0"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -72,6 +72,9 @@ pcall(function()
 				pcall(function() old:Destroy() end)
 			end
 		end
+	end
+	if Workspace:FindFirstChild("DarlingVisuals") then
+		pcall(function() Workspace.DarlingVisuals:Destroy() end)
 	end
 	unstickCharacter()
 end)
@@ -855,7 +858,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (IMPLEMENTED FROM USER AIMBOT FILES)
+-- AIMBOT CORE (IMPLEMENTED FROM USER AIMBOT FILES + BUDDY X FIX)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -935,9 +938,32 @@ local AimbotCore = (function()
 		return "Sword"
 	end
 
+	local function getEquippedTool()
+		if Core.CurrentTool and Core.CurrentTool.Parent then
+			return Core.CurrentTool
+		end
+		local char = lp and lp.Character
+		if char then
+			local t = char:FindFirstChildOfClass("Tool")
+			if t then
+				Core.CurrentTool = t
+				Core.CurrentToolCategory = Core.getToolCategory(t)
+				return t
+			end
+		end
+		return nil
+	end
+
+	local function isBuddySword()
+		local t = getEquippedTool()
+		if not t then return false end
+		return string.find(string.lower(t.Name), "buddy") ~= nil
+	end
+
 	local function isSwordLikeTool()
+		local t = getEquippedTool()
 		return (Core.CurrentToolCategory == "Sword")
-			or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
+			or (t and (string.find(t.Name, "Sword") or string.find(t.Name, "Buddy")))
 	end
 
 	function Core.isKeyBlacklisted(category, key)
@@ -970,6 +996,13 @@ local AimbotCore = (function()
 
 	local function getEntityPart(char)
 		if not char then return nil end
+		-- Buddy Sword X lands best when aimed directly at HumanoidRootPart / torso center
+		if isBuddySword() and Core.CurrentSkillKey == "X" then
+			return char:FindFirstChild("HumanoidRootPart")
+				or char:FindFirstChild("UpperTorso")
+				or char:FindFirstChild("Torso")
+				or char:FindFirstChild("Head")
+		end
 		local prefPart = Core.TargetHitbox or Core.TargetPart or "HumanoidRootPart"
 		return char:FindFirstChild(prefPart)
 			or char:FindFirstChild("HumanoidRootPart")
@@ -1281,7 +1314,7 @@ local AimbotCore = (function()
 	function Core.faceTarget(targetPos)
 		if not targetPos then return end
 		local now = os.clock()
-		if (now - lastFaceTargetTick) < 0.1 then return end
+		if (now - lastFaceTargetTick) < 0.05 then return end
 		lastFaceTargetTick = now
 		pcall(function()
 			local char = lp and lp.Character
@@ -1299,14 +1332,46 @@ local AimbotCore = (function()
 		end)
 	end
 
+	local function alignBuddySwordX(targetPart)
+		if not targetPart or not targetPart.Parent then return end
+		if not isBuddySword() or Core.CurrentSkillKey ~= "X" then return end
+		local rawPos = targetPart.Position
+		Core.CurrentTargetRawPosition = rawPos
+		Core.CurrentTargetPosition = rawPos
+		Core.faceTarget(rawPos)
+		-- Buddy Sword X teleports/dashes right as the X skill activates; re-align briefly during the dash window
+		task.spawn(function()
+			for _ = 1, 8 do
+				if not State.Running or Core.CurrentSkillKey ~= "X" or not targetPart or not targetPart.Parent then break end
+				local curRaw = targetPart.Position
+				Core.CurrentTargetPart = targetPart
+				Core.CurrentTargetRawPosition = curRaw
+				Core.CurrentTargetPosition = curRaw
+				_G.DarlingSilentAimTarget = targetPart
+				_G.currentSilentAimTarget = targetPart
+				Core.faceTarget(curRaw)
+				task.wait(0.03)
+			end
+		end)
+	end
+
 	function Core.setCurrentSkillKey(key)
 		Core.CurrentSkillKey = key
 		Core.LastSkillTime = os.clock()
 
-		if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
-			local targetPart = Core.CurrentTargetPart
-			if targetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
-				task.spawn(function() Core.faceTarget(targetPart.Position) end)
+		local targetPart = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+		if not targetPart or not targetPart.Parent then
+			targetPart = Core.resolveAnyTarget()
+		end
+
+		if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer) and targetPart and targetPart.Parent then
+			if not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+				if key == "X" and isBuddySword() then
+					alignBuddySwordX(targetPart)
+				else
+					local aimPos = isSwordLikeTool() and targetPart.Position or (Core.CurrentTargetPosition or targetPart.Position)
+					task.spawn(function() Core.faceTarget(aimPos) end)
+				end
 			end
 		end
 
@@ -1330,7 +1395,10 @@ local AimbotCore = (function()
 
 	local function getRedirectPoint(target)
 		local isSword = isSwordLikeTool()
-		return (isSword and Core.CurrentTargetRawPosition) or (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+		if isSword then
+			return (target and target.Parent and target.Position) or Core.CurrentTargetRawPosition or Core.CurrentTargetPosition
+		end
+		return (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
 	end
 
 	function Core.installHooks()
@@ -1489,6 +1557,8 @@ local AimbotCore = (function()
 								for i, v in ipairs(args) do
 									if typeof(v) == "Vector3" then
 										args[i] = targetPos
+									elseif typeof(v) == "CFrame" and isSwordLikeTool() then
+										args[i] = CFrame.new(targetPos)
 									end
 								end
 								if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
@@ -1533,6 +1603,8 @@ local AimbotCore = (function()
 								for i, v in ipairs(args) do
 									if typeof(v) == "Vector3" then
 										args[i] = targetPos
+									elseif typeof(v) == "CFrame" and isSwordLikeTool() then
+										args[i] = CFrame.new(targetPos)
 									end
 								end
 								if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
@@ -1806,57 +1878,389 @@ local FOVModule = (function()
 	return Mod
 end)()
 
--- Avatar-to-Target Tracers (starts from avatar's root/head screen position)
+-- ============================================================
+-- TRACERS MODULE (3D BEAM + 2D DRAWING/GUI LINE)
+-- ============================================================
 local TracersModule = (function()
-	local Mod = { Enabled = false }
-	local gui, line, conn = nil, nil, nil
-	local function getAvatarScreenPos(cam)
-		local char = lp and lp.Character
-		local anchor = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
-		if not anchor then return nil end
-		local sp, onScr = cam:WorldToViewportPoint(anchor.Position)
-		if not onScr or sp.Z <= 0 then return nil end
-		return Vector2.new(sp.X, sp.Y)
+	local Mod = {
+		Enabled = false,
+		Thickness = 2,
+		Color = Color3.fromRGB(255, 255, 255),
+		Origin = "Player", -- "Player", "Center", "Bottom", "Mouse"
+		Type = "Both",     -- "3D Beam", "2D Line", "Both"
+		Rainbow = false,
+	}
+
+	local renderConnection = nil
+	local tracerModel, tracerAttachment0, tracerAttachment1, tracerBeam = nil, nil, nil, nil
+	local drawingLine = nil
+	local hasDrawing = (typeof(Drawing) == "table" or typeof(Drawing) == "userdata") and (typeof(Drawing.new) == "function")
+	local overlayGui, guiLine = nil, nil
+
+	local function makeRainbowSequence(offset)
+		offset = offset or 0
+		local kps = {}
+		for i = 0, 6 do
+			local h = ((i / 6) + offset) % 1
+			kps[#kps + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(h, 0.85, 1))
+		end
+		return ColorSequence.new(kps)
 	end
+
+	local function safeParentGui(gui)
+		if not gui then return false end
+		if gethui then
+			local ok, h = pcall(gethui)
+			if ok and h and typeof(h) == "Instance" then
+				if pcall(function() gui.Parent = h end) and gui.Parent == h then return true end
+			end
+		end
+		if lp then
+			local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")
+			if pg and pcall(function() gui.Parent = pg end) and gui.Parent == pg then return true end
+		end
+		if CoreGui and pcall(function() gui.Parent = CoreGui end) and gui.Parent == CoreGui then return true end
+		return gui.Parent ~= nil
+	end
+
+	local function getOverlayGui()
+		if overlayGui and overlayGui.Parent then return overlayGui end
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "DarlingHub_Tracers_Overlay"
+		gui.ResetOnSpawn = false
+		gui.IgnoreGuiInset = true
+		gui.DisplayOrder = 2147483647
+		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		gui.Enabled = true
+		pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
+		if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+		safeParentGui(gui)
+		overlayGui = gui
+		return overlayGui
+	end
+
+	local function ensureGuiLine()
+		if guiLine and guiLine.Parent then return guiLine end
+		local overlay = getOverlayGui()
+		if not overlay then return nil end
+		local line = Instance.new("Frame")
+		line.Name = "TracerLine"
+		line.AnchorPoint = Vector2.new(0.5, 0.5)
+		line.BorderSizePixel = 0
+		line.BackgroundColor3 = Mod.Color
+		line.BackgroundTransparency = 0
+		line.ZIndex = 10000
+		line.Visible = false
+		line.Parent = overlay
+		guiLine = line
+		return guiLine
+	end
+
+	local function ensureDrawingLine()
+		if not hasDrawing then return nil end
+		if drawingLine then return drawingLine end
+		local ok, l = pcall(function()
+			local line = Drawing.new("Line")
+			line.Thickness = Mod.Thickness
+			line.Color = Mod.Color
+			line.Transparency = 1
+			line.Visible = false
+			return line
+		end)
+		if ok and l then
+			drawingLine = l
+			_G.DarlingDrawingTracerLine = l
+			return drawingLine
+		end
+		return nil
+	end
+
+	local function createBeamTracer()
+		if tracerModel and tracerModel.Parent then return end
+		pcall(function()
+			local parentFolder = Workspace:FindFirstChild("DarlingVisuals")
+			if not parentFolder then
+				parentFolder = Instance.new("Folder")
+				parentFolder.Name = "DarlingVisuals"
+				parentFolder.Parent = Workspace
+			end
+
+			local holderPart = Instance.new("Part")
+			holderPart.Name = "TracerHolder"
+			holderPart.Transparency = 1
+			holderPart.Anchored = true
+			holderPart.CanCollide = false
+			holderPart.CanTouch = false
+			holderPart.CanQuery = false
+			holderPart.Size = Vector3.new(1, 1, 1)
+			holderPart.CFrame = CFrame.new(0, 0, 0)
+			holderPart.Parent = parentFolder
+
+			local att0 = Instance.new("Attachment")
+			att0.Name = "SourceAttachment"
+			att0.Parent = holderPart
+
+			local att1 = Instance.new("Attachment")
+			att1.Name = "TargetAttachment"
+			att1.Parent = holderPart
+
+			local beam = Instance.new("Beam")
+			beam.Name = "TracerBeam"
+			beam.Attachment0 = att0
+			beam.Attachment1 = att1
+			beam.Width0 = math.clamp(Mod.Thickness * 0.08, 0.1, 0.6)
+			beam.Width1 = math.clamp(Mod.Thickness * 0.08, 0.1, 0.6)
+			beam.FaceCamera = true
+			beam.Segments = 1
+			beam.LightEmission = 1
+			beam.LightInfluence = 0
+			beam.Color = ColorSequence.new(Mod.Color)
+			beam.Transparency = NumberSequence.new(0)
+			beam.Enabled = false
+			beam.Parent = holderPart
+
+			tracerModel = holderPart
+			tracerAttachment0 = att0
+			tracerAttachment1 = att1
+			tracerBeam = beam
+		end)
+	end
+
+	local function destroyBeamTracer()
+		if tracerModel then
+			pcall(function() tracerModel:Destroy() end)
+			tracerModel = nil
+		end
+		tracerAttachment0, tracerAttachment1, tracerBeam = nil, nil, nil
+	end
+
+	local function isAlive(char)
+		if not char then return false end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		return hum ~= nil and hum.Health > 0
+	end
+
+	local function hideVisuals()
+		if tracerBeam then tracerBeam.Enabled = false end
+		if drawingLine then pcall(function() drawingLine.Visible = false end) end
+		if guiLine then guiLine.Visible = false end
+	end
+
+	local function resolveTargetPart()
+		if AimbotCore.CurrentTargetPart and AimbotCore.CurrentTargetPart.Parent then
+			if isAlive(AimbotCore.CurrentTargetPart.Parent) then
+				return AimbotCore.CurrentTargetPart
+			end
+		end
+
+		if _G.currentSilentAimTarget and _G.currentSilentAimTarget.Parent and isAlive(_G.currentSilentAimTarget.Parent) then
+			return _G.currentSilentAimTarget
+		end
+
+		if _G.DarlingSilentAimTarget and _G.DarlingSilentAimTarget.Parent and isAlive(_G.DarlingSilentAimTarget.Parent) then
+			return _G.DarlingSilentAimTarget
+		end
+
+		local cam = Workspace.CurrentCamera
+		if not cam then return nil end
+		local vp = cam.ViewportSize
+		local screenCenter = Vector2.new(vp.X / 2, vp.Y / 2)
+		local closestPart = nil
+		local shortestDist = math.huge
+
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= lp and p.Character and isAlive(p.Character) then
+				local hrp = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Head")
+				if hrp then
+					local sPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+					if onScreen and sPos.Z > 0 then
+						local d = (Vector2.new(sPos.X, sPos.Y) - screenCenter).Magnitude
+						if d < shortestDist then
+							shortestDist = d
+							closestPart = hrp
+						end
+					end
+				end
+			end
+		end
+
+		return closestPart
+	end
+
+	local function getOriginPosition(lpHRP)
+		local cam = Workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+
+		if Mod.Origin == "Mouse" and not UserInputService.TouchEnabled then
+			local m = UserInputService:GetMouseLocation()
+			if m.X > 0 and m.Y > 0 then return m end
+		elseif Mod.Origin == "Bottom" then
+			return Vector2.new(vp.X / 2, vp.Y - 10)
+		elseif Mod.Origin == "Player" and lpHRP and cam then
+			local sPos, onScreen = cam:WorldToViewportPoint(lpHRP.Position)
+			if onScreen and sPos.Z > 0 then
+				return Vector2.new(sPos.X, sPos.Y)
+			end
+		end
+		return Vector2.new(vp.X / 2, vp.Y / 2)
+	end
+
+	local function onRender()
+		if not Mod.Enabled or not State.Running then
+			hideVisuals()
+			return
+		end
+
+		local char = lp and lp.Character
+		local lpHRP = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
+		local targetPart = resolveTargetPart()
+		if not targetPart or not lpHRP then
+			hideVisuals()
+			return
+		end
+
+		local activeColor = (Mod.Rainbow or State.Rainbow) and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or State.Accent
+		local want3D = (Mod.Type == "3D Beam" or Mod.Type == "Both")
+		local want2D = (Mod.Type == "2D Line" or Mod.Type == "Both")
+
+		if want3D then
+			if not tracerBeam or not tracerBeam.Parent then
+				createBeamTracer()
+			end
+			if tracerBeam and tracerAttachment0 and tracerAttachment1 then
+				tracerAttachment0.WorldPosition = lpHRP.Position
+				tracerAttachment1.WorldPosition = targetPart.Position
+				if Mod.Rainbow or State.Rainbow then
+					tracerBeam.Color = makeRainbowSequence((os.clock() * 0.5) % 1)
+				else
+					tracerBeam.Color = ColorSequence.new(activeColor)
+				end
+				tracerBeam.Enabled = true
+			end
+		elseif tracerBeam then
+			tracerBeam.Enabled = false
+		end
+
+		if want2D then
+			local cam = Workspace.CurrentCamera
+			if not cam then hideVisuals(); return end
+
+			local sPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
+			if not onScreen or sPos.Z <= 0 then
+				if drawingLine then pcall(function() drawingLine.Visible = false end) end
+				if guiLine then guiLine.Visible = false end
+				return
+			end
+
+			local fromPos = getOriginPosition(lpHRP)
+			local toPos = Vector2.new(sPos.X, sPos.Y)
+
+			local dLine = ensureDrawingLine()
+			if dLine then
+				local ok = pcall(function()
+					dLine.From = fromPos
+					dLine.To = toPos
+					dLine.Color = activeColor
+					dLine.Thickness = Mod.Thickness
+					dLine.Visible = true
+				end)
+				if ok then
+					if guiLine then guiLine.Visible = false end
+					return
+				end
+			end
+
+			local frame = ensureGuiLine()
+			if frame then
+				local delta = toPos - fromPos
+				local dist = delta.Magnitude
+				if dist < 2 then
+					frame.Visible = false
+					return
+				end
+				local angle = math.atan2(delta.Y, delta.X)
+				local originX, originY = 0, 0
+				pcall(function()
+					if overlayGui and overlayGui:IsA("GuiObject") then
+						originX = overlayGui.AbsolutePosition.X
+						originY = overlayGui.AbsolutePosition.Y
+					end
+				end)
+				frame.Size = UDim2.fromOffset(dist, Mod.Thickness)
+				frame.Position = UDim2.fromOffset((fromPos.X + toPos.X) / 2 - originX, (fromPos.Y + toPos.Y) / 2 - originY)
+				frame.Rotation = math.deg(angle)
+				frame.BackgroundColor3 = activeColor
+				frame.Visible = true
+			end
+		else
+			if drawingLine then pcall(function() drawingLine.Visible = false end) end
+			if guiLine then guiLine.Visible = false end
+		end
+	end
+
 	function Mod.enable()
 		if not State.Running then return end
-		Mod.Enabled = true; AimbotCore.Tracers.Visible = true; AimbotCore.startLoop()
-		if not gui then
-			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_Tracers"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
-			pcall(function() gui.Parent = parentGui end)
-			line = Instance.new("Frame", gui); line.AnchorPoint = Vector2.new(0.5, 0.5); line.BorderSizePixel = 0; line.Visible = false
-			RegisterThemeFill(line)
+		Mod.Enabled = true
+		AimbotCore.Tracers.Visible = true
+		_G.G_SilentAimShowLine = true
+		_G.DarlingTracersVisible = true
+		AimbotCore.startLoop()
+		createBeamTracer()
+		if Mod.Type == "2D Line" or Mod.Type == "Both" then
+			ensureDrawingLine()
+			ensureGuiLine()
 		end
-		gui.Enabled = true
-		if not conn then
-			conn = RunService.RenderStepped:Connect(function()
-				if not Mod.Enabled or not State.Running or not line then return end
-				local cam = Workspace.CurrentCamera
-				local tPart = AimbotCore.CurrentTargetPart
-				if not cam or not tPart or not tPart.Parent then
-					tPart = AimbotCore.resolveAnyTarget()
-				end
-				if not cam or not tPart or not tPart.Parent then line.Visible = false; return end
-				local fromPos = getAvatarScreenPos(cam)
-				if not fromPos then line.Visible = false; return end
-				local sp, onScr = cam:WorldToViewportPoint(tPart.Position)
-				if not onScr or sp.Z <= 0 then line.Visible = false; return end
-				local toPos = Vector2.new(sp.X, sp.Y)
-				local delta = toPos - fromPos
-				if delta.Magnitude < 2 then line.Visible = false; return end
-				line.Size = UDim2.fromOffset(delta.Magnitude, 2)
-				line.Position = UDim2.fromOffset((fromPos.X + toPos.X) / 2, (fromPos.Y + toPos.Y) / 2)
-				line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
-				line.Visible = true
-			end)
+		if not renderConnection then
+			renderConnection = RunService.RenderStepped:Connect(onRender)
 		end
+		return true
 	end
+
 	function Mod.disable()
-		Mod.Enabled = false; AimbotCore.Tracers.Visible = false
-		if conn then pcall(function() conn:Disconnect() end); conn = nil end
-		if line then line.Visible = false end; if gui then gui.Enabled = false end
+		Mod.Enabled = false
+		AimbotCore.Tracers.Visible = false
+		_G.G_SilentAimShowLine = false
+		_G.DarlingTracersVisible = false
+		if renderConnection then
+			pcall(function() renderConnection:Disconnect() end)
+			renderConnection = nil
+		end
+		hideVisuals()
 		AimbotCore.stopLoop()
 	end
+
+	function Mod.setType(t)
+		if t == "3D Beam" or t == "2D Line" or t == "Both" then
+			Mod.Type = t
+		end
+	end
+
+	function Mod.setOrigin(o)
+		if o == "Player" or o == "Center" or o == "Bottom" or o == "Mouse" then
+			Mod.Origin = o
+		end
+	end
+
+	function Mod.setThickness(t)
+		local th = tonumber(t) or 2
+		Mod.Thickness = th
+		if tracerBeam then
+			local w = math.clamp(th * 0.08, 0.1, 0.6)
+			tracerBeam.Width0 = w
+			tracerBeam.Width1 = w
+		end
+		if drawingLine then pcall(function() drawingLine.Thickness = th end) end
+		if guiLine then guiLine.Size = UDim2.fromOffset(guiLine.Size.X.Offset, th) end
+	end
+
+	function Mod.destroy()
+		Mod.disable()
+		destroyBeamTracer()
+		if drawingLine then pcall(function() drawingLine:Remove() end); drawingLine = nil end
+		if guiLine then pcall(function() guiLine:Destroy() end); guiLine = nil end
+		if overlayGui then pcall(function() overlayGui:Destroy() end); overlayGui = nil end
+	end
+
 	return Mod
 end)()
 
@@ -2059,7 +2463,7 @@ local function maximizeUI()
 	if State.RainEnabled then refreshRain() end
 end
 local function safeCloseUI()
-	State.Running = false; SetFPSPingVisible(false); AimbotCore.forceStopAll(); MovementEngine.ResetAll(); HakiController.DisableAll(); SoruController.disableAll(); ClientTweaks.ResetAll(); FastAttackEngine.disable(); MacroEngine.destroyMobileButton(); WidgetsModule.HideAll(); FOVModule.disable(); TracersModule.disable(); ESPModule.disable()
+	State.Running = false; SetFPSPingVisible(false); AimbotCore.forceStopAll(); MovementEngine.ResetAll(); HakiController.DisableAll(); SoruController.disableAll(); ClientTweaks.ResetAll(); FastAttackEngine.disable(); MacroEngine.destroyMobileButton(); WidgetsModule.HideAll(); FOVModule.disable(); TracersModule.destroy(); ESPModule.disable()
 	for _, d in ipairs(rainDrops) do d.Visible = false end
 	for _, c in ipairs(ActiveConnections) do pcall(function() c:Disconnect() end) end; table.clear(ActiveConnections)
 	Main.Visible = false; FloatingOpen.Visible = false; ScreenGui.Enabled = false
@@ -2236,7 +2640,13 @@ do
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
 	CreateSlider(aimSec, "FOVRad", "FOV Radius", 20, 600, 100, function(v) FOVModule.setRadius(v) end)
 	CreateDropdown(aimSec, "FOVMode", "FOV Origin", { "Center", "Mouse" }, "Center", function(v) FOVModule.setMode(v) end)
-	CreateToggle(aimSec, "TracersVis", "Tracers", false, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
+
+	local tracerSec = CreateSection(aimPage, "Tracers (3D Beam & 2D Line)")
+	CreateToggle(tracerSec, "TracersVis", "Tracers", false, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
+	CreateDropdown(tracerSec, "TracerType", "Tracer Type", { "Both", "3D Beam", "2D Line" }, "Both", function(v) TracersModule.setType(v) end)
+	CreateDropdown(tracerSec, "TracerOrig", "2D Origin", { "Player", "Center", "Bottom", "Mouse" }, "Player", function(v) TracersModule.setOrigin(v) end)
+	CreateSlider(tracerSec, "TracerThick", "Thickness", 1, 8, 2, function(v) TracersModule.setThickness(v) end)
+	CreateToggle(tracerSec, "TracerRain", "Rainbow Tracer", false, function(v) TracersModule.Rainbow = v end)
 
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
@@ -2328,6 +2738,7 @@ do
 				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, teamCheck = AimbotCore.TeamCheck,
 				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange,
 				pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
+				tracerType = TracersModule.Type, tracerOrig = TracersModule.Origin, tracerThick = TracersModule.Thickness, tracerRain = TracersModule.Rainbow,
 				atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot,
 				macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey, soruDelay = SoruController.SkillDelay,
 				espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
