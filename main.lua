@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.5.0 | Godhuman Z + All Gun M1s + Buddy Sword X Aimbot ]]
+--[[ ETHEREAL HUB v5.6.0 | Godhuman Z + All Gun M1s + Buddy Sword X Aimbot ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.5.0"
+local APP_VERSION = "v5.6.0"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -1076,8 +1076,6 @@ local AimbotCore = (function()
 		local char = targetPart.Parent
 		if not isAlive(char) then return targetPart.Position end
 
-		-- Buddy Sword X (Lightning Wave) fires along a straight ray; raw position avoids angle drift.
-		-- Godhuman Z (Soaring Beast) lunges directly into the target's body/position.
 		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then
 			return targetPart.Position
 		end
@@ -1357,27 +1355,10 @@ local AimbotCore = (function()
 
 	local function getRedirectPoint(target)
 		if not target or not target.Parent then return nil end
-		-- Buddy Sword X (Lightning Wave) & Godhuman Z (Soaring Beast) use live target position for accuracy
 		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then
 			return target.Position or Core.CurrentTargetRawPosition
 		end
 		return Core.CurrentTargetPosition or target.Position or Core.CurrentTargetRawPosition
-	end
-
-	local function rewriteRemoteArgs(args, targetPos)
-		local out = {}
-		for i, v in ipairs(args) do
-			if typeof(v) == "Vector3" then
-				out[i] = targetPos
-			elseif typeof(v) == "CFrame" and (isGunTool() or isBuddySword() or isSwordLikeTool() or isGodhumanZActive()) then
-				out[i] = CFrame.new(targetPos)
-			elseif type(v) == "table" then
-				out[i] = rewriteRemoteArgs(v, targetPos)
-			else
-				out[i] = v
-			end
-		end
-		return out
 	end
 
 	local function applyGodhumanZLungeAim(char, targetPos)
@@ -1447,6 +1428,9 @@ local AimbotCore = (function()
 						return oldNamecall(self, ...)
 					end
 					local args = { ... }
+					if args[1] == "TAP" then
+						return oldNamecall(self, ...)
+					end
 
 					local skillKey = getSkillKeyFromArgs(args)
 					if skillKey then
@@ -1460,15 +1444,17 @@ local AimbotCore = (function()
 					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart and Core.CurrentTargetPart.Parent then
 						local targetPos = getRedirectPoint(Core.CurrentTargetPart)
 						if targetPos and (targetPos.X == targetPos.X) then
-							local remClass = tostring(self)
-							local isRem = typeof(self) == "Instance" and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction") or remClass == "RemoteEvent" or remClass == "RemoteFunction" or remClass == "CommE" or remClass == "CommF_")
-							if isRem then
-								local rewritten = rewriteRemoteArgs(args, targetPos)
-								if method == "InvokeServer" and (type(rewritten[1]) == "string" and table.find(SKILL_KEYS, rewritten[1])) then
-									rewritten[2] = targetPos
+							for i, v in ipairs(args) do
+								if typeof(v) == "Vector3" then
+									args[i] = targetPos
+								elseif typeof(v) == "CFrame" and (isGunTool() or isBuddySword() or isSwordLikeTool() or isGodhumanZActive()) then
+									args[i] = CFrame.new(targetPos)
 								end
-								return oldNamecall(self, unpack(rewritten))
 							end
+							if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
+								args[2] = targetPos
+							end
+							return oldNamecall(self, unpack(args))
 						end
 					end
 
