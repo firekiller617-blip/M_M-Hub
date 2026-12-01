@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Working Aimbot + Untouched Buddy Sword X UI & Moves ]]
+--[[ ETHEREAL HUB | Silent Aim (Players/NPCs + Buddy Sword X) & Avatar-to-Target Tracers ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.7"
+local APP_VERSION = "v4.9.8"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -856,27 +856,24 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE: ACTIVE TARGETING + UNTOUCHED BUDDY SWORD UI/MOVES
+-- SILENT AIM (PLAYER / NPC TOGGLE + INTEGRATED BUDDY SWORD X)
 -- ============================================================
 local AimbotCore = (function()
 	local Core = {
 		SilentAimEnabled = true,
-		PlayerAimEnabled = true,
-		NPCAimEnabled = true,
-		CameraLockEnabled = false,
-		BuddySwordAimEnabled = true,
+		TargetPlayers = true,
+		TargetNPCs = true,
 		TeamCheck = false,
 
-		AimMode = "360",
-		TargetPriority = "Nearest",
-		TargetPart = "Head",
-		TargetHitbox = "Head",
+		AimMode = "360", -- "360", "FOV", "180"
+		TargetPriority = "Nearest", -- "Nearest", "Low HP", "Looking At Me"
+		TargetHitbox = "Head", -- "Head", "HumanoidRootPart"
 		MaxRange = 1500,
 		PredictionEnabled = true,
 		PredictionAmount = 0.12,
 
-		FOV = { Visible = false, Radius = 120, Mode = "Center", Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
-		Tracers = { Visible = false, Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5 },
+		FOV = { Visible = false, Radius = 120, Mode = "Center" },
+		Tracers = { Visible = false },
 
 		CurrentTargetPart = nil,
 		CurrentTargetRawPosition = nil,
@@ -909,7 +906,7 @@ local AimbotCore = (function()
 
 	local function getPart(char)
 		if not char then return nil end
-		local pref = Core.TargetHitbox or Core.TargetPart or "Head"
+		local pref = Core.TargetHitbox or "Head"
 		return char:FindFirstChild(pref)
 			or char:FindFirstChild("HumanoidRootPart")
 			or char:FindFirstChild("Head")
@@ -925,9 +922,10 @@ local AimbotCore = (function()
 			or char:FindFirstChild("Head")
 	end
 
-	local function predict(part)
+	-- Buddy Sword X integrated directly into Silent Aim (90-100% accuracy via direct position)
+	local function getAimPosition(part)
 		if not part or not part.Parent then return nil end
-		if isBuddySwordEquipped() and Core.BuddySwordAimEnabled then
+		if isBuddySwordEquipped() then
 			return part.Position
 		end
 		if not Core.PredictionEnabled then return part.Position end
@@ -959,116 +957,88 @@ local AimbotCore = (function()
 		return cam and Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2) or Vector2.new(640, 360)
 	end
 
-	local function findPlayerTarget(originPos)
-		local cam = Workspace.CurrentCamera
-		local lpHRP = lp and lp.Character and getHRP(lp.Character)
-		local bestPart, bestScore, bestChar = nil, math.huge, nil
-		local fovCenter = getFOVCenter()
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= lp and p.Character and alive(p.Character) then
-				if Core.TeamCheck and lp and lp.Team and p.Team and lp.Team == p.Team then continue end
-				local part = getPart(p.Character)
-				if part then
-					local dist = (part.Position - originPos).Magnitude
-					if dist <= Core.MaxRange then
-						local ok = true
-						local score = dist
-						if Core.AimMode == "FOV" and cam then
-							local sp, onScr = cam:WorldToViewportPoint(part.Position)
-							local sd = (Vector2.new(sp.X, sp.Y) - fovCenter).Magnitude
-							ok = onScr and sd <= Core.FOV.Radius
-							score = sd
-						elseif Core.AimMode == "180" and lpHRP then
-							local dir = part.Position - lpHRP.Position
-							if dir.Magnitude > 0.001 then ok = lpHRP.CFrame.LookVector:Dot(dir.Unit) >= 0 end
-						end
-						if ok then
-							if Core.TargetPriority == "Low HP" then
-								local h = p.Character:FindFirstChildOfClass("Humanoid")
-								if h then score = h.Health end
-							elseif Core.TargetPriority == "Looking At Me" and lpHRP then
-								local eHRP = getHRP(p.Character)
-								if eHRP then
-									local toMe = originPos - eHRP.Position
-									if toMe.Magnitude > 0.001 then score = 1 - eHRP.CFrame.LookVector:Dot(toMe.Unit) end
-								end
-							end
-							if score < bestScore then bestScore = score; bestPart = part; bestChar = p.Character end
-						end
-					end
-				end
+	local function scoreCandidate(part, char, originPos, cam, lpHRP, fovCenter, bestScore)
+		local dist = (part.Position - originPos).Magnitude
+		if dist > Core.MaxRange then return nil end
+		local ok = true
+		local score = dist
+		if Core.AimMode == "FOV" and cam then
+			local sp, onScr = cam:WorldToViewportPoint(part.Position)
+			local sd = (Vector2.new(sp.X, sp.Y) - fovCenter).Magnitude
+			ok = onScr and sd <= Core.FOV.Radius
+			score = sd
+		elseif Core.AimMode == "180" and lpHRP then
+			local dir = part.Position - lpHRP.Position
+			if dir.Magnitude > 0.001 then ok = lpHRP.CFrame.LookVector:Dot(dir.Unit) >= 0 end
+		end
+		if not ok then return nil end
+		if Core.TargetPriority == "Low HP" then
+			local h = char:FindFirstChildOfClass("Humanoid")
+			if h then score = h.Health end
+		elseif Core.TargetPriority == "Looking At Me" and lpHRP then
+			local eHRP = getHRP(char)
+			if eHRP then
+				local toMe = originPos - eHRP.Position
+				if toMe.Magnitude > 0.001 then score = 1 - eHRP.CFrame.LookVector:Dot(toMe.Unit) end
 			end
 		end
-		return bestPart, bestChar
-	end
-
-	local function findNPCTarget(originPos)
-		local cam = Workspace.CurrentCamera
-		local lpHRP = lp and lp.Character and getHRP(lp.Character)
-		local bestPart, bestScore, bestChar = nil, math.huge, nil
-		local fovCenter = getFOVCenter()
-		local folders = { Workspace:FindFirstChild("Enemies"), Workspace:FindFirstChild("Characters") }
-		for _, folder in ipairs(folders) do
-			if folder then
-				local children = folder:GetChildren()
-				for i = 1, math.min(#children, 160) do
-					local m = children[i]
-					if m:IsA("Model") and not Players:GetPlayerFromCharacter(m) and alive(m) then
-						local part = getPart(m)
-						if part then
-							local dist = (part.Position - originPos).Magnitude
-							if dist <= Core.MaxRange then
-								local ok = true
-								local score = dist
-								if Core.AimMode == "FOV" and cam then
-									local sp, onScr = cam:WorldToViewportPoint(part.Position)
-									local sd = (Vector2.new(sp.X, sp.Y) - fovCenter).Magnitude
-									ok = onScr and sd <= Core.FOV.Radius
-									score = sd
-								elseif Core.AimMode == "180" and lpHRP then
-									local dir = part.Position - lpHRP.Position
-									if dir.Magnitude > 0.001 then ok = lpHRP.CFrame.LookVector:Dot(dir.Unit) >= 0 end
-								end
-								if ok and score < bestScore then
-									bestScore = score; bestPart = part; bestChar = m
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-		return bestPart, bestChar
-	end
-
-	local function anyAimActive()
-		local buddyActive = Core.BuddySwordAimEnabled and isBuddySwordEquipped()
-		return Core.SilentAimEnabled or Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.CameraLockEnabled or buddyActive
+		if score < bestScore then return score end
+		return nil
 	end
 
 	function Core.resolveTargetNow()
+		if not Core.TargetPlayers and not Core.TargetNPCs then
+			return nil, nil
+		end
 		local originPos = getOriginPos()
-		local part, char = nil, nil
-		if Core.PlayerAimEnabled then
-			part, char = findPlayerTarget(originPos)
+		local cam = Workspace.CurrentCamera
+		local lpHRP = lp and lp.Character and getHRP(lp.Character)
+		local fovCenter = getFOVCenter()
+		local bestPart, bestScore, bestChar = nil, math.huge, nil
+
+		if Core.TargetPlayers then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= lp and p.Character and alive(p.Character) then
+					if Core.TeamCheck and lp and lp.Team and p.Team and lp.Team == p.Team then continue end
+					local part = getPart(p.Character)
+					if part then
+						local sc = scoreCandidate(part, p.Character, originPos, cam, lpHRP, fovCenter, bestScore)
+						if sc then bestScore = sc; bestPart = part; bestChar = p.Character end
+					end
+				end
+			end
 		end
-		if not part and Core.NPCAimEnabled then
-			part, char = findNPCTarget(originPos)
+
+		if Core.TargetNPCs then
+			local folders = { Workspace:FindFirstChild("Enemies"), Workspace:FindFirstChild("Characters") }
+			for _, folder in ipairs(folders) do
+				if folder then
+					local children = folder:GetChildren()
+					for i = 1, math.min(#children, 160) do
+						local m = children[i]
+						if m:IsA("Model") and not Players:GetPlayerFromCharacter(m) and alive(m) then
+							local part = getPart(m)
+							if part then
+								local sc = scoreCandidate(part, m, originPos, cam, lpHRP, fovCenter, bestScore)
+								if sc then bestScore = sc; bestPart = part; bestChar = m end
+							end
+						end
+					end
+				end
+			end
 		end
-		if not part and (Core.SilentAimEnabled or Core.CameraLockEnabled or (Core.BuddySwordAimEnabled and isBuddySwordEquipped())) then
-			part, char = findPlayerTarget(originPos)
-			if not part then part, char = findNPCTarget(originPos) end
-		end
-		return part, char
+
+		return bestPart, bestChar
 	end
 
 	local function getSilentAimPoint()
+		if not Core.SilentAimEnabled then return nil, nil end
 		local part = Core.CurrentTargetPart
 		if not (part and part.Parent and alive(part.Parent)) then
 			part = Core.resolveTargetNow()
 		end
 		if not (part and part.Parent and alive(part.Parent)) then return nil, nil end
-		local pos = (isBuddySwordEquipped() and Core.BuddySwordAimEnabled) and part.Position or (Core.CurrentTargetPosition or part.Position)
+		local pos = isBuddySwordEquipped() and part.Position or (Core.CurrentTargetPosition or part.Position)
 		if not pos or pos.X ~= pos.X then return nil, nil end
 		return part, pos
 	end
@@ -1115,7 +1085,7 @@ local AimbotCore = (function()
 		if Core.Conn or not State.Running then return end
 		Core.Conn = RunService.RenderStepped:Connect(function()
 			if not State.Running then return end
-			if not anyAimActive() then
+			if not Core.SilentAimEnabled and not Core.Tracers.Visible and not Core.FOV.Visible then
 				Core.CurrentTargetPart, Core.CurrentTargetRawPosition, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil, nil
 				return
 			end
@@ -1123,28 +1093,19 @@ local AimbotCore = (function()
 			local part, char = Core.resolveTargetNow()
 			Core.CurrentTargetPart = part
 			Core.CurrentTargetRawPosition = part and part.Position or nil
-			Core.CurrentTargetPosition = part and predict(part) or nil
+			Core.CurrentTargetPosition = part and getAimPosition(part) or nil
 			Core.CurrentTargetCharacter = char
-
-			if part and Core.CameraLockEnabled then
-				local cam = Workspace.CurrentCamera
-				local aimPos = Core.CurrentTargetPosition or part.Position
-				if cam and aimPos then
-					local lookCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-					cam.CFrame = cam.CFrame:Lerp(lookCF, 0.32)
-				end
-			end
 		end)
 	end
 
 	function Core.stopLoop()
-		if anyAimActive() then return end
+		if Core.SilentAimEnabled or Core.Tracers.Visible or Core.FOV.Visible then return end
 		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
 		Core.CurrentTargetPart, Core.CurrentTargetRawPosition, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil, nil
 	end
 
 	function Core.forceStopAll()
-		Core.PlayerAimEnabled = false; Core.NPCAimEnabled = false; Core.CameraLockEnabled = false; Core.SilentAimEnabled = false
+		Core.SilentAimEnabled = false
 		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
 		Core.CurrentTargetPart, Core.CurrentTargetRawPosition, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil, nil
 	end
@@ -1158,7 +1119,7 @@ local FOVModule = (function()
 	local function cleanup() if conn then pcall(function() conn:Disconnect() end); conn = nil end; if ring then ring.Visible = false end end
 	function Mod.enable()
 		if not State.Running then return end
-		Mod.Enabled = true; AimbotCore.FOV.Visible = true; cleanup()
+		Mod.Enabled = true; AimbotCore.FOV.Visible = true; AimbotCore.startLoop(); cleanup()
 		if not gui then
 			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_FOV"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
 			pcall(function() gui.Parent = parentGui end)
@@ -1174,18 +1135,30 @@ local FOVModule = (function()
 			ring.Size = UDim2.fromOffset(Mod.Radius * 2, Mod.Radius * 2); ring.Position = UDim2.fromOffset(pos.X, pos.Y)
 		end)
 	end
-	function Mod.disable() Mod.Enabled = false; AimbotCore.FOV.Visible = false; cleanup(); if gui then gui.Enabled = false end end
+	function Mod.disable() Mod.Enabled = false; AimbotCore.FOV.Visible = false; cleanup(); if gui then gui.Enabled = false end; AimbotCore.stopLoop() end
 	function Mod.setRadius(r) Mod.Radius = math.clamp(tonumber(r) or 120, 20, 600); AimbotCore.FOV.Radius = Mod.Radius end
 	function Mod.setMode(m) Mod.Mode = tostring(m or "Center"); AimbotCore.FOV.Mode = Mod.Mode end
 	return Mod
 end)()
 
+-- Avatar-to-Target Tracers (starts from local character's root/head, not bottom of screen)
 local TracersModule = (function()
 	local Mod = { Enabled = false }
 	local gui, line, conn = nil, nil, nil
+	local function getAvatarScreenPos(cam)
+		local char = lp and lp.Character
+		local anchor = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
+		if not anchor then return nil end
+		local sp = cam:WorldToViewportPoint(anchor.Position)
+		if sp.Z <= 0 then
+			-- If slightly behind camera, clamp to screen center rather than bottom edge
+			return Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+		end
+		return Vector2.new(sp.X, sp.Y)
+	end
 	function Mod.enable()
 		if not State.Running then return end
-		Mod.Enabled = true; AimbotCore.Tracers.Visible = true
+		Mod.Enabled = true; AimbotCore.Tracers.Visible = true; AimbotCore.startLoop()
 		if not gui then
 			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_Tracers"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
 			pcall(function() gui.Parent = parentGui end)
@@ -1199,12 +1172,14 @@ local TracersModule = (function()
 				local cam = Workspace.CurrentCamera
 				local tPart = AimbotCore.CurrentTargetPart
 				if not cam or not tPart or not tPart.Parent then line.Visible = false; return end
+				local fromPos = getAvatarScreenPos(cam)
+				if not fromPos then line.Visible = false; return end
 				local sp, onScr = cam:WorldToViewportPoint(tPart.Position)
 				if not onScr or sp.Z <= 0 then line.Visible = false; return end
-				local fromPos = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
 				local toPos = Vector2.new(sp.X, sp.Y)
 				local delta = toPos - fromPos
-				line.Size = UDim2.fromOffset(delta.Magnitude, 1.5)
+				if delta.Magnitude < 2 then line.Visible = false; return end
+				line.Size = UDim2.fromOffset(delta.Magnitude, 2)
 				line.Position = UDim2.fromOffset((fromPos.X + toPos.X) / 2, (fromPos.Y + toPos.Y) / 2)
 				line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
 				line.Visible = true
@@ -1215,6 +1190,7 @@ local TracersModule = (function()
 		Mod.Enabled = false; AimbotCore.Tracers.Visible = false
 		if conn then pcall(function() conn:Disconnect() end); conn = nil end
 		if line then line.Visible = false end; if gui then gui.Enabled = false end
+		AimbotCore.stopLoop()
 	end
 	return Mod
 end)()
@@ -1283,7 +1259,7 @@ local WidgetsModule = (function()
 		guis[name] = g; return g, b
 	end
 	makePill("SuperJumpWidget", "SUPER JUMP", UDim2.new(0.84, 0, 0.58, 0), function() MovementEngine.DoSuperJump() end)
-	makePill("CamlockWidget", "AIM: OFF", UDim2.new(0.84, 0, 0.50, 0), function(btn) AimbotCore.CameraLockEnabled = not AimbotCore.CameraLockEnabled; if AimbotCore.CameraLockEnabled then AimbotCore.startLoop() end; btn.Text = AimbotCore.CameraLockEnabled and "AIM: ON" or "AIM: OFF" end)
+	makePill("CamlockWidget", "SILENT: ON", UDim2.new(0.84, 0, 0.50, 0), function(btn) AimbotCore.SilentAimEnabled = not AimbotCore.SilentAimEnabled; if AimbotCore.SilentAimEnabled then AimbotCore.startLoop() else AimbotCore.stopLoop() end; btn.Text = AimbotCore.SilentAimEnabled and "SILENT: ON" or "SILENT: OFF" end)
 	makePill("DragonM1Widget", "ATK: OFF", UDim2.new(0.84, 0, 0.42, 0), function(btn) if FastAttackEngine.Enabled then FastAttackEngine.disable() else FastAttackEngine.enable() end; btn.Text = FastAttackEngine.Enabled and "ATK: ON" or "ATK: OFF" end)
 	makePill("SanguineWidget", "MACRO", UDim2.new(0.84, 0, 0.34, 0), function() MacroEngine.executeCombo() end)
 	function Mod.SetLocked(v) Mod.Locked = (v == true) end
@@ -1558,7 +1534,7 @@ local loadSaved = nil
 
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
-	CreateLabel(homeSec, "Aimbot + Camlock + Buddy Sword Aim (UI Safe)")
+	CreateLabel(homeSec, "Silent Aim (Players / NPCs + Buddy Sword X)")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
 	CreateButton(homeSec, "Unstick Character Now", function()
 		MovementEngine.ResetAll()
@@ -1567,25 +1543,19 @@ do
 	end)
 	CreateButton(homeSec, "Rejoin Server", function() local ts = game:GetService("TeleportService"); pcall(function() ts:Teleport(game.PlaceId, lp) end) end)
 
-	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
-	local aimSec = CreateSection(aimPage, "Silent Aim, Camlock & Buddy Sword")
+	local aimPage = CreateTabPage("Aimbot", "Silent Aim", 2)
+	local aimSec = CreateSection(aimPage, "Silent Aim & Target Filter")
 	CreateToggle(aimSec, "SilentAim", "Silent Aim", true, function(v)
-		AimbotCore.SilentAimEnabled = v; AimbotCore.startLoop()
+		AimbotCore.SilentAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
-	CreateToggle(aimSec, "PlayerAim", "Target Players", true, function(v)
-		AimbotCore.PlayerAimEnabled = v; AimbotCore.startLoop()
+	CreateToggle(aimSec, "TargetPlayers", "Target Players", true, function(v)
+		AimbotCore.TargetPlayers = v
 	end)
-	CreateToggle(aimSec, "NPCAim", "Target NPCs / Enemies", true, function(v)
-		AimbotCore.NPCAimEnabled = v; AimbotCore.startLoop()
-	end)
-	CreateToggle(aimSec, "CamLock", "Camlock (Camera Only)", false, function(v)
-		AimbotCore.CameraLockEnabled = v; AimbotCore.startLoop()
-	end)
-	CreateToggle(aimSec, "BuddyAim", "Buddy Sword Aim (No UI Lock)", true, function(v)
-		AimbotCore.BuddySwordAimEnabled = v; AimbotCore.startLoop()
+	CreateToggle(aimSec, "TargetNPCs", "Target NPCs / Enemies", true, function(v)
+		AimbotCore.TargetNPCs = v
 	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
-	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
+	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
 	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1500, function(v) AimbotCore.MaxRange = v end)
@@ -1594,7 +1564,7 @@ do
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
 	CreateSlider(aimSec, "FOVRad", "FOV Radius", 20, 600, 120, function(v) FOVModule.setRadius(v) end)
 	CreateDropdown(aimSec, "FOVMode", "FOV Origin", { "Center", "Mouse" }, "Center", function(v) FOVModule.setMode(v) end)
-	CreateToggle(aimSec, "TracersVis", "Show Target Tracers", false, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
+	CreateToggle(aimSec, "TracersVis", "Avatar-to-Target Tracers", false, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
 
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
@@ -1644,7 +1614,7 @@ do
 	local widSec = CreateSection(widPage, "Floating Widgets")
 	CreateToggle(widSec, "LockWid", "Lock Widget Positions", false, function(v) WidgetsModule.SetLocked(v) end)
 	CreateToggle(widSec, "WidJump", "Super Jump Widget", false, function(v) WidgetsModule.SetVisible("SuperJumpWidget", v) end)
-	CreateToggle(widSec, "WidAim", "Aimlock Widget", false, function(v) WidgetsModule.SetVisible("CamlockWidget", v) end)
+	CreateToggle(widSec, "WidAim", "Silent Aim Widget", false, function(v) WidgetsModule.SetVisible("CamlockWidget", v) end)
 	CreateToggle(widSec, "WidAtk", "Fast Attack Widget", false, function(v) WidgetsModule.SetVisible("DragonM1Widget", v) end)
 	CreateToggle(widSec, "WidMacro", "Macro Widget", false, function(v) WidgetsModule.SetVisible("SanguineWidget", v) end)
 
@@ -1683,14 +1653,14 @@ do
 			if exMakeDir and exIsDir and not exIsDir(CONFIG_FOLDER) then exMakeDir(CONFIG_FOLDER) end
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
-				silentAim = AimbotCore.SilentAimEnabled, buddyAim = AimbotCore.BuddySwordAimEnabled, teamCheck = AimbotCore.TeamCheck,
-				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange,
-				pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
-				atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot,
-				macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey, soruDelay = SoruController.SkillDelay,
-				espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
-				lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue, sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed,
-				showFPS = State.ShowFPS,
+				silentAim = AimbotCore.SilentAimEnabled, targetPlayers = AimbotCore.TargetPlayers, targetNPCs = AimbotCore.TargetNPCs,
+				teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
+				maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius,
+				fovMode = FOVModule.Mode, atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop,
+				macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey,
+				soruDelay = SoruController.SkillDelay, espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health,
+				espDist = ESPModule.Distance, espChams = ESPModule.Chams, lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue,
+				sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed, showFPS = State.ShowFPS,
 			}
 			exWrite(CONFIG_FILE, HttpService:JSONEncode(data))
 			if manual then Notify("Auto Save", "Configuration saved.", 2, true) end
