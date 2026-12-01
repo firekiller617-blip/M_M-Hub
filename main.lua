@@ -886,10 +886,11 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (OFF-SCREEN SILENT AIM + SEPARATE CAMLOCK)
+-- AIMBOT CORE (MERGED WITH aimbot_core.lua & blacklist.lua)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
+	local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
 
 	local Core = {
 		PlayerAimEnabled = false,
@@ -948,6 +949,16 @@ local AimbotCore = (function()
 		Core.CurrentTargetCharacter = nil
 		_G.currentSilentAimTarget = nil
 		_G.DarlingSilentAimTarget = nil
+	end
+
+	function Core.setFOVRadius(radius)
+		Core.FOV.Radius = math.clamp(tonumber(radius) or 120, 10, 1200)
+	end
+
+	function Core.setFOVMode(mode)
+		if mode == "Center" or mode == "Mouse" then
+			Core.FOV.Mode = mode
+		end
 	end
 
 	function Core.getToolCategory(tool)
@@ -1030,6 +1041,10 @@ local AimbotCore = (function()
 		category = category or Core.CurrentToolCategory or "Melee"
 		if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] == true then return true end
 		if (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then return true end
+		if _G.DarlingHub and _G.DarlingHub.Settings and _G.DarlingHub.Settings.Blacklist then
+			local b = _G.DarlingHub.Settings.Blacklist[category]
+			if b and b[key] == true then return true end
+		end
 		return false
 	end
 
@@ -1179,7 +1194,6 @@ local AimbotCore = (function()
 							local diff = part.Position - myPos
 							if diff.Magnitude > 0.01 and lpHRP.CFrame.LookVector:Dot(diff.Unit) >= 0 then allowed = true end
 						else
-							-- "360" mode allows off-screen targets within MaxRange
 							allowed = true
 						end
 
@@ -1253,7 +1267,6 @@ local AimbotCore = (function()
 								shortestDist = worldDist; closestPart = part; targetChar = entity
 							end
 						else
-							-- "360" mode allows off-screen targets within MaxRange
 							if worldDist < shortestDist then
 								shortestDist = worldDist; closestPart = part; targetChar = entity
 							end
@@ -1307,6 +1320,15 @@ local AimbotCore = (function()
 		end)
 	end
 
+	local function getSkillKeyFromArgs(args)
+		for _, arg in ipairs(args) do
+			if type(arg) == "string" and table.find(SKILL_KEYS, arg) then
+				return arg
+			end
+		end
+		return nil
+	end
+
 	local function getRedirectPoint(target)
 		if not target or not target.Parent or not isValidVec3(target.Position) then return nil end
 		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then return target.Position end
@@ -1315,7 +1337,9 @@ local AimbotCore = (function()
 	end
 
 	local function getActiveTarget()
-		if not State.Running or not hasAnyAimActive() then return nil end
+		if not State.Running or (not hasAnyAimActive() and not _G.G_SilentAimM1R and not _G.G_SilentAimSkill) then
+			return nil
+		end
 		local activeKey = Core.CurrentSkillKey
 		if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 			return nil
@@ -1339,25 +1363,109 @@ local AimbotCore = (function()
 					if not State.Running or (checkcaller and checkcaller()) or self ~= mouse then
 						return oldIndex(self, key)
 					end
-					if key ~= "Hit" and key ~= "UnitRay" then
+					if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
 						return oldIndex(self, key)
 					end
 					local target = getActiveTarget()
 					local tp = target and getRedirectPoint(target)
 					if tp and isValidVec3(tp) then
+						local cam = camera or Workspace.CurrentCamera
+						local cp = cam and cam.CFrame.Position or Vector3.zero
 						if key == "Hit" then
 							return CFrame.new(tp)
-						end
-						if key == "UnitRay" then
-							local cam = camera or Workspace.CurrentCamera
-							local cp = cam and cam.CFrame.Position or Vector3.zero
+						elseif key == "Target" then
+							return target
+						elseif key == "UnitRay" then
 							local diff = tp - cp
-							if diff.Magnitude > 0.01 then
-								return Ray.new(cp, diff.Unit)
-							end
+							if diff.Magnitude > 0.01 then return Ray.new(cp, diff.Unit) end
+						elseif key == "Origin" then
+							return CFrame.new(cp, tp)
+						elseif key == "Direction" then
+							local diff = tp - cp
+							if diff.Magnitude > 0.01 then return diff.Unit end
 						end
 					end
 					return oldIndex(self, key)
+				end))
+			end)
+		end
+
+		local function hookMouseModule()
+			if not State.Running then return end
+			local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
+			if not mouseModInstance then
+				pcall(function() mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2) end)
+			end
+			if mouseModInstance then
+				local ok, mouseMod = pcall(require, mouseModInstance)
+				if ok and typeof(mouseMod) == "table" then
+					local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
+					local mmt = getrawmetatable(mouseMod) or {}
+					pcall(setreadonly, mmt, false)
+					rawset(mouseMod, "Hit", nil)
+					rawset(mouseMod, "Target", nil)
+					mmt.__index = function(self, key)
+						local target = getActiveTarget()
+						local tp = target and getRedirectPoint(target)
+						if tp and isValidVec3(tp) then
+							if key == "Hit" then return CFrame.new(tp) end
+							if key == "Target" then return target end
+						end
+						return realStore[key] or rawget(self, key)
+					end
+					mmt.__newindex = function(self, key, value)
+						if key == "Hit" or key == "Target" then
+							realStore[key] = value
+						else
+							rawset(self, key, value)
+						end
+					end
+					setmetatable(mouseMod, mmt)
+					pcall(setreadonly, mmt, true)
+				end
+			end
+		end
+		hookMouseModule()
+		task.delay(1, hookMouseModule)
+
+		if type(hookmetamethod) == "function" and type(newcclosure) == "function" and type(getnamecallmethod) == "function" then
+			pcall(function()
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+					local method = getnamecallmethod()
+					if not State.Running or (method ~= "FireServer" and method ~= "InvokeServer") then
+						return oldNamecall(self, ...)
+					end
+					local args = { ... }
+					if args[1] == "TAP" then
+						return oldNamecall(self, ...)
+					end
+					local skillKey = getSkillKeyFromArgs(args)
+					if skillKey then
+						Core.setCurrentSkillKey(skillKey)
+					end
+					local activeKey = skillKey or Core.CurrentSkillKey
+					if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+						return oldNamecall(self, ...)
+					end
+					local target = getActiveTarget()
+					local targetPos = target and getRedirectPoint(target)
+					if targetPos and isValidVec3(targetPos) then
+						local sName = tostring(self)
+						local isRemote = (typeof(self) == "Instance" and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")))
+							or sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_"
+						if isRemote then
+							for i, v in ipairs(args) do
+								if typeof(v) == "Vector3" then
+									args[i] = targetPos
+								end
+							end
+							if method == "InvokeServer" and type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
+								args[2] = targetPos
+							end
+						end
+					end
+					return oldNamecall(self, unpack(args))
 				end))
 			end)
 		end
@@ -1388,7 +1496,6 @@ local AimbotCore = (function()
 			local maxRange = Core.MaxRange or 1200
 			local now = os.clock()
 
-			-- Camera movement ONLY runs when LockPlayer (Camlock) is explicitly enabled
 			if Core.LockPlayer then
 				if not Core.LockedTargetPlayer or not isAlive(Core.LockedTargetPlayer.Character) then
 					local myPos = lpHRP.Position
@@ -1522,30 +1629,129 @@ end)()
 -- FOV, TRACERS & ESP MODULES
 -- ============================================================
 local FOVModule = (function()
-	local Mod = { Enabled = false, Radius = 100, Mode = "Center" }
-	local gui, ring, conn = nil, nil, nil
-	local function cleanup() if conn then pcall(function() conn:Disconnect() end); conn = nil end; if ring then ring.Visible = false end end
+	local Mod = { Enabled = false, Radius = 120, Mode = "Center", Thickness = 2, Color = Color3.fromRGB(255, 255, 255), Rainbow = true }
+	local gui, ring, stroke, gradient, conn = nil, nil, nil, nil, nil
+	local drawingCircle = nil
+	local hasDrawing = (typeof(Drawing) == "table" or typeof(Drawing) == "userdata") and (typeof(Drawing.new) == "function")
+
+	local function isAimModeFov()
+		return tostring(AimbotCore.AimMode or "360"):upper() == "FOV"
+	end
+
+	local function makeRainbowSequence()
+		local kps = {}
+		for i = 0, 6 do
+			kps[#kps + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6, 0.85, 1))
+		end
+		return ColorSequence.new(kps)
+	end
+
+	local function makeSolidSequence(col)
+		return ColorSequence.new({ ColorSequenceKeypoint.new(0, col), ColorSequenceKeypoint.new(1, col) })
+	end
+
+	local function cleanup()
+		if conn then pcall(function() conn:Disconnect() end); conn = nil end
+		if ring then ring.Visible = false end
+		if drawingCircle then pcall(function() drawingCircle.Visible = false end) end
+	end
+
+	local function ensureGui()
+		if gui and gui.Parent and ring and ring.Parent then return end
+		gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_FOV"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
+		pcall(function() gui.Parent = getGuiParent() end)
+		ring = Instance.new("Frame", gui); ring.AnchorPoint = Vector2.new(0.5, 0.5); ring.BackgroundTransparency = 1; ring.Active = false
+		Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+		stroke = Instance.new("UIStroke", ring); stroke.Thickness = Mod.Thickness; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		gradient = Instance.new("UIGradient", stroke)
+		gradient.Color = (Mod.Rainbow or State.Rainbow) and makeRainbowSequence() or makeSolidSequence(State.Accent)
+	end
+
+	local function updateDrawing(posX, posY, col)
+		if not hasDrawing then return end
+		if not drawingCircle then
+			pcall(function()
+				drawingCircle = Drawing.new("Circle")
+				drawingCircle.Filled = false
+				drawingCircle.Transparency = 1
+			end)
+		end
+		if drawingCircle then
+			pcall(function()
+				drawingCircle.Visible = Mod.Enabled and State.Running and isAimModeFov()
+				drawingCircle.Radius = Mod.Radius
+				drawingCircle.Thickness = Mod.Thickness
+				drawingCircle.Position = Vector2.new(posX, posY)
+				drawingCircle.Color = col
+			end)
+		end
+	end
+
 	function Mod.enable()
 		if not State.Running then return end
-		Mod.Enabled = true; AimbotCore.FOV.Visible = true; AimbotCore.startLoop(); cleanup()
-		if not gui then
-			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_FOV"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
-			pcall(function() gui.Parent = getGuiParent() end)
-			ring = Instance.new("Frame", gui); ring.AnchorPoint = Vector2.new(0.5, 0.5); ring.BackgroundTransparency = 1
-			Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
-			local st = Instance.new("UIStroke", ring); st.Thickness = 2; RegisterThemeStroke(st)
-		end
-		gui.Enabled = true; ring.Visible = true
+		Mod.Enabled = true; AimbotCore.FOV.Visible = true; AimbotCore.startLoop(); cleanup(); ensureGui()
+		if gui then gui.Enabled = true end
 		conn = RunService.RenderStepped:Connect(function()
-			if not Mod.Enabled or not State.Running or not ring then return end
+			if not Mod.Enabled or not State.Running then cleanup(); return end
+			if not isAimModeFov() then
+				if ring then ring.Visible = false end
+				if drawingCircle then pcall(function() drawingCircle.Visible = false end) end
+				return
+			end
+			local activeColor = (Mod.Rainbow or State.Rainbow) and Color3.fromHSV((os.clock() * 0.25) % 1, 0.85, 1) or State.Accent
+			if gradient then
+				if Mod.Rainbow or State.Rainbow then
+					gradient.Color = makeRainbowSequence()
+					gradient.Rotation = (os.clock() * 90) % 360
+				else
+					gradient.Color = makeSolidSequence(activeColor)
+					gradient.Rotation = 0
+				end
+			end
+			if stroke then stroke.Color = activeColor; stroke.Thickness = Mod.Thickness end
 			local vp = (Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
 			local pos = (Mod.Mode == "Mouse" and not UserInputService.TouchEnabled) and UserInputService:GetMouseLocation() or Vector2.new(vp.X / 2, vp.Y / 2)
-			ring.Size = UDim2.fromOffset(Mod.Radius * 2, Mod.Radius * 2); ring.Position = UDim2.fromOffset(pos.X, pos.Y)
+			if ring then
+				ring.Size = UDim2.fromOffset(Mod.Radius * 2, Mod.Radius * 2)
+				ring.Position = UDim2.fromOffset(pos.X, pos.Y)
+				ring.Visible = true
+			end
+			updateDrawing(pos.X, pos.Y, activeColor)
 		end)
 	end
-	function Mod.disable() Mod.Enabled = false; AimbotCore.FOV.Visible = false; cleanup(); if gui then gui.Enabled = false end; AimbotCore.stopLoop() end
-	function Mod.setRadius(r) Mod.Radius = math.clamp(tonumber(r) or 100, 20, 600); AimbotCore.FOV.Radius = Mod.Radius end
-	function Mod.setMode(m) Mod.Mode = tostring(m or "Center"); AimbotCore.FOV.Mode = Mod.Mode end
+
+	function Mod.disable()
+		Mod.Enabled = false; AimbotCore.FOV.Visible = false; cleanup()
+		if gui then gui.Enabled = false end
+		AimbotCore.stopLoop()
+	end
+
+	function Mod.setRadius(r)
+		Mod.Radius = math.clamp(tonumber(r) or 120, 10, 1200)
+		AimbotCore.setFOVRadius(Mod.Radius)
+		if ring then ring.Size = UDim2.fromOffset(Mod.Radius * 2, Mod.Radius * 2) end
+	end
+
+	function Mod.setMode(m)
+		if m == "Center" or m == "Mouse" then
+			Mod.Mode = m
+			AimbotCore.setFOVMode(m)
+		end
+	end
+
+	function Mod.setColor(col)
+		if typeof(col) == "string" and col:lower() == "rainbow" then
+			Mod.Rainbow = true
+		elseif typeof(col) == "Color3" then
+			Mod.Rainbow = false; Mod.Color = col
+		end
+	end
+
+	function Mod.setThickness(t)
+		Mod.Thickness = math.clamp(tonumber(t) or 2, 1, 10)
+		if stroke then stroke.Thickness = Mod.Thickness end
+	end
+
 	return Mod
 end)()
 
@@ -1634,6 +1840,14 @@ local TracersModule = (function()
 		if AimbotCore.CurrentTargetPart and AimbotCore.CurrentTargetPart.Parent and isAlive(AimbotCore.CurrentTargetPart.Parent) then return AimbotCore.CurrentTargetPart end
 		if _G.currentSilentAimTarget and _G.currentSilentAimTarget.Parent and isAlive(_G.currentSilentAimTarget.Parent) then return _G.currentSilentAimTarget end
 		if _G.DarlingSilentAimTarget and _G.DarlingSilentAimTarget.Parent and isAlive(_G.DarlingSilentAimTarget.Parent) then return _G.DarlingSilentAimTarget end
+		local abTarget = _G.DarlingAutoBountyTarget or _G.DarlingTarget
+		if abTarget then
+			local char = abTarget.Character or (abTarget:IsA("Model") and abTarget)
+			if isAlive(char) then
+				local p = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head") or char:FindFirstChild("Torso")
+				if p then return p end
+			end
+		end
 		return nil
 	end
 
@@ -1660,7 +1874,7 @@ local TracersModule = (function()
 			local targetPart = resolveTargetPart()
 			if not targetPart or not lpHRP then hideVisuals(); return end
 
-			local activeColor = (Mod.Rainbow or State.Rainbow) and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or State.Accent
+			local activeColor = (Mod.Rainbow or State.Rainbow) and Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1) or (Mod.Color or State.Accent)
 			local want3D = (Mod.Type == "3D Beam" or Mod.Type == "Both")
 			local want2D = (Mod.Type == "2D Line" or Mod.Type == "Both")
 
@@ -1725,6 +1939,14 @@ local TracersModule = (function()
 	end
 	function Mod.setType(t) if t == "3D Beam" or t == "2D Line" or t == "Both" then Mod.Type = t end end
 	function Mod.setOrigin(o) if o == "Player" or o == "Center" or o == "Bottom" or o == "Mouse" then Mod.Origin = o end end
+	function Mod.setColor(c)
+		if typeof(c) == "string" and c:lower() == "rainbow" then
+			Mod.Rainbow = true
+		elseif typeof(c) == "Color3" then
+			Mod.Rainbow = false; Mod.Color = c
+		end
+	end
+	function Mod.setRainbow(s) Mod.Rainbow = (s == true) end
 	function Mod.setThickness(t)
 		local th = tonumber(t) or 2; Mod.Thickness = th
 		pcall(function()
@@ -2102,7 +2324,7 @@ local function CreateSlider(parent, key, text, minV, maxV, defV, cb)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then sliding = false end
 	end))
 	trackConn(UserInputService.InputChanged:Connect(function(inp)
-		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
+		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
 			setFromX(inp.Position.X)
 		end
 	end))
@@ -2180,7 +2402,7 @@ do
 	CreateDropdown(tracerSec, "TracerType", "Tracer Type", { "Both", "3D Beam", "2D Line" }, "Both", function(v) TracersModule.setType(v) end)
 	CreateDropdown(tracerSec, "TracerOrig", "2D Origin", { "Player", "Center", "Bottom", "Mouse" }, "Player", function(v) TracersModule.setOrigin(v) end)
 	CreateSlider(tracerSec, "TracerThick", "Thickness", 1, 8, 2, function(v) TracersModule.setThickness(v) end)
-	CreateToggle(tracerSec, "TracerRain", "Rainbow Tracer", false, function(v) TracersModule.Rainbow = v end)
+	CreateToggle(tracerSec, "TracerRain", "Rainbow Tracer", false, function(v) TracersModule.setRainbow(v) end)
 
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
