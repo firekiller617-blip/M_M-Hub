@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.8.3 | Mobile Aimbot + Clean Remote Hook + Guaranteed Mobile UI ]]
+--[[ ETHEREAL HUB v5.8.4 | Mobile-Safe Aimbot + Move-Safe Hook + Guaranteed Mobile UI ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -20,7 +20,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.8.3"
+local APP_VERSION = "v5.8.4"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -161,7 +161,7 @@ local function ConnectButton(button, callback)
 			end
 		end)
 		button.InputEnded:Connect(function(inp)
-			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1) and downPos then
+			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType.MouseButton1) and downPos then
 				local dist = (inp.Position - downPos).Magnitude
 				downPos = nil
 				if dist < 28 then fire() end
@@ -886,7 +886,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (V5.8.3: MOBILE-SAFE AIM + MOUSE + RAYCAST REDIRECT)
+-- AIMBOT CORE (V5.8.4: SAFE MOUSE HOOK + MOVE-SAFE)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -1308,17 +1308,6 @@ local AimbotCore = (function()
 		return isValidVec3(pos) and pos or target.Position
 	end
 
-	local function applyGodhumanZLungeAim(char, targetPos)
-		if not isGodhumanZActive() or not char or not isValidVec3(targetPos) then return end
-		local hrp = getHRP(char)
-		if not hrp then return end
-		local flatTarget = Vector3.new(targetPos.X, hrp.Position.Y, targetPos.Z)
-		local diff = flatTarget - hrp.Position
-		if diff.Magnitude > 0.35 and isValidVec3(flatTarget) then
-			pcall(function() hrp.CFrame = CFrame.lookAt(hrp.Position, flatTarget) end)
-		end
-	end
-
 	local function getActiveTarget()
 		if not State.Running or not hasAnyAimActive() then return nil end
 		local activeKey = Core.CurrentSkillKey
@@ -1337,63 +1326,32 @@ local AimbotCore = (function()
 		Core.IsHooked = true
 
 		local mouse = Mouse or (lp and lp:GetMouse())
-		if type(hookmetamethod) == "function" and type(newcclosure) == "function" then
+		if mouse and type(hookmetamethod) == "function" and type(newcclosure) == "function" then
 			pcall(function()
 				local oldIndex
 				oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-					if not State.Running or (checkcaller and checkcaller()) then
+					if not State.Running or (checkcaller and checkcaller()) or self ~= mouse then
 						return oldIndex(self, key)
 					end
-					if mouse and self == mouse then
-						if key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction" then
-							local target = getActiveTarget()
-							local tp = target and getRedirectPoint(target)
-							if tp and isValidVec3(tp) then
-								local cam = camera or Workspace.CurrentCamera
-								local cp = cam and cam.CFrame.Position or Vector3.zero
-								if key == "Hit" then return CFrame.new(tp) end
-								if key == "Target" then return target end
-								local diff = tp - cp
-								if diff.Magnitude > 0.01 then
-									if key == "UnitRay" then return Ray.new(cp, diff.Unit) end
-									if key == "Origin" then return CFrame.new(cp, tp) end
-									if key == "Direction" then return diff.Unit end
-								end
+					if key ~= "Hit" and key ~= "UnitRay" then
+						return oldIndex(self, key)
+					end
+					local target = getActiveTarget()
+					local tp = target and getRedirectPoint(target)
+					if tp and isValidVec3(tp) then
+						if key == "Hit" then
+							return CFrame.new(tp)
+						end
+						if key == "UnitRay" then
+							local cam = camera or Workspace.CurrentCamera
+							local cp = cam and cam.CFrame.Position or Vector3.zero
+							local diff = tp - cp
+							if diff.Magnitude > 0.01 then
+								return Ray.new(cp, diff.Unit)
 							end
 						end
 					end
 					return oldIndex(self, key)
-				end))
-
-				local oldNamecall
-				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-					if not State.Running or (checkcaller and checkcaller()) then
-						return oldNamecall(self, ...)
-					end
-					local method = (type(getnamecallmethod) == "function" and getnamecallmethod()) or ""
-					local target = getActiveTarget()
-					local tp = target and getRedirectPoint(target)
-					if tp and isValidVec3(tp) then
-						if method == "Raycast" and self == Workspace then
-							local args = { ... }
-							if typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
-								local dist = math.max((tp - args[1]).Magnitude + 10, args[2].Magnitude)
-								args[2] = (tp - args[1]).Unit * dist
-								return oldNamecall(self, unpack(args))
-							end
-						elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
-							local args = { ... }
-							if typeof(args[1]) == "Ray" then
-								local origin = args[1].Origin
-								local diff = tp - origin
-								if diff.Magnitude > 0.01 then
-									args[1] = Ray.new(origin, diff.Unit * math.max(diff.Magnitude + 10, args[1].Direction.Magnitude))
-									return oldNamecall(self, unpack(args))
-								end
-							end
-						end
-					end
-					return oldNamecall(self, ...)
 				end))
 			end)
 		end
@@ -1451,8 +1409,6 @@ local AimbotCore = (function()
 						_G.DarlingSilentAimTarget = tPart
 						_G.currentSilentAimTarget = tPart
 
-						applyGodhumanZLungeAim(char, Core.CurrentTargetPosition or tPart.Position)
-
 						if Workspace.CurrentCamera then
 							local cam = Workspace.CurrentCamera
 							local camPos = cam.CFrame.Position
@@ -1472,7 +1428,6 @@ local AimbotCore = (function()
 				if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) and (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
 					Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
 					Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
-					applyGodhumanZLungeAim(char, Core.CurrentTargetPosition or Core.CurrentTargetPart.Position)
 					return
 				end
 			end
@@ -1494,10 +1449,6 @@ local AimbotCore = (function()
 			Core.CurrentTargetCharacter = targetChar
 			_G.DarlingSilentAimTarget = targetPart
 			_G.currentSilentAimTarget = targetPart
-
-			if targetPart then
-				applyGodhumanZLungeAim(char, predictedPos or targetPart.Position)
-			end
 		end)
 	end
 
@@ -1846,7 +1797,7 @@ local WidgetsModule = (function()
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		local dragging, dragStart, startPos, moved = false, nil, nil, false
 		b.InputBegan:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and not Mod.Locked then dragging = true; moved = false; dragStart = inp.Position; startPos = f.Position end end)
-		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
+		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
 		b.InputEnded:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and dragging then dragging = false; if not moved and onTap then pcall(onTap, b) end end end)
 		guis[name] = g; return g, b
 	end
