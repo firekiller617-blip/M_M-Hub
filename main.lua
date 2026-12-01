@@ -161,7 +161,7 @@ local function ConnectButton(button, callback)
 			end
 		end)
 		button.InputEnded:Connect(function(inp)
-			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType.MouseButton1) and downPos then
+			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1) and downPos then
 				local dist = (inp.Position - downPos).Magnitude
 				downPos = nil
 				if dist < 28 then fire() end
@@ -963,17 +963,15 @@ local AimbotCore = (function()
 
 	function Core.getToolCategory(tool)
 		if not tool or not tool:IsA("Tool") then return "Melee" end
-		local tipCat = nil
-		pcall(function()
-			local tip = string.lower(tool.ToolTip or "")
-			if string.find(tip, "melee", 1, true) or string.find(tip, "fighting", 1, true) then tipCat = "Melee"
-			elseif string.find(tip, "sword", 1, true) then tipCat = "Sword"
-			elseif string.find(tip, "fruit", 1, true) then tipCat = "Fruit"
-			elseif string.find(tip, "gun", 1, true) or string.find(tip, "bow", 1, true) or string.find(tip, "rifle", 1, true) then tipCat = "Gun" end
-		end)
-		if tipCat then return tipCat end
-
 		local name = string.lower(tool.Name)
+		local tip = ""
+		pcall(function() tip = string.lower(tool.ToolTip or "") end)
+
+		if string.find(tip, "melee", 1, true) or string.find(tip, "fighting", 1, true) then return "Melee" end
+		if string.find(tip, "fruit", 1, true) or string.find(tip, "blox fruit", 1, true) then return "Fruit" end
+		if string.find(tip, "gun", 1, true) or string.find(tip, "rifle", 1, true) or string.find(tip, "bow", 1, true) then return "Gun" end
+		if string.find(tip, "sword", 1, true) then return "Sword" end
+
 		local gunNames = {
 			"guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow",
 			"revolver", "pistol", "musket", "flintlock", "bazooka", "dragonstorm", "venombow", "acidum"
@@ -990,7 +988,7 @@ local AimbotCore = (function()
 			if string.find(name, m, 1, true) then return "Melee" end
 		end
 
-		if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit", 1, true) or string.find(name, "-", 1, true) then
+		if string.find(name, "fruit", 1, true) or string.find(name, "-", 1, true) then
 			return "Fruit"
 		end
 
@@ -1311,7 +1309,7 @@ local AimbotCore = (function()
 		local tPart = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
 		if tPart and tPart.Parent and isValidVec3(tPart.Position) and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
 			Core.CurrentTargetRawPosition = tPart.Position
-			if isBuddySword() or isSwordLikeTool() or (isGodhuman() and key == "Z") then
+			if isBuddySword() or isSwordLikeTool() or (isGodhuman() and key == "Z") or Core.PredictionEnabled == false then
 				Core.CurrentTargetPosition = tPart.Position
 			end
 		end
@@ -1331,9 +1329,28 @@ local AimbotCore = (function()
 
 	local function getRedirectPoint(target)
 		if not target or not target.Parent or not isValidVec3(target.Position) then return nil end
-		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then return target.Position end
-		local pos = Core.CurrentTargetPosition or target.Position
-		return isValidVec3(pos) and pos or target.Position
+		if Core.PredictionEnabled == false or isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then
+			return target.Position
+		end
+		local pos = Core.CurrentTargetPosition
+		if isValidVec3(pos) and (pos - target.Position).Magnitude <= 35 then
+			return pos
+		end
+		return target.Position
+	end
+
+	local function redirectArg(val, targetPos)
+		if typeof(val) == "Vector3" then
+			return targetPos
+		elseif typeof(val) == "CFrame" then
+			return CFrame.new(targetPos) * (val - val.Position)
+		elseif typeof(val) == "table" then
+			for k, v in pairs(val) do
+				val[k] = redirectArg(v, targetPos)
+			end
+			return val
+		end
+		return val
 	end
 
 	local function getActiveTarget()
@@ -1437,14 +1454,13 @@ local AimbotCore = (function()
 						return oldNamecall(self, ...)
 					end
 					local args = { ... }
-					if args[1] == "TAP" then
-						return oldNamecall(self, ...)
-					end
 					local skillKey = getSkillKeyFromArgs(args)
 					if skillKey then
 						Core.setCurrentSkillKey(skillKey)
+					elseif args[1] == "TAP" then
+						Core.setCurrentSkillKey("TAP")
 					end
-					local activeKey = skillKey or Core.CurrentSkillKey
+					local activeKey = skillKey or (args[1] == "TAP" and "TAP") or Core.CurrentSkillKey
 					if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 						return oldNamecall(self, ...)
 					end
@@ -1456,12 +1472,7 @@ local AimbotCore = (function()
 							or sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_"
 						if isRemote then
 							for i, v in ipairs(args) do
-								if typeof(v) == "Vector3" then
-									args[i] = targetPos
-								end
-							end
-							if method == "InvokeServer" and type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
-								args[2] = targetPos
+								args[i] = redirectArg(v, targetPos)
 							end
 						end
 					end
@@ -2324,7 +2335,7 @@ local function CreateSlider(parent, key, text, minV, maxV, defV, cb)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then sliding = false end
 	end))
 	trackConn(UserInputService.InputChanged:Connect(function(inp)
-		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
 			setFromX(inp.Position.X)
 		end
 	end))
