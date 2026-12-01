@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.8.6 | Off-Screen Silent Aim + Separate Camlock + Move-Safe Hook ]]
+--[[ ETHEREAL HUB v5.8.6 | Off-Screen Silent Aim + Separate Camlock + Idle-Safe Hook ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -80,7 +80,7 @@ local function unstickCharacter(char)
 	end)
 end
 
--- Cleanup old instances
+-- Cleanup old instances (without mutating active character physics on load)
 pcall(function()
 	local targets = { parentGui, lp and lp:FindFirstChildOfClass("PlayerGui"), CoreGui }
 	for _, target in ipairs(targets) do
@@ -98,7 +98,6 @@ pcall(function()
 	if Workspace:FindFirstChild("DarlingVisuals") then
 		pcall(function() Workspace.DarlingVisuals:Destroy() end)
 	end
-	unstickCharacter()
 end)
 
 local State = {
@@ -161,7 +160,7 @@ local function ConnectButton(button, callback)
 			end
 		end)
 		button.InputEnded:Connect(function(inp)
-			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1) and downPos then
+			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType.MouseButton1) and downPos then
 				local dist = (inp.Position - downPos).Magnitude
 				downPos = nil
 				if dist < 28 then fire() end
@@ -1357,22 +1356,59 @@ local AimbotCore = (function()
 
 	local function getActiveTarget()
 		if not State.Running then return nil end
-		local hasAim = hasAnyAimActive() or _G.G_SilentAimM1R or _G.G_SilentAimSkill
-		if not hasAim then return nil end
+		if not hasAnyAimActive() then return nil end
 
 		local activeKey = Core.CurrentSkillKey
 		if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 			return nil
 		end
 
-		local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+		local target = Core.CurrentTargetPart
 		if target and target.Parent and isAlive(target.Parent) then
 			return target
 		end
 		return nil
 	end
 
+	local mouseModHooked = false
+	local function hookMouseModuleOnce()
+		if mouseModHooked or not State.Running then return end
+		local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
+		if not mouseModInstance then return end
+		mouseModHooked = true
+		pcall(function()
+			local ok, mouseMod = pcall(require, mouseModInstance)
+			if ok and typeof(mouseMod) == "table" then
+				local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
+				local mmt = getrawmetatable(mouseMod) or {}
+				pcall(setreadonly, mmt, false)
+				rawset(mouseMod, "Hit", nil)
+				rawset(mouseMod, "Target", nil)
+				mmt.__index = function(self, key)
+					local target = getActiveTarget()
+					local tp = target and getRedirectPoint(target)
+					if tp and isValidVec3(tp) then
+						if key == "Hit" then return CFrame.new(tp) end
+						if key == "Target" then return target end
+					end
+					return realStore[key] or rawget(self, key)
+				end
+				mmt.__newindex = function(self, key, value)
+					if key == "Hit" or key == "Target" then
+						realStore[key] = value
+					else
+						rawset(self, key, value)
+					end
+				end
+				setmetatable(mouseMod, mmt)
+				pcall(setreadonly, mmt, true)
+			end
+		end)
+	end
+
 	function Core.installHooks()
+		if not hasAnyAimActive() then return end
+		hookMouseModuleOnce()
 		if Core.IsHooked then return end
 		Core.IsHooked = true
 
@@ -1381,7 +1417,7 @@ local AimbotCore = (function()
 			pcall(function()
 				local oldIndex
 				oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-					if not State.Running or (checkcaller and checkcaller()) or self ~= mouse then
+					if not State.Running or not hasAnyAimActive() or (checkcaller and checkcaller()) or self ~= mouse then
 						return oldIndex(self, key)
 					end
 					if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
@@ -1411,53 +1447,21 @@ local AimbotCore = (function()
 			end)
 		end
 
-		local function hookMouseModule()
-			if not State.Running then return end
-			local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
-			if not mouseModInstance then
-				pcall(function() mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2) end)
-			end
-			if mouseModInstance then
-				local ok, mouseMod = pcall(require, mouseModInstance)
-				if ok and typeof(mouseMod) == "table" then
-					local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
-					local mmt = getrawmetatable(mouseMod) or {}
-					pcall(setreadonly, mmt, false)
-					rawset(mouseMod, "Hit", nil)
-					rawset(mouseMod, "Target", nil)
-					mmt.__index = function(self, key)
-						local target = getActiveTarget()
-						local tp = target and getRedirectPoint(target)
-						if tp and isValidVec3(tp) then
-							if key == "Hit" then return CFrame.new(tp) end
-							if key == "Target" then return target end
-						end
-						return realStore[key] or rawget(self, key)
-					end
-					mmt.__newindex = function(self, key, value)
-						if key == "Hit" or key == "Target" then
-							realStore[key] = value
-						else
-							rawset(self, key, value)
-						end
-					end
-					setmetatable(mouseMod, mmt)
-					pcall(setreadonly, mmt, true)
-				end
-			end
-		end
-		hookMouseModule()
-		task.delay(1, hookMouseModule)
-
 		if type(hookmetamethod) == "function" and type(newcclosure) == "function" and type(getnamecallmethod) == "function" then
 			pcall(function()
 				local oldNamecall
 				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 					local method = getnamecallmethod()
-					if not State.Running or (checkcaller and checkcaller()) or (method ~= "FireServer" and method ~= "InvokeServer") then
+					if not State.Running or not hasAnyAimActive() or (checkcaller and checkcaller()) or (method ~= "FireServer" and method ~= "InvokeServer") then
 						return oldNamecall(self, ...)
 					end
 					if typeof(self) ~= "Instance" or (not self:IsA("RemoteEvent") and not self:IsA("RemoteFunction")) then
+						return oldNamecall(self, ...)
+					end
+
+					local target = getActiveTarget()
+					local targetPos = target and getRedirectPoint(target)
+					if not targetPos or not isValidVec3(targetPos) then
 						return oldNamecall(self, ...)
 					end
 
@@ -1474,12 +1478,8 @@ local AimbotCore = (function()
 						return oldNamecall(self, ...)
 					end
 
-					local target = getActiveTarget()
-					local targetPos = target and getRedirectPoint(target)
-					if targetPos and isValidVec3(targetPos) then
-						for i, v in ipairs(args) do
-							args[i] = redirectArg(v, targetPos)
-						end
+					for i, v in ipairs(args) do
+						args[i] = redirectArg(v, targetPos)
 					end
 
 					return oldNamecall(self, unpack(args))
@@ -1584,7 +1584,7 @@ local AimbotCore = (function()
 	end
 
 	function Core.startLoop()
-		if not State.Running then return end
+		if not State.Running or not hasAnyAimActive() then return end
 		Core.installHooks()
 		if Core.RenderConnection then return end
 		lastTargetScanTick = 0
@@ -1630,12 +1630,11 @@ local AimbotCore = (function()
 	end
 
 	trackConn(UserInputService.InputBegan:Connect(function(input, processed)
-		if processed or not State.Running then return end
+		if processed or not State.Running or not hasAnyAimActive() then return end
 		local keyMap = { [Enum.KeyCode.Z] = "Z", [Enum.KeyCode.X] = "X", [Enum.KeyCode.C] = "C", [Enum.KeyCode.V] = "V", [Enum.KeyCode.F] = "F" }
 		if input and input.KeyCode and keyMap[input.KeyCode] then Core.setCurrentSkillKey(keyMap[input.KeyCode]) end
 	end))
 
-	pcall(function() Core.installHooks() end)
 	_G.DarlingCombatCore = Core
 	if getgenv then pcall(function() getgenv().DarlingCombatCore = Core end) end
 
@@ -2617,7 +2616,6 @@ pcall(function() SelectTab("Home") end)
 pcall(maximizeUI)
 task.delay(0.2, function()
 	if not State.Running then return end
-	unstickCharacter()
 	pcall(function() SelectTab("Home") end)
 	pcall(maximizeUI)
 	if State.Running then Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.", 2, true) end
