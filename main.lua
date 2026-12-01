@@ -1328,15 +1328,17 @@ local AimbotCore = (function()
 	end
 
 	local function getRedirectPoint(target)
-		if not target or not target.Parent or not isValidVec3(target.Position) then return nil end
+		if not target or not target.Parent then return nil end
+		local ok, pos = pcall(function() return target.Position end)
+		if not ok or not isValidVec3(pos) then return nil end
 		if Core.PredictionEnabled == false or isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then
-			return target.Position
-		end
-		local pos = Core.CurrentTargetPosition
-		if isValidVec3(pos) and (pos - target.Position).Magnitude <= 35 then
 			return pos
 		end
-		return target.Position
+		local pred = Core.CurrentTargetPosition
+		if isValidVec3(pred) and (pred - pos).Magnitude <= 35 then
+			return pred
+		end
+		return pos
 	end
 
 	local function redirectArg(val, targetPos)
@@ -1354,13 +1356,15 @@ local AimbotCore = (function()
 	end
 
 	local function getActiveTarget()
-		if not State.Running or (not hasAnyAimActive() and not _G.G_SilentAimM1R and not _G.G_SilentAimSkill) then
-			return nil
-		end
+		if not State.Running then return nil end
+		local hasAim = hasAnyAimActive() or _G.G_SilentAimM1R or _G.G_SilentAimSkill
+		if not hasAim then return nil end
+
 		local activeKey = Core.CurrentSkillKey
 		if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 			return nil
 		end
+
 		local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
 		if target and target.Parent and isAlive(target.Parent) then
 			return target
@@ -1450,9 +1454,13 @@ local AimbotCore = (function()
 				local oldNamecall
 				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 					local method = getnamecallmethod()
-					if not State.Running or (method ~= "FireServer" and method ~= "InvokeServer") then
+					if not State.Running or (checkcaller and checkcaller()) or (method ~= "FireServer" and method ~= "InvokeServer") then
 						return oldNamecall(self, ...)
 					end
+					if typeof(self) ~= "Instance" or (not self:IsA("RemoteEvent") and not self:IsA("RemoteFunction")) then
+						return oldNamecall(self, ...)
+					end
+
 					local args = { ... }
 					local skillKey = getSkillKeyFromArgs(args)
 					if skillKey then
@@ -1460,22 +1468,20 @@ local AimbotCore = (function()
 					elseif args[1] == "TAP" then
 						Core.setCurrentSkillKey("TAP")
 					end
+
 					local activeKey = skillKey or (args[1] == "TAP" and "TAP") or Core.CurrentSkillKey
 					if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
 						return oldNamecall(self, ...)
 					end
+
 					local target = getActiveTarget()
 					local targetPos = target and getRedirectPoint(target)
 					if targetPos and isValidVec3(targetPos) then
-						local sName = tostring(self)
-						local isRemote = (typeof(self) == "Instance" and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")))
-							or sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_"
-						if isRemote then
-							for i, v in ipairs(args) do
-								args[i] = redirectArg(v, targetPos)
-							end
+						for i, v in ipairs(args) do
+							args[i] = redirectArg(v, targetPos)
 						end
 					end
+
 					return oldNamecall(self, unpack(args))
 				end))
 			end)
@@ -2335,7 +2341,7 @@ local function CreateSlider(parent, key, text, minV, maxV, defV, cb)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then sliding = false end
 	end))
 	trackConn(UserInputService.InputChanged:Connect(function(inp)
-		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
+		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
 			setFromX(inp.Position.X)
 		end
 	end))
