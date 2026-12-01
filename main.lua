@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Fixed Moves, M1 Hit Registration, Silent Aim & Buddy Sword X ]]
+--[[ ETHEREAL HUB | Unstuck Movement + Silent Aim + Camlock + Buddy Sword X ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.5"
+local APP_VERSION = "v4.9.6"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -31,7 +31,40 @@ pcall(function() if gethui then parentGui = gethui() end end)
 if not parentGui then pcall(function() parentGui = CoreGui end) end
 if not parentGui and lp then pcall(function() parentGui = lp:WaitForChild("PlayerGui", 5) end) end
 
--- Clean up previous instances safely and restore normal character/combat state
+local function unstickCharacter(char)
+	char = char or (lp and lp.Character)
+	if not char then return end
+	pcall(function()
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			for _, child in ipairs(hrp:GetChildren()) do
+				if child:IsA("BodyMover") or child:IsA("LinearVelocity") or child:IsA("AlignPosition") or child:IsA("AlignOrientation") then
+					child:Destroy()
+				end
+			end
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.Anchored = false
+			end
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.PlatformStand = false
+			hum.Sit = false
+			hum.AutoRotate = true
+			if hum.WalkSpeed <= 0 then hum.WalkSpeed = 16 end
+			hum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+	end)
+end
+
+-- Clean up previous instances safely and unstick character immediately
 pcall(function()
 	local target = parentGui or (lp and lp:FindFirstChild("PlayerGui"))
 	if target then
@@ -41,14 +74,7 @@ pcall(function()
 			end
 		end
 	end
-	if lp and lp.Character then
-		local hum = lp.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
-			hum.PlatformStand = false
-			hum.AutoRotate = true
-			if hum.WalkSpeed <= 0 then hum.WalkSpeed = 16 end
-		end
-	end
+	unstickCharacter()
 end)
 
 local State = {
@@ -207,7 +233,7 @@ local function ResetTheme()
 end
 
 -- ============================================================
--- MOVEMENT ENGINE MODULE
+-- MOVEMENT ENGINE MODULE (NON-LOCKING, SAFE CLEANUP)
 -- ============================================================
 local MovementEngine = (function()
 	local Engine = {
@@ -235,7 +261,7 @@ local MovementEngine = (function()
 			Engine.SteppedConn = RunService.Stepped:Connect(function()
 				if not State.Running then return end
 				local char, hum, hrp = getChar()
-				if not char or not hum or not hrp or hum.Health <= 0 then return end
+				if not char or not hum or not hrp or hum.Health <= 0 or hum.PlatformStand then return end
 				if Engine.WalkSpeedEnabled and hum.MoveDirection.Magnitude > 0 then
 					local spd = Engine.WalkSpeedValue or 150
 					hum.WalkSpeed = spd
@@ -290,6 +316,7 @@ local MovementEngine = (function()
 		local char, hum, hrp = getChar()
 		if not char or not hum or not hrp or hum.Health <= 0 then return end
 		pcall(function()
+			hum.PlatformStand = false
 			hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
 			hum:ChangeState(Enum.HumanoidStateType.Jumping)
 			hum.Jump = true
@@ -319,7 +346,22 @@ local MovementEngine = (function()
 		end
 	end
 
-	function Engine.SetNoclip(enabled) Engine.NoclipEnabled = (enabled == true); syncStepped() end
+	function Engine.SetNoclip(enabled)
+		Engine.NoclipEnabled = (enabled == true)
+		if not Engine.NoclipEnabled then
+			pcall(function()
+				local char = lp and lp.Character
+				if char then
+					for _, part in ipairs(char:GetDescendants()) do
+						if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+							part.CanCollide = true
+						end
+					end
+				end
+			end)
+		end
+		syncStepped()
+	end
 
 	local function getWaterPlatform()
 		if Engine.WaterPlatform and Engine.WaterPlatform.Parent then return Engine.WaterPlatform end
@@ -421,21 +463,21 @@ local MovementEngine = (function()
 			for k in pairs(Engine.FlyKeys) do Engine.FlyKeys[k] = false end
 			if Engine.FlyBodyVelocity then pcall(function() Engine.FlyBodyVelocity:Destroy() end); Engine.FlyBodyVelocity = nil end
 			if Engine.FlyBodyGyro then pcall(function() Engine.FlyBodyGyro:Destroy() end); Engine.FlyBodyGyro = nil end
-			local _, hum = getChar()
-			if hum then hum.PlatformStand = false; hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true); hum:ChangeState(Enum.HumanoidStateType.Running) end
+			unstickCharacter()
 		end
 	end
 
 	function Engine.SetFlySpeed(speed) Engine.FlySpeed = tonumber(speed) or 70 end
 	function Engine.ResetAll()
 		Engine.SetWalkSpeed(false, 150); Engine.SetDashLength(false, 30); Engine.SetSuperJump(false, 216); Engine.SetInfiniteJump(false); Engine.SetNoclip(false); Engine.SetWalkOnWater(false); Engine.SetAntiLava(false); Engine.SetFly(false, 70)
+		unstickCharacter()
 		pcall(function() local _, hum = getChar(); if hum then hum.WalkSpeed = 16; hum.JumpPower = 50 end end)
 	end
 	return Engine
 end)()
 
 -- ============================================================
--- CLIENT TWEAKS MODULE (MOBILE SAFE - NEVER STOPS ACTIVE ANIMATIONS)
+-- CLIENT TWEAKS MODULE
 -- ============================================================
 local ClientTweaks = (function()
 	local Tweaks = { FFlags1Enabled = false, NoAnimEnabled = false, NoCameraShakeEnabled = false, MuteBackgroundMusicEnabled = false, FFlagsAddedConn = nil, FFlagsThread = nil, NoAnimConn = nil, NoCameraShakeConn = nil, MusicAddedConn = nil, SavedSoundVolumes = {} }
@@ -512,10 +554,7 @@ local ClientTweaks = (function()
 			if Tweaks.FFlagsThread then pcall(task.cancel, Tweaks.FFlagsThread); Tweaks.FFlagsThread = nil end
 		end
 	end
-	function Tweaks.SetNoAnimations(state)
-		Tweaks.NoAnimEnabled = (state == true)
-		if Tweaks.NoAnimConn then pcall(function() Tweaks.NoAnimConn:Disconnect() end); Tweaks.NoAnimConn = nil end
-	end
+	function Tweaks.SetNoAnimations(state) Tweaks.NoAnimEnabled = (state == true) end
 	function Tweaks.SetNoCameraShake(state)
 		local target = (state == true)
 		if Tweaks.NoCameraShakeEnabled == target then return end
@@ -790,7 +829,6 @@ local MacroEngine = (function()
 	return Eng
 end)()
 
--- Opt-in only: never runs automatically unless explicitly toggled on by the user
 local FastAttackEngine = (function()
 	local Eng = { Enabled = false, Cooldown = 0.08, Distance = 65, ClickDelay = 0.05, _thread = nil }
 	local function burst()
@@ -1044,7 +1082,8 @@ local AimbotCore = (function()
 		return part, char
 	end
 
-	function Core.snapBuddySwordX()
+	-- Refresh target coordinates without locking character movement
+	function Core.primeBuddySwordX()
 		if not State.Running or not Core.BuddySwordXGuaranteed then return end
 		Core.BuddyXBurstUntil = os.clock() + 0.65
 		local part = Core.CurrentTargetPart
@@ -1056,15 +1095,6 @@ local AimbotCore = (function()
 			Core.CurrentTargetRawPosition = part.Position
 			Core.CurrentTargetPosition = part.Position
 			Core.CurrentTargetCharacter = part.Parent
-			pcall(function()
-				local hrp = lp and lp.Character and getHRP(lp.Character)
-				if hrp and hrp.Parent then
-					local flat = Vector3.new(part.Position.X, hrp.Position.Y, part.Position.Z)
-					if (flat - hrp.Position).Magnitude > 0.1 then
-						hrp.CFrame = CFrame.lookAt(hrp.Position, flat)
-					end
-				end
-			end)
 		end
 	end
 
@@ -1072,7 +1102,7 @@ local AimbotCore = (function()
 		Core.CurrentSkillKey = key
 		Core.LastSkillTime = os.clock()
 		if key == "X" and Core.BuddySwordXGuaranteed and isBuddySword() then
-			Core.snapBuddySwordX()
+			Core.primeBuddySwordX()
 		end
 		task.delay(1.2, function()
 			if Core.CurrentSkillKey == key and (os.clock() - Core.LastSkillTime) >= 1.1 then
@@ -1097,7 +1127,6 @@ local AimbotCore = (function()
 		return nil
 	end
 
-	-- Clean Mouse-only silent aim hook (preserves game move & M1 remotes untouched)
 	local function installHooks()
 		if Core.Hooked or _G.EtherealHub_SilentAimHooked then return end
 		if type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
@@ -1105,7 +1134,7 @@ local AimbotCore = (function()
 		local mouse = nil
 		pcall(function() mouse = lp and lp:GetMouse() end)
 
-		local ok = pcall(function()
+		local okIndex = pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
 				if State.Running and Core.SilentAimEnabled and not (checkcaller and checkcaller()) then
@@ -1131,8 +1160,10 @@ local AimbotCore = (function()
 				end
 				return oldIndex(self, key)
 			end))
+		end)
 
-			if type(getnamecallmethod) == "function" then
+		if type(getnamecallmethod) == "function" then
+			pcall(function()
 				local oldNamecall
 				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 					if State.Running and not (checkcaller and checkcaller()) then
@@ -1145,18 +1176,20 @@ local AimbotCore = (function()
 					end
 					return oldNamecall(self, ...)
 				end))
-			end
+			end)
+		end
 
+		if okIndex then
 			_G.EtherealHub_SilentAimHooked = true
 			Core.Hooked = true
-		end)
-		if not ok then Core.Hooked = false end
+		end
 	end
 
 	local function bindCharacter(char)
 		for _, c in ipairs(Core.CharConns) do pcall(function() c:Disconnect() end) end
 		table.clear(Core.CharConns)
 		if not char then return end
+		unstickCharacter(char)
 		local function onTool(child)
 			if child:IsA("Tool") then
 				Core.CurrentTool = child
@@ -1210,7 +1243,7 @@ local AimbotCore = (function()
 			Core.CurrentTargetCharacter = char
 
 			if part and Core.BuddySwordXGuaranteed and isBuddySword() and (Core.CurrentSkillKey == "X" or os.clock() <= Core.BuddyXBurstUntil) then
-				Core.snapBuddySwordX()
+				Core.CurrentTargetPosition = part.Position
 			end
 
 			if part and Core.CameraLockEnabled then
@@ -1647,6 +1680,11 @@ do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
 	CreateLabel(homeSec, "Blox Fruits Silent Aim + Camlock + Buddy Sword X")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
+	CreateButton(homeSec, "Unstick Character Now", function()
+		MovementEngine.ResetAll()
+		unstickCharacter()
+		Notify("Movement", "Character movement restored.", 2, true)
+	end)
 	CreateButton(homeSec, "Rejoin Server", function() local ts = game:GetService("TeleportService"); pcall(function() ts:Teleport(game.PlaceId, lp) end) end)
 
 	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
@@ -1666,8 +1704,8 @@ do
 	CreateToggle(aimSec, "BuddyX", "Buddy Sword X Guaranteed Hit", true, function(v)
 		AimbotCore.BuddySwordXGuaranteed = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
-	CreateButton(aimSec, "Snap Buddy Sword X Now", function()
-		AimbotCore.snapBuddySwordX()
+	CreateButton(aimSec, "Prime Buddy Sword X Target", function()
+		AimbotCore.primeBuddySwordX()
 	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
@@ -1746,6 +1784,7 @@ do
 	CreateToggle(tweakSec, "AntiLava", "Anti Lava", false, function(v) MovementEngine.SetAntiLava(v) end)
 	CreateToggle(tweakSec, "FlyEn", "Flight Mode", false, function(v) MovementEngine.SetFly(v) end)
 	CreateSlider(tweakSec, "FlySpd", "Fly Speed", 20, 250, 70, function(v) MovementEngine.SetFlySpeed(v) end)
+	CreateButton(tweakSec, "Unstick Character", function() MovementEngine.ResetAll(); unstickCharacter() end)
 	CreateToggle(tweakSec, "FFlags", "FPS Boost & FFlags", false, function(v) ClientTweaks.SetFFlags1(v) end)
 	CreateToggle(tweakSec, "NoAnim", "Disable Non-Attack Anims", false, function(v) ClientTweaks.SetNoAnimations(v) end)
 	CreateToggle(tweakSec, "NoShake", "Disable Camera Shake", false, function(v) ClientTweaks.SetNoCameraShake(v) end)
@@ -1854,6 +1893,7 @@ _G.EtherealHub = {
 
 task.delay(0.35, function()
 	if not State.Running then return end
+	unstickCharacter()
 	pcall(function() SelectTab("Home") end)
 	pcall(maximizeUI)
 	if State.Running then Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.", 2, true) end
