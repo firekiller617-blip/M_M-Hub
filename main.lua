@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.8.5 | Mobile Silent Aim + Camera Assist + Move-Safe Hook ]]
+--[[ ETHEREAL HUB v5.8.6 | Off-Screen Silent Aim + Separate Camlock + Move-Safe Hook ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -20,7 +20,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.8.5"
+local APP_VERSION = "v5.8.6"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -886,7 +886,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (V5.8.5: MOBILE SILENT AIM + CAMERA AIM ASSIST)
+-- AIMBOT CORE (OFF-SCREEN SILENT AIM + SEPARATE CAMLOCK)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -895,7 +895,7 @@ local AimbotCore = (function()
 		PlayerAimEnabled = false,
 		NPCAimEnabled = false,
 		TeamCheck = false,
-		CameraAssistEnabled = true,
+		CameraAssistEnabled = false,
 		CameraAssistStrength = 0.22,
 
 		AimMode = "360",
@@ -1139,7 +1139,7 @@ local AimbotCore = (function()
 		if not lpHRP then return nil, nil, nil end
 		camera = Workspace.CurrentCamera or camera
 		local maxRange = Core.MaxRange or 1200
-		local aimMode = UserInputService.TouchEnabled and (Core.AimMode == "180" and "360" or Core.AimMode) or (Core.AimMode or "360")
+		local aimMode = Core.AimMode or "360"
 		local fovCenter = Core.getFOVCenter()
 		local fovRadius = Core.getFOVRadius()
 		local priority = Core.TargetPriority or "Nearest"
@@ -1179,6 +1179,7 @@ local AimbotCore = (function()
 							local diff = part.Position - myPos
 							if diff.Magnitude > 0.01 and lpHRP.CFrame.LookVector:Dot(diff.Unit) >= 0 then allowed = true end
 						else
+							-- "360" mode allows off-screen targets within MaxRange
 							allowed = true
 						end
 
@@ -1214,7 +1215,7 @@ local AimbotCore = (function()
 		if not lpHRP then return nil, nil, nil end
 		camera = Workspace.CurrentCamera or camera
 		local maxRange = Core.MaxRange or 1200
-		local aimMode = UserInputService.TouchEnabled and (Core.AimMode == "180" and "360" or Core.AimMode) or (Core.AimMode or "360")
+		local aimMode = Core.AimMode or "360"
 		local fovCenter = Core.getFOVCenter()
 		local fovRadius = Core.getFOVRadius()
 		local myPos = lpHRP.Position
@@ -1251,8 +1252,11 @@ local AimbotCore = (function()
 							if diff.Magnitude > 0.01 and lpHRP.CFrame.LookVector:Dot(diff.Unit) >= 0 and worldDist < shortestDist then
 								shortestDist = worldDist; closestPart = part; targetChar = entity
 							end
-						elseif worldDist < shortestDist then
-							shortestDist = worldDist; closestPart = part; targetChar = entity
+						else
+							-- "360" mode allows off-screen targets within MaxRange
+							if worldDist < shortestDist then
+								shortestDist = worldDist; closestPart = part; targetChar = entity
+							end
 						end
 					end
 				end
@@ -1323,21 +1327,6 @@ local AimbotCore = (function()
 		return nil
 	end
 
-	local function applyCameraAimAssist(targetPos)
-		if not Core.CameraAssistEnabled or not targetPos or not isValidVec3(targetPos) then return end
-		if UserInputService:GetFocusedTextBox() then return end
-		local cam = Workspace.CurrentCamera
-		if not cam then return end
-		local camPos = cam.CFrame.Position
-		local delta = targetPos - camPos
-		if delta.Magnitude < 0.5 then return end
-		local goalCF = CFrame.lookAt(camPos, targetPos)
-		local alpha = math.clamp(tonumber(Core.CameraAssistStrength) or 0.22, 0.05, 0.85)
-		pcall(function()
-			cam.CFrame = cam.CFrame:Lerp(goalCF, alpha)
-		end)
-	end
-
 	function Core.installHooks()
 		if Core.IsHooked then return end
 		Core.IsHooked = true
@@ -1399,6 +1388,7 @@ local AimbotCore = (function()
 			local maxRange = Core.MaxRange or 1200
 			local now = os.clock()
 
+			-- Camera movement ONLY runs when LockPlayer (Camlock) is explicitly enabled
 			if Core.LockPlayer then
 				if not Core.LockedTargetPlayer or not isAlive(Core.LockedTargetPlayer.Character) then
 					local myPos = lpHRP.Position
@@ -1445,7 +1435,6 @@ local AimbotCore = (function()
 				if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) and (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
 					Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
 					Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
-					applyCameraAimAssist(Core.CurrentTargetPosition or Core.CurrentTargetPart.Position)
 					return
 				end
 			end
@@ -1467,10 +1456,6 @@ local AimbotCore = (function()
 			Core.CurrentTargetCharacter = targetChar
 			_G.DarlingSilentAimTarget = targetPart
 			_G.currentSilentAimTarget = targetPart
-
-			if targetPart then
-				applyCameraAimAssist(predictedPos or targetPart.Position)
-			end
 		end)
 	end
 
@@ -1819,7 +1804,7 @@ local WidgetsModule = (function()
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		local dragging, dragStart, startPos, moved = false, nil, nil, false
 		b.InputBegan:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and not Mod.Locked then dragging = true; moved = false; dragStart = inp.Position; startPos = f.Position end end)
-		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
+		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
 		b.InputEnded:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and dragging then dragging = false; if not moved and onTap then pcall(onTap, b) end end end)
 		guis[name] = g; return g, b
 	end
@@ -2117,7 +2102,7 @@ local function CreateSlider(parent, key, text, minV, maxV, defV, cb)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then sliding = false end
 	end))
 	trackConn(UserInputService.InputChanged:Connect(function(inp)
-		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
 			setFromX(inp.Position.X)
 		end
 	end))
@@ -2180,8 +2165,6 @@ do
 		if v or AimbotCore.PlayerAimEnabled or AimbotCore.LockPlayer then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
-	CreateToggle(aimSec, "CamAssist", "Mobile Camera Aim Assist", true, function(v) AimbotCore.CameraAssistEnabled = v end)
-	CreateSlider(aimSec, "CamStrength", "Camera Assist Pull", 0.05, 0.85, 0.22, function(v) AimbotCore.CameraAssistStrength = v end)
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
@@ -2287,7 +2270,6 @@ do
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
 				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, teamCheck = AimbotCore.TeamCheck,
-				camAssist = AimbotCore.CameraAssistEnabled, camStrength = AimbotCore.CameraAssistStrength,
 				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange,
 				pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
 				tracerType = TracersModule.Type, tracerOrig = TracersModule.Origin, tracerThick = TracersModule.Thickness, tracerRain = TracersModule.Rainbow,
@@ -2315,8 +2297,6 @@ do
 			if type(d.bgIdx) == "number" then ApplyWallpaperByIndex(d.bgIdx, true) end
 			if type(d.rain) == "boolean" then State.RainEnabled = d.rain; if Controls.RainEn then Controls.RainEn.Set(d.rain, true) end end
 			if type(d.rainCount) == "number" then State.MaxRainDrops = d.rainCount; if Controls.RainCnt then Controls.RainCnt.Set(d.rainCount, true) end end
-			if type(d.camAssist) == "boolean" then AimbotCore.CameraAssistEnabled = d.camAssist; if Controls.CamAssist then Controls.CamAssist.Set(d.camAssist, true) end end
-			if type(d.camStrength) == "number" then AimbotCore.CameraAssistStrength = d.camStrength; if Controls.CamStrength then Controls.CamStrength.Set(d.camStrength, true) end end
 			if type(d.maxRange) == "number" then AimbotCore.MaxRange = d.maxRange; if Controls.MaxRange then Controls.MaxRange.Set(d.maxRange, true) end end
 			if type(d.pred) == "boolean" then AimbotCore.PredictionEnabled = d.pred; if Controls.Prediction then Controls.Prediction.Set(d.pred, true) end end
 			if type(d.predAmt) == "number" then AimbotCore.PredictionAmount = d.predAmt; if Controls.PredAmt then Controls.PredAmt.Set(d.predAmt, true) end end
