@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.8.0 | Fixed Aimbot + Mobile Glass UI ]]
+--[[ ETHEREAL HUB v5.8.2 | Clean Remote Hook + Guaranteed Mobile UI ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -13,12 +13,14 @@ local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
 local Stats = game:GetService("Stats")
 local TeleportService = game:GetService("TeleportService")
+local TextChatService = nil
+pcall(function() TextChatService = game:GetService("TextChatService") end)
 
 local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.8.0"
+local APP_VERSION = "v5.8.2"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -29,10 +31,15 @@ local CONFIG_FILE = CONFIG_FOLDER .. "/autosave_config.json"
 local lp = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
-local parentGui = nil
-pcall(function() if gethui then parentGui = gethui() end end)
-if not parentGui then pcall(function() parentGui = CoreGui end) end
-if not parentGui and lp then pcall(function() parentGui = lp:WaitForChild("PlayerGui", 5) end) end
+local function getGuiParent()
+	local g = nil
+	pcall(function() if gethui then g = gethui() end end)
+	if not g then pcall(function() g = CoreGui end) end
+	if not g and lp then pcall(function() g = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5) end) end
+	return g
+end
+
+local parentGui = getGuiParent()
 
 local function isValidVec3(v)
 	return typeof(v) == "Vector3"
@@ -75,14 +82,16 @@ end
 
 -- Cleanup old instances
 pcall(function()
-	local target = parentGui or (lp and lp:FindFirstChild("PlayerGui"))
-	if target then
-		for _, old in ipairs(target:GetChildren()) do
-			if old.Name:find("EtherealHub") or old.Name:find("ETHEREAL_HUB") or old.Name:find("MMHub") or old.Name:find("M_M_HUB")
-				or old.Name:find("DarlingX") or old.Name == "DarlingHub_FOV" or old.Name == "DarlingHub_Tracers_Overlay"
-				or old.Name == "DarlingPvPESPOverlay" or old.Name == "DarlingFloatingWidgets" or old.Name == "DarlingMacroWidget"
-				or old.Name == "SuperJumpWidget" or old.Name == "CamlockWidget" or old.Name == "DragonM1Widget" or old.Name == "SanguineWidget" then
-				pcall(function() old:Destroy() end)
+	local targets = { parentGui, lp and lp:FindFirstChildOfClass("PlayerGui"), CoreGui }
+	for _, target in ipairs(targets) do
+		if target then
+			for _, old in ipairs(target:GetChildren()) do
+				if old.Name:find("EtherealHub") or old.Name:find("ETHEREAL_HUB") or old.Name:find("MMHub") or old.Name:find("M_M_HUB")
+					or old.Name:find("DarlingX") or old.Name == "DarlingHub_FOV" or old.Name == "DarlingHub_Tracers_Overlay"
+					or old.Name == "DarlingPvPESPOverlay" or old.Name == "DarlingFloatingWidgets" or old.Name == "DarlingMacroWidget"
+					or old.Name == "SuperJumpWidget" or old.Name == "CamlockWidget" or old.Name == "DragonM1Widget" or old.Name == "SanguineWidget" then
+					pcall(function() old:Destroy() end)
+				end
 			end
 		end
 	end
@@ -134,7 +143,7 @@ local function ConnectButton(button, callback)
 	local function fire()
 		if not State.Running then return end
 		local now = os.clock()
-		if now - lastActivation < 0.14 then return end
+		if now - lastActivation < 0.12 then return end
 		lastActivation = now
 		if callback then
 			task.spawn(function()
@@ -155,7 +164,7 @@ local function ConnectButton(button, callback)
 			if (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1) and downPos then
 				local dist = (inp.Position - downPos).Magnitude
 				downPos = nil
-				if dist < 24 then fire() end
+				if dist < 28 then fire() end
 			end
 		end)
 	end)
@@ -836,7 +845,7 @@ local MacroEngine = (function()
 		if Eng.ShowMobileButton then
 			if not macroGui then
 				macroGui = Instance.new("ScreenGui"); macroGui.Name = "EtherealMacroWidget"; macroGui.ResetOnSpawn = false; macroGui.DisplayOrder = 35000; macroGui.IgnoreGuiInset = true
-				pcall(function() macroGui.Parent = parentGui end)
+				pcall(function() macroGui.Parent = getGuiParent() end)
 				local frame = Instance.new("Frame", macroGui); frame.Size = UDim2.fromOffset(64, 64); frame.Position = UDim2.new(0.84, 0, 0.45, 0); frame.BackgroundColor3 = Color3.fromRGB(16, 19, 32); frame.BackgroundTransparency = 0.22
 				Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 16); RegisterThemeStroke(Instance.new("UIStroke", frame))
 				local btn = Instance.new("TextButton", frame); btn.Size = UDim2.fromScale(1, 1); btn.BackgroundTransparency = 1; btn.Text = Eng.Running and "MACRO\nON" or "MACRO\nOFF"; btn.Font = Enum.Font.GothamBold; btn.TextSize = 10; btn.TextColor3 = Color3.fromRGB(220, 224, 240)
@@ -877,7 +886,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (FIXED HOOKS + GODHUMAN Z + GUN M1S + BUDDY SWORD X)
+-- AIMBOT CORE (SAFE MOUSE/RAY HOOK + GODHUMAN Z + GUN M1S + BUDDY SWORD X)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -1293,22 +1302,6 @@ local AimbotCore = (function()
 		end)
 	end
 
-	local function getSkillKeyFromArgs(args)
-		for _, arg in ipairs(args) do
-			if type(arg) == "string" and table.find(SKILL_KEYS, arg) then return arg end
-		end
-		return nil
-	end
-
-	local function shouldSkipRemote(remote)
-		local ok, path = pcall(function() return remote and remote:GetFullName() or "" end)
-		if not ok or type(path) ~= "string" then return true end
-		local low = string.lower(path)
-		return string.find(low, "telemetry", 1, true) ~= nil
-			or string.find(low, "analytics", 1, true) ~= nil
-			or string.find(low, "masterclock", 1, true) ~= nil
-	end
-
 	local function getRedirectPoint(target)
 		if not target or not target.Parent or not isValidVec3(target.Position) then return nil end
 		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then return target.Position end
@@ -1364,70 +1357,6 @@ local AimbotCore = (function()
 						end
 					end
 					return oldIndex(self, key)
-				end))
-			end)
-		end
-
-		if type(hookmetamethod) == "function" and type(newcclosure) == "function" and type(getnamecallmethod) == "function" then
-			pcall(function()
-				local oldNamecall
-				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-					if checkcaller and checkcaller() then return oldNamecall(self, ...) end
-					local method = getnamecallmethod()
-					if method ~= "FireServer" and method ~= "InvokeServer" then
-						return oldNamecall(self, ...)
-					end
-					if typeof(self) ~= "Instance" or not (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
-						return oldNamecall(self, ...)
-					end
-					if shouldSkipRemote(self) then
-						return oldNamecall(self, ...)
-					end
-
-					local args = { ... }
-					if args[1] == "TAP" then
-						return oldNamecall(self, ...)
-					end
-
-					local skillKey = getSkillKeyFromArgs(args)
-					if skillKey then
-						Core.CurrentSkillKey = skillKey
-						Core.LastSkillTime = os.clock()
-					end
-
-					if not State.Running or not hasAnyAimActive() then
-						return oldNamecall(self, ...)
-					end
-					local activeKey = skillKey or Core.CurrentSkillKey
-					if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-						return oldNamecall(self, ...)
-					end
-
-					local target = Core.CurrentTargetPart
-					if target and target.Parent then
-						local targetPos = getRedirectPoint(target)
-						if targetPos and isValidVec3(targetPos) then
-							local changed = false
-							for i, v in ipairs(args) do
-								if typeof(v) == "Vector3" and isValidVec3(v) then
-									args[i] = targetPos
-									changed = true
-								elseif typeof(v) == "CFrame" and (isGunTool() or isBuddySword() or isSwordLikeTool() or isGodhumanZActive()) then
-									args[i] = CFrame.new(targetPos)
-									changed = true
-								end
-							end
-							if method == "InvokeServer" and type(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
-								args[2] = targetPos
-								changed = true
-							end
-							if changed then
-								return oldNamecall(self, unpack(args))
-							end
-						end
-					end
-
-					return oldNamecall(self, ...)
 				end))
 			end)
 		end
@@ -1606,7 +1535,7 @@ local FOVModule = (function()
 		Mod.Enabled = true; AimbotCore.FOV.Visible = true; AimbotCore.startLoop(); cleanup()
 		if not gui then
 			gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_FOV"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50000
-			pcall(function() gui.Parent = parentGui end)
+			pcall(function() gui.Parent = getGuiParent() end)
 			ring = Instance.new("Frame", gui); ring.AnchorPoint = Vector2.new(0.5, 0.5); ring.BackgroundTransparency = 1
 			Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
 			local st = Instance.new("UIStroke", ring); st.Thickness = 2; RegisterThemeStroke(st)
@@ -1647,7 +1576,7 @@ local TracersModule = (function()
 		if overlayGui and overlayGui.Parent then return overlayGui end
 		local gui = Instance.new("ScreenGui")
 		gui.Name = "DarlingHub_Tracers_Overlay"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 2147483647; gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; gui.Enabled = true
-		pcall(function() gui.Parent = parentGui end)
+		pcall(function() gui.Parent = getGuiParent() end)
 		overlayGui = gui
 		return overlayGui
 	end
@@ -1825,7 +1754,7 @@ local ESPModule = (function()
 	local gui = nil
 	local function hideEntry(e) if not e then return end; if e.Container then e.Container.Visible = false end; if e.Billboard then e.Billboard.Enabled = false end; if e.Highlight then e.Highlight.Enabled = false end end
 	local function makeEntry(p)
-		if not gui then gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_ESP"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 40000; pcall(function() gui.Parent = parentGui end) end
+		if not gui then gui = Instance.new("ScreenGui"); gui.Name = "EtherealHub_ESP"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 40000; pcall(function() gui.Parent = getGuiParent() end) end
 		local c = Instance.new("Frame", gui); c.BackgroundTransparency = 1; c.Visible = false
 		local box = Instance.new("Frame", c); box.Size = UDim2.fromScale(1, 1); box.BackgroundTransparency = 1
 		local st = Instance.new("UIStroke", box); st.Color = Color3.fromRGB(255, 255, 255); RegisterThemeStroke(st)
@@ -1874,7 +1803,7 @@ local WidgetsModule = (function()
 	local Mod = { Locked = false }
 	local guis = {}
 	local function makePill(name, label, pos, onTap)
-		local g = Instance.new("ScreenGui"); g.Name = name; g.ResetOnSpawn = false; g.DisplayOrder = 30000; g.IgnoreGuiInset = true; g.Enabled = false; pcall(function() g.Parent = parentGui end)
+		local g = Instance.new("ScreenGui"); g.Name = name; g.ResetOnSpawn = false; g.DisplayOrder = 30000; g.IgnoreGuiInset = true; g.Enabled = false; pcall(function() g.Parent = getGuiParent() end)
 		local f = Instance.new("Frame", g); f.Size = UDim2.fromOffset(104, 42); f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(16, 19, 32); f.BackgroundTransparency = 0.20
 		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12); RegisterThemeStroke(Instance.new("UIStroke", f))
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -1910,11 +1839,11 @@ local WALLPAPERS = {
 }
 
 -- ============================================================
--- MOBILE GLASS UI (FIXED SLIDER MATH & TOUCH DRAG)
+-- MOBILE GLASS UI
 -- ============================================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "EtherealHub_UI"; ScreenGui.ResetOnSpawn = false; ScreenGui.DisplayOrder = 10000; ScreenGui.IgnoreGuiInset = true; ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-pcall(function() ScreenGui.Parent = parentGui end)
+ScreenGui.Name = "EtherealHub_UI"; ScreenGui.ResetOnSpawn = false; ScreenGui.DisplayOrder = 2147483000; ScreenGui.IgnoreGuiInset = true; ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling; ScreenGui.Enabled = true
+pcall(function() ScreenGui.Parent = getGuiParent() end)
 
 local function addGlassGradient(parent, topCol, botCol, transTop, transBot)
 	local grad = Instance.new("UIGradient", parent)
@@ -1963,19 +1892,22 @@ local function SetFPSPingVisible(show)
 end
 
 local FloatingOpen = Instance.new("ImageButton", ScreenGui)
-FloatingOpen.Name = "FloatingOpen"; FloatingOpen.Size = UDim2.fromOffset(54, 54); FloatingOpen.Position = UDim2.new(0, 14, 0.22, 0); FloatingOpen.BackgroundColor3 = Color3.fromRGB(16, 19, 32); FloatingOpen.BackgroundTransparency = 0.14; FloatingOpen.Image = DEFAULT_LOGO_ID; FloatingOpen.ScaleType = Enum.ScaleType.Crop; FloatingOpen.Visible = false; FloatingOpen.ZIndex = 100
+FloatingOpen.Name = "FloatingOpen"; FloatingOpen.Size = UDim2.fromOffset(56, 56); FloatingOpen.Position = UDim2.new(0, 14, 0.22, 0); FloatingOpen.BackgroundColor3 = Color3.fromRGB(16, 19, 32); FloatingOpen.BackgroundTransparency = 0.14; FloatingOpen.Image = DEFAULT_LOGO_ID; FloatingOpen.ScaleType = Enum.ScaleType.Crop; FloatingOpen.Visible = false; FloatingOpen.ZIndex = 100
 Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 16); RegisterThemeStroke(Instance.new("UIStroke", FloatingOpen))
 
 local Main = Instance.new("Frame", ScreenGui)
-Main.Name = "EtherealHub_MainWindow"; Main.Visible = false; Main.Size = UDim2.fromOffset(474, 330); Main.Position = UDim2.new(0.5, -237, 0.5, -165); Main.BackgroundColor3 = Color3.fromRGB(12, 14, 24); Main.BackgroundTransparency = 0.10; Main.ClipsDescendants = true; Main.Active = true
+Main.Name = "EtherealHub_MainWindow"; Main.Visible = true; Main.Size = UDim2.fromOffset(474, 330); Main.Position = UDim2.new(0.5, -237, 0.5, -165); Main.BackgroundColor3 = Color3.fromRGB(12, 14, 24); Main.BackgroundTransparency = 0.10; Main.ClipsDescendants = true; Main.Active = true
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 22); addGlassGradient(Main, Color3.fromRGB(28, 33, 52), Color3.fromRGB(10, 12, 20), 0.10, 0.24)
 local mainStroke = Instance.new("UIStroke", Main); mainStroke.Thickness = 1.5; RegisterThemeStroke(mainStroke)
 
 local MainScale = Instance.new("UIScale", Main)
-if camera then
-	local function updateScale() local vp = camera.ViewportSize; MainScale.Scale = math.clamp(math.min((vp.X - 16) / 474, (vp.Y - 16) / 330), 0.56, 0.96) end
-	updateScale(); trackConn(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
+local function updateScale()
+	local cam = Workspace.CurrentCamera
+	local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
+	MainScale.Scale = math.clamp(math.min((vp.X - 16) / 474, (vp.Y - 16) / 330), 0.56, 0.96)
 end
+updateScale()
+if camera then trackConn(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)) end
 
 local WallpaperImage = Instance.new("ImageLabel", Main)
 WallpaperImage.Name = "WallpaperImage"; WallpaperImage.AnchorPoint = Vector2.new(0.5, 0.5); WallpaperImage.Size = UDim2.new(1.14, 0, 1.14, 0); WallpaperImage.Position = UDim2.fromScale(0.5, 0.5); WallpaperImage.BackgroundTransparency = 1; WallpaperImage.ImageTransparency = 1; WallpaperImage.ScaleType = Enum.ScaleType.Crop; WallpaperImage.ZIndex = 0
@@ -2016,7 +1948,13 @@ RegisterThemeText(SubTitle)
 local function minimizeUI() Main.Visible = false; FloatingOpen.Visible = true end
 local function maximizeUI()
 	if not State.Running then return end
-	ScreenGui.Enabled = true; FloatingOpen.Visible = false; Main.Size = UDim2.fromOffset(474, 330); Main.Position = UDim2.new(0.5, -237, 0.5, -165); Main.Visible = true
+	if not ScreenGui.Parent then pcall(function() ScreenGui.Parent = getGuiParent() end) end
+	ScreenGui.Enabled = true
+	FloatingOpen.Visible = false
+	Main.Size = UDim2.fromOffset(474, 330)
+	Main.Position = UDim2.new(0.5, -237, 0.5, -165)
+	updateScale()
+	Main.Visible = true
 	if State.RainEnabled then refreshRain() end
 end
 local function safeCloseUI()
@@ -2045,7 +1983,7 @@ do
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then dragging = false end
 	end))
 	trackConn(UserInputService.InputChanged:Connect(function(inp)
-		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
 			local d = inp.Position - dragStart
 			local s = MainScale.Scale > 0 and MainScale.Scale or 1
 			Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X / s, startPos.Y.Scale, startPos.Y.Offset + d.Y / s)
@@ -2416,8 +2354,18 @@ do
 	end))
 end
 
+if lp then
+	trackConn(lp.Chatted:Connect(function(msg)
+		if State.Running and msg and msg:lower():match("^/?eui$") then
+			maximizeUI()
+		end
+	end))
+end
+
 _G.EtherealHub = {
 	Version = APP_VERSION,
+	ShowUI = maximizeUI,
+	HideUI = minimizeUI,
 	AimbotCore = AimbotCore,
 	FOVModule = FOVModule,
 	TracersModule = TracersModule,
@@ -2431,7 +2379,9 @@ _G.EtherealHub = {
 	WidgetsModule = WidgetsModule,
 }
 
-task.delay(0.25, function()
+pcall(function() SelectTab("Home") end)
+pcall(maximizeUI)
+task.delay(0.2, function()
 	if not State.Running then return end
 	unstickCharacter()
 	pcall(function() SelectTab("Home") end)
