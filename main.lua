@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.4.0 | Buddy Sword (Heat Slash Z / Lightning Wave X) + Tracers ]]
+--[[ ETHEREAL HUB v5.5.0 | Godhuman Z + All Gun M1s + Buddy Sword X Aimbot ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.4.0"
+local APP_VERSION = "v5.5.0"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -837,7 +837,7 @@ local FastAttackEngine = (function()
 		local char = lp and lp.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local tool = char and char:FindFirstChildOfClass("Tool")
-		if not hum or hum.Health <= 0 or not tool or tool.ToolTip == "Gun" then return end
+		if not hum or hum.Health <= 0 or not tool then return end
 		pcall(function() tool:Activate() end)
 	end
 	function Eng.enable()
@@ -858,7 +858,7 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (BUDDY SWORD Z: HEAT SLASH / X: LIGHTNING WAVE)
+-- AIMBOT CORE (GODHUMAN Z + ALL GUN M1S + BUDDY SWORD X)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
@@ -913,20 +913,26 @@ local AimbotCore = (function()
 		local tipCat = nil
 		pcall(function()
 			local tip = string.lower(tool.ToolTip or "")
-			if string.find(tip, "melee") then tipCat = "Melee"
+			if string.find(tip, "melee") or string.find(tip, "fighting") then tipCat = "Melee"
 			elseif string.find(tip, "sword") then tipCat = "Sword"
 			elseif string.find(tip, "fruit") then tipCat = "Fruit"
-			elseif string.find(tip, "gun") then tipCat = "Gun" end
+			elseif string.find(tip, "gun") or string.find(tip, "bow") or string.find(tip, "rifle") then tipCat = "Gun" end
 		end)
 		if tipCat then return tipCat end
 
 		local name = string.lower(tool.Name)
-		local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow" }
+		local gunNames = {
+			"guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow",
+			"revolver", "pistol", "musket", "flintlock", "bazooka", "dragonstorm", "venombow", "acidum"
+		}
 		for _, g in ipairs(gunNames) do
 			if string.find(name, g) then return "Gun" end
 		end
 
-		local meleeNames = { "claw", "godhuman", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine" }
+		local meleeNames = {
+			"claw", "godhuman", "superhuman", "talon", "step", "karate", "breath",
+			"kung fu", "combat", "fist", "sanguine", "dragon talon", "death step", "sharkman"
+		}
 		for _, m in ipairs(meleeNames) do
 			if string.find(name, m) then return "Melee" end
 		end
@@ -938,13 +944,41 @@ local AimbotCore = (function()
 		return "Sword"
 	end
 
+	local function getEquippedTool()
+		local char = lp and lp.Character
+		if char then
+			local t = char:FindFirstChildOfClass("Tool")
+			if t then
+				Core.CurrentTool = t
+				Core.CurrentToolCategory = Core.getToolCategory(t)
+				return t
+			end
+		end
+		return Core.CurrentTool
+	end
+
+	local function isGunTool()
+		local t = getEquippedTool()
+		return Core.CurrentToolCategory == "Gun" or (t and string.find(string.lower(t.Name), "gun") ~= nil)
+	end
+
 	local function isBuddySword()
-		local t = Core.CurrentTool
+		local t = getEquippedTool()
 		return t ~= nil and string.find(string.lower(t.Name), "buddy") ~= nil
 	end
 
+	local function isGodhuman()
+		local t = getEquippedTool()
+		return t ~= nil and string.find(string.lower(t.Name), "godhuman") ~= nil
+	end
+
+	local function isGodhumanZActive()
+		if not isGodhuman() then return false end
+		return Core.CurrentSkillKey == "Z" and (os.clock() - Core.LastSkillTime) <= 1.25
+	end
+
 	local function isSwordLikeTool()
-		local t = Core.CurrentTool
+		local t = getEquippedTool()
 		return (Core.CurrentToolCategory == "Sword")
 			or (t and (string.find(t.Name, "Sword") or string.find(t.Name, "Buddy")))
 	end
@@ -1042,9 +1076,9 @@ local AimbotCore = (function()
 		local char = targetPart.Parent
 		if not isAlive(char) then return targetPart.Position end
 
-		-- Buddy Sword X (Lightning Wave) and Z (Heat Slash) are fast ranged shots;
-		-- raw position avoids over-leading a long-range linear lightning ray.
-		if isSwordLikeTool() or isBuddySword() then
+		-- Buddy Sword X (Lightning Wave) fires along a straight ray; raw position avoids angle drift.
+		-- Godhuman Z (Soaring Beast) lunges directly into the target's body/position.
+		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then
 			return targetPart.Position
 		end
 
@@ -1085,7 +1119,11 @@ local AimbotCore = (function()
 		ping = math.clamp(ping, 0, 0.25)
 
 		local factor = (Core.PredictionAmount or 0.12) + ping
-		if speed > 100 then factor = math.min(factor, 0.14) end
+		if isGunTool() then
+			factor = math.min(factor * 0.45, 0.06)
+		elseif speed > 100 then
+			factor = math.min(factor, 0.14)
+		end
 
 		return targetPart.Position + (vel * factor)
 	end
@@ -1296,7 +1334,7 @@ local AimbotCore = (function()
 		if tPart and tPart.Parent and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
 			local rawPos = tPart.Position
 			Core.CurrentTargetRawPosition = rawPos
-			if isSwordLikeTool() or isBuddySword() then
+			if isBuddySword() or isSwordLikeTool() or (isGodhuman() and key == "Z") then
 				Core.CurrentTargetPosition = rawPos
 			end
 		end
@@ -1319,10 +1357,40 @@ local AimbotCore = (function()
 
 	local function getRedirectPoint(target)
 		if not target or not target.Parent then return nil end
-		if isSwordLikeTool() or isBuddySword() then
+		-- Buddy Sword X (Lightning Wave) & Godhuman Z (Soaring Beast) use live target position for accuracy
+		if isBuddySword() or isSwordLikeTool() or isGodhumanZActive() then
 			return target.Position or Core.CurrentTargetRawPosition
 		end
 		return Core.CurrentTargetPosition or target.Position or Core.CurrentTargetRawPosition
+	end
+
+	local function rewriteRemoteArgs(args, targetPos)
+		local out = {}
+		for i, v in ipairs(args) do
+			if typeof(v) == "Vector3" then
+				out[i] = targetPos
+			elseif typeof(v) == "CFrame" and (isGunTool() or isBuddySword() or isSwordLikeTool() or isGodhumanZActive()) then
+				out[i] = CFrame.new(targetPos)
+			elseif type(v) == "table" then
+				out[i] = rewriteRemoteArgs(v, targetPos)
+			else
+				out[i] = v
+			end
+		end
+		return out
+	end
+
+	local function applyGodhumanZLungeAim(char, targetPos)
+		if not isGodhumanZActive() or not char or not targetPos then return end
+		local hrp = getHRP(char)
+		if not hrp then return end
+		local flatTarget = Vector3.new(targetPos.X, hrp.Position.Y, targetPos.Z)
+		local diff = flatTarget - hrp.Position
+		if diff.Magnitude > 0.35 and (flatTarget.X == flatTarget.X) then
+			pcall(function()
+				hrp.CFrame = CFrame.lookAt(hrp.Position, flatTarget)
+			end)
+		end
 	end
 
 	function Core.installHooks()
@@ -1379,9 +1447,6 @@ local AimbotCore = (function()
 						return oldNamecall(self, ...)
 					end
 					local args = { ... }
-					if args[1] == "TAP" then
-						return oldNamecall(self, ...)
-					end
 
 					local skillKey = getSkillKeyFromArgs(args)
 					if skillKey then
@@ -1395,23 +1460,19 @@ local AimbotCore = (function()
 					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart and Core.CurrentTargetPart.Parent then
 						local targetPos = getRedirectPoint(Core.CurrentTargetPart)
 						if targetPos and (targetPos.X == targetPos.X) then
-							local sName = tostring(self)
-							if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
-								for i, v in ipairs(args) do
-									if typeof(v) == "Vector3" then
-										args[i] = targetPos
-									elseif typeof(v) == "CFrame" and (isSwordLikeTool() or isBuddySword()) then
-										args[i] = CFrame.new(targetPos)
-									end
+							local remClass = tostring(self)
+							local isRem = typeof(self) == "Instance" and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction") or remClass == "RemoteEvent" or remClass == "RemoteFunction" or remClass == "CommE" or remClass == "CommF_")
+							if isRem then
+								local rewritten = rewriteRemoteArgs(args, targetPos)
+								if method == "InvokeServer" and (type(rewritten[1]) == "string" and table.find(SKILL_KEYS, rewritten[1])) then
+									rewritten[2] = targetPos
 								end
-								if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
-									args[2] = targetPos
-								end
+								return oldNamecall(self, unpack(rewritten))
 							end
 						end
 					end
 
-					return oldNamecall(self, unpack(args))
+					return oldNamecall(self, ...)
 				end))
 			end)
 		end
@@ -1440,6 +1501,7 @@ local AimbotCore = (function()
 			camera = Workspace.CurrentCamera or camera
 			local char = lp and lp.Character
 			local lpHRP = char and getHRP(char)
+			getEquippedTool()
 
 			if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
 				Core.CurrentTargetPart = nil
@@ -1485,6 +1547,8 @@ local AimbotCore = (function()
 						_G.DarlingSilentAimTarget = tPart
 						_G.currentSilentAimTarget = tPart
 
+						applyGodhumanZLungeAim(char, Core.CurrentTargetPosition or tPart.Position)
+
 						if Workspace.CurrentCamera and tPart and tPart.Parent then
 							local cam = Workspace.CurrentCamera
 							local camPos = cam.CFrame.Position
@@ -1508,6 +1572,7 @@ local AimbotCore = (function()
 					if (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
 						Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
 						Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
+						applyGodhumanZLungeAim(char, Core.CurrentTargetPosition or Core.CurrentTargetPart.Position)
 						return
 					end
 				end
@@ -1532,6 +1597,10 @@ local AimbotCore = (function()
 			Core.CurrentTargetCharacter = targetChar
 			_G.DarlingSilentAimTarget = targetPart
 			_G.currentSilentAimTarget = targetPart
+
+			if targetPart then
+				applyGodhumanZLungeAim(char, predictedPos or targetPart.Position)
+			end
 		end)
 	end
 
@@ -1658,8 +1727,8 @@ local TracersModule = (function()
 		Enabled = false,
 		Thickness = 2,
 		Color = Color3.fromRGB(255, 255, 255),
-		Origin = "Player", -- "Player", "Center", "Bottom", "Mouse"
-		Type = "Both",     -- "3D Beam", "2D Line", "Both"
+		Origin = "Player",
+		Type = "Both",
 		Rainbow = false,
 	}
 
