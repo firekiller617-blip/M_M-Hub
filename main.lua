@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Silent Aim + Built-In Avatar Facing & Skill Lock Fix ]]
+--[[ ETHEREAL HUB | Full AimbotCore + Player/NPC Aim + Remote/Mouse Hooks ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.0.0"
+local APP_VERSION = "v5.1.0"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -64,7 +64,6 @@ local function unstickCharacter(char)
 	end)
 end
 
--- Clean up previous instances safely and unstick character immediately
 pcall(function()
 	local target = parentGui or (lp and lp:FindFirstChild("PlayerGui"))
 	if target then
@@ -856,74 +855,128 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- SILENT AIM (PLAYER / NPC TOGGLE + BUILT-IN FACING + SKILL REDIRECT)
+-- AIMBOT CORE (IMPLEMENTED FROM USER AIMBOT FILES)
 -- ============================================================
 local AimbotCore = (function()
+	local Mouse = lp and lp:GetMouse()
+	local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
+
 	local Core = {
-		SilentAimEnabled = true,
-		TargetPlayers = true,
-		TargetNPCs = true,
+		PlayerAimEnabled = false,
+		NPCAimEnabled = false,
 		TeamCheck = false,
 
 		AimMode = "360", -- "360", "FOV", "180"
 		TargetPriority = "Nearest", -- "Nearest", "Low HP", "Looking At Me"
-		TargetHitbox = "Head", -- "Head", "HumanoidRootPart"
-		MaxRange = 1500,
+		TargetPart = "Head", -- "Head", "HumanoidRootPart"
+		TargetHitbox = "Head",
+		MaxRange = 1000,
 		PredictionEnabled = true,
 		PredictionAmount = 0.12,
 
-		FOV = { Visible = false, Radius = 120, Mode = "Center" },
+		FOV = { Visible = false, Radius = 100, Mode = "Center" },
 		Tracers = { Visible = false },
 
 		CurrentTargetPart = nil,
 		CurrentTargetRawPosition = nil,
 		CurrentTargetPosition = nil,
 		CurrentTargetCharacter = nil,
+		CurrentTargetIsPlayer = false,
+		LockPlayer = false,
+		LockedTargetPlayer = nil,
+		SelectedPlayer = nil,
 
-		Hooked = false,
-		Conn = nil,
-		_mouse = nil,
+		CurrentTool = nil,
+		CurrentToolCategory = "Melee",
+		CurrentSkillKey = nil,
+		LastSkillTime = 0,
+
+		BlacklistedKeys = {
+			Melee = { Z = false, X = false, C = false },
+			Sword = { Z = false, X = false },
+			Fruit = { Z = false, X = false, C = false, V = false, F = false, TAP = false },
+			Gun   = { Z = false, X = false },
+		},
+
+		IsHooked = false,
+		RenderConnection = nil,
+		CharConnections = {},
+		LastVelocity = nil,
+		LastDirection = nil,
 	}
 
-	local function getMouse()
-		if Core._mouse and Core._mouse.Parent then return Core._mouse end
-		Core._mouse = nil
-		pcall(function() if lp then Core._mouse = lp:GetMouse() end end)
-		return Core._mouse
+	function Core.getToolCategory(tool)
+		if not tool or not tool:IsA("Tool") then return "Melee" end
+		local tipCat = nil
+		pcall(function()
+			local tip = string.lower(tool.ToolTip or "")
+			if string.find(tip, "melee") then tipCat = "Melee"
+			elseif string.find(tip, "sword") then tipCat = "Sword"
+			elseif string.find(tip, "fruit") then tipCat = "Fruit"
+			elseif string.find(tip, "gun") then tipCat = "Gun" end
+		end)
+		if tipCat then return tipCat end
+
+		local name = string.lower(tool.Name)
+		local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow" }
+		for _, g in ipairs(gunNames) do
+			if string.find(name, g) then return "Gun" end
+		end
+
+		local meleeNames = { "claw", "godhuman", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine" }
+		for _, m in ipairs(meleeNames) do
+			if string.find(name, m) then return "Melee" end
+		end
+
+		if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit") or string.find(name, "-") then
+			return "Fruit"
+		end
+
+		return "Sword"
 	end
 
-	local function isTargetMouse(self)
-		if not self then return false end
-		local mouse = getMouse()
-		if mouse and self == mouse then return true end
-		if typeof(self) == "Instance" then
-			local ok, isM = pcall(function() return self:IsA("Mouse") end)
-			if ok and isM then return true end
+	local function isSwordLikeTool()
+		return (Core.CurrentToolCategory == "Sword")
+			or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword") or string.find(Core.CurrentTool.Name, "Buddy")))
+	end
+
+	function Core.isKeyBlacklisted(category, key)
+		if not key then return false end
+		category = category or Core.CurrentToolCategory or "Melee"
+		if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] == true then
+			return true
+		end
+		if (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then
+			return true
 		end
 		return false
 	end
 
-	local function alive(char)
-		if not char or not char.Parent then return false end
+	function Core.isPlayerBlacklisted(player)
+		if not player then return false end
+		if _G.DarlingBlacklistedPlayers then
+			if _G.DarlingBlacklistedPlayers[player.UserId] == true or _G.DarlingBlacklistedPlayers[player.Name] == true then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isAlive(char)
+		if not char then return false end
 		local hum = char:FindFirstChildOfClass("Humanoid")
 		return hum and hum.Health > 0
 	end
 
-	local function isBuddySwordEquipped()
-		local char = lp and lp.Character
-		local tool = char and char:FindFirstChildOfClass("Tool")
-		if not tool then return false end
-		return string.find(string.lower(tool.Name or ""), "buddy", 1, true) ~= nil
-	end
-
-	local function getPart(char)
+	local function getEntityPart(char)
 		if not char then return nil end
-		local pref = Core.TargetHitbox or "Head"
-		return char:FindFirstChild(pref)
+		local prefPart = Core.TargetHitbox or Core.TargetPart or "HumanoidRootPart"
+		return char:FindFirstChild(prefPart)
 			or char:FindFirstChild("HumanoidRootPart")
-			or char:FindFirstChild("Head")
 			or char:FindFirstChild("UpperTorso")
 			or char:FindFirstChild("Torso")
+			or char:FindFirstChild("Head")
+			or char:FindFirstChildWhichIsA("BasePart")
 	end
 
 	local function getHRP(char)
@@ -934,105 +987,174 @@ local AimbotCore = (function()
 			or char:FindFirstChild("Head")
 	end
 
-	-- Buddy Sword X integrated into Silent Aim: direct position (no velocity jitter) for high accuracy
-	local function getAimPosition(part)
-		if not part or not part.Parent then return nil end
-		if isBuddySwordEquipped() then
-			return part.Position
+	local function isSilentAimAlly(player)
+		if not player then return false end
+		local main = lp and lp:FindFirstChild("PlayerGui") and lp.PlayerGui:FindFirstChild("Main")
+		local frame = main and main:FindFirstChild("Allies")
+			and main.Allies:FindFirstChild("Container")
+			and main.Allies.Container:FindFirstChild("Allies")
+			and main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
+			and main.Allies.Container.Allies.ScrollingFrame:FindFirstChild("Frame")
+		if frame and frame:FindFirstChild(player.Name) then return true end
+		return false
+	end
+
+	local function isEnemy(targetPlayer)
+		if not targetPlayer or targetPlayer == lp then return false end
+		if Core.isPlayerBlacklisted(targetPlayer) then return false end
+		if isSilentAimAlly(targetPlayer) then return false end
+
+		local myTeam = lp and lp.Team
+		local targetTeam = targetPlayer.Team
+		if Core.TeamCheck and myTeam and targetTeam and myTeam == targetTeam then
+			return false
 		end
-		if not Core.PredictionEnabled then return part.Position end
-		local hrp = part.Parent and (part.Parent:FindFirstChild("HumanoidRootPart") or part)
-		local vel = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
-		if vel.Magnitude < 3 then return part.Position end
+		if myTeam and targetTeam and myTeam.Name == "Marines" and targetTeam.Name == "Marines" then
+			return false
+		end
+		return true
+	end
+
+	function Core.getFOVCenter()
+		camera = Workspace.CurrentCamera or camera
+		if Core.FOV.Mode == "Mouse" then
+			local p = UserInputService:GetMouseLocation()
+			if p.X > 0 and p.Y > 0 then return p end
+		end
+		return camera and Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2) or Vector2.new(640, 360)
+	end
+
+	function Core.getFOVRadius()
+		return Core.FOV.Radius or 100
+	end
+
+	function Core.predictPosition(targetPart)
+		if not targetPart then return nil end
+		local char = targetPart.Parent
+		if not isAlive(char) then return targetPart.Position end
+
+		if isSwordLikeTool() then
+			return targetPart.Position
+		end
+
+		if Core.PredictionEnabled == false then
+			return targetPart.Position
+		end
+
+		local hrp = char:FindFirstChild("HumanoidRootPart") or targetPart
+		local vel = hrp.AssemblyLinearVelocity
+		local speed = vel.Magnitude
+
+		if speed < 4 then
+			Core.LastVelocity = nil
+			Core.LastDirection = nil
+			return targetPart.Position
+		end
+
+		local currentDir = vel.Unit
+		if Core.LastDirection then
+			local dot = Core.LastDirection:Dot(currentDir)
+			if dot < 0.65 then
+				Core.LastVelocity = nil
+				Core.LastDirection = nil
+				return targetPart.Position
+			end
+		end
+
+		Core.LastDirection = currentDir
+		Core.LastVelocity = vel
+
 		local ping = 0
 		pcall(function()
-			local item = Stats.Network and Stats.Network:FindFirstChild("ServerStatsItem") and Stats.Network.ServerStatsItem:FindFirstChild("Data Ping")
-			if item then ping = math.clamp(item:GetValue() / 1000, 0, 0.25) end
+			local serverStats = Stats.Network:FindFirstChild("ServerStatsItem")
+			if serverStats and serverStats:FindFirstChild("Data Ping") then
+				ping = serverStats["Data Ping"]:GetValue() / 1000
+			end
 		end)
-		local factor = math.clamp((tonumber(Core.PredictionAmount) or 0.12) + ping, 0, 0.35)
-		return part.Position + vel * factor
+		ping = math.clamp(ping, 0, 0.25)
+
+		local factor = (Core.PredictionAmount or 0.12) + ping
+		if speed > 100 then factor = math.min(factor, 0.14) end
+
+		return targetPart.Position + (vel * factor)
 	end
 
-	local function getOriginPos()
-		local hrp = lp and lp.Character and getHRP(lp.Character)
-		if hrp then return hrp.Position end
-		local cam = Workspace.CurrentCamera
-		return cam and cam.CFrame.Position or Vector3.zero
-	end
+	local function resolvePlayerTarget(lpHRP)
+		if not lpHRP then return nil, nil, nil end
+		camera = Workspace.CurrentCamera or camera
 
-	local function getFOVCenter()
-		local cam = Workspace.CurrentCamera
-		if Core.FOV.Mode == "Mouse" and not UserInputService.TouchEnabled then
-			local m = UserInputService:GetMouseLocation()
-			if m.X > 0 and m.Y > 0 then return m end
-		end
-		return cam and Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2) or Vector2.new(640, 360)
-	end
+		local maxRange = Core.MaxRange or 1000
+		local aimMode = Core.AimMode or "360"
+		local fovCenter = Core.getFOVCenter()
+		local fovRadius = Core.getFOVRadius()
+		local priority = Core.TargetPriority or "Nearest"
+		local myPos = lpHRP.Position
 
-	local function scoreCandidate(part, char, originPos, cam, lpHRP, fovCenter, bestScore)
-		local dist = (part.Position - originPos).Magnitude
-		if dist > Core.MaxRange then return nil end
-		local ok = true
-		local score = dist
-		if Core.AimMode == "FOV" and cam then
-			local sp, onScr = cam:WorldToViewportPoint(part.Position)
-			local sd = (Vector2.new(sp.X, sp.Y) - fovCenter).Magnitude
-			ok = onScr and sd <= Core.FOV.Radius
-			score = sd
-		elseif Core.AimMode == "180" and lpHRP then
-			local dir = part.Position - lpHRP.Position
-			if dir.Magnitude > 0.001 then ok = lpHRP.CFrame.LookVector:Dot(dir.Unit) >= 0 end
-		end
-		if not ok then return nil end
-		if Core.TargetPriority == "Low HP" then
-			local h = char:FindFirstChildOfClass("Humanoid")
-			if h then score = h.Health end
-		elseif Core.TargetPriority == "Looking At Me" and lpHRP then
-			local eHRP = getHRP(char)
-			if eHRP then
-				local toMe = originPos - eHRP.Position
-				if toMe.Magnitude > 0.001 then score = 1 - eHRP.CFrame.LookVector:Dot(toMe.Unit) end
-			end
-		end
-		if score < bestScore then return score end
-		return nil
-	end
-
-	function Core.resolveTargetNow()
-		if not Core.TargetPlayers and not Core.TargetNPCs then
-			return nil, nil
-		end
-		local originPos = getOriginPos()
-		local cam = Workspace.CurrentCamera
-		local lpHRP = lp and lp.Character and getHRP(lp.Character)
-		local fovCenter = getFOVCenter()
-		local bestPart, bestScore, bestChar = nil, math.huge, nil
-
-		if Core.TargetPlayers then
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p ~= lp and p.Character and alive(p.Character) then
-					if Core.TeamCheck and lp and lp.Team and p.Team and lp.Team == p.Team then continue end
-					local part = getPart(p.Character)
-					if part then
-						local sc = scoreCandidate(part, p.Character, originPos, cam, lpHRP, fovCenter, bestScore)
-						if sc then bestScore = sc; bestPart = part; bestChar = p.Character end
-					end
-				end
+		if Core.SelectedPlayer and Core.SelectedPlayer ~= lp and Core.SelectedPlayer.Character and isAlive(Core.SelectedPlayer.Character) then
+			local part = getEntityPart(Core.SelectedPlayer.Character)
+			if part and (part.Position - myPos).Magnitude <= maxRange then
+				return part, Core.predictPosition(part), Core.SelectedPlayer.Character
 			end
 		end
 
-		if Core.TargetNPCs then
-			local folders = { Workspace:FindFirstChild("Enemies"), Workspace:FindFirstChild("Characters") }
-			for _, folder in ipairs(folders) do
-				if folder then
-					local children = folder:GetChildren()
-					for i = 1, math.min(#children, 180) do
-						local m = children[i]
-						if m:IsA("Model") and not Players:GetPlayerFromCharacter(m) and alive(m) then
-							local part = getPart(m)
-							if part then
-								local sc = scoreCandidate(part, m, originPos, cam, lpHRP, fovCenter, bestScore)
-								if sc then bestScore = sc; bestPart = part; bestChar = m end
+		if Core.LockPlayer and Core.LockedTargetPlayer and Core.LockedTargetPlayer ~= lp and Core.LockedTargetPlayer.Character and isAlive(Core.LockedTargetPlayer.Character) and not Core.isPlayerBlacklisted(Core.LockedTargetPlayer) then
+			local part = getEntityPart(Core.LockedTargetPlayer.Character)
+			if part and (part.Position - myPos).Magnitude <= maxRange then
+				return part, Core.predictPosition(part), Core.LockedTargetPlayer.Character
+			else
+				Core.LockedTargetPlayer = nil
+			end
+		end
+
+		local bestPart, bestScore, bestChar, bestPlayer = nil, math.huge, nil, nil
+
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= lp and isEnemy(pl) and not Core.isPlayerBlacklisted(pl) and pl.Character and isAlive(pl.Character) then
+				local part = getEntityPart(pl.Character)
+				if part then
+					local worldDist = (part.Position - myPos).Magnitude
+					if worldDist <= maxRange then
+						local allowed = false
+						local distScore = worldDist
+
+						if aimMode == "FOV" and camera then
+							local screenPos, onScreen = camera:WorldToViewportPoint(part.Position)
+							if onScreen then
+								local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+								if screenDist <= fovRadius then
+									allowed = true
+									distScore = screenDist
+								end
+							end
+						elseif aimMode == "180" then
+							local dir = (part.Position - myPos).Unit
+							if lpHRP.CFrame.LookVector:Dot(dir) >= 0 then
+								allowed = true
+								distScore = worldDist
+							end
+						else
+							allowed = true
+							distScore = worldDist
+						end
+
+						if allowed then
+							local score = distScore
+							if priority == "Low HP" then
+								local hum = pl.Character:FindFirstChildOfClass("Humanoid")
+								score = hum and hum.Health or distScore
+							elseif priority == "Looking At Me" then
+								local plHRP = getHRP(pl.Character)
+								if plHRP then
+									local toMe = (myPos - plHRP.Position).Unit
+									score = 1 - plHRP.CFrame.LookVector:Dot(toMe)
+								end
+							end
+
+							if score < bestScore then
+								bestScore = score
+								bestPart = part
+								bestChar = pl.Character
+								bestPlayer = pl
 							end
 						end
 					end
@@ -1040,114 +1162,624 @@ local AimbotCore = (function()
 			end
 		end
 
-		return bestPart, bestChar
+		if bestPart then
+			if Core.LockPlayer and not Core.LockedTargetPlayer then
+				Core.LockedTargetPlayer = bestPlayer
+			end
+			return bestPart, Core.predictPosition(bestPart), bestChar
+		end
+		return nil, nil, nil
 	end
 
-	-- Built into AimbotCore: turns avatar toward active target without locking movement or AutoRotate
-	local function faceTarget(aimPos)
-		if not aimPos then return end
+	local function resolveNPCTarget(lpHRP)
+		if not lpHRP then return nil, nil, nil end
+		camera = Workspace.CurrentCamera or camera
+
+		local maxRange = Core.MaxRange or 1000
+		local aimMode = Core.AimMode or "360"
+		local fovCenter = Core.getFOVCenter()
+		local fovRadius = Core.getFOVRadius()
+
+		local closestPart = nil
+		local shortestDist = math.huge
+		local targetChar = nil
+		local myPos = lpHRP.Position
+
+		local function isAttackableEnemy(entity)
+			if not entity or not entity:IsA("Model") then return false end
+			if Players:GetPlayerFromCharacter(entity) then return false end
+			if not isAlive(entity) then return false end
+			if entity:FindFirstChildWhichIsA("Dialog") or entity:FindFirstChildWhichIsA("ClickDetector") then return false end
+			if entity:FindFirstChild("Quest") or entity:FindFirstChild("QuestGiver") or entity:FindFirstChild("Dialogue") then return false end
+			local name = string.lower(entity.Name)
+			local nonCombat = { "quest", "dealer", "shop", "spawn", "trainer", "boat", "blacksmith", "recruiter", "hunter", "luxury", "garrick" }
+			for _, kw in ipairs(nonCombat) do
+				if string.find(name, kw) then return false end
+			end
+			return true
+		end
+
+		local function checkEntity(entity)
+			if isAttackableEnemy(entity) then
+				local part = getEntityPart(entity)
+				if part then
+					local worldDist = (part.Position - myPos).Magnitude
+					if worldDist <= maxRange then
+						if aimMode == "FOV" and camera then
+							local screenPos, onScreen = camera:WorldToViewportPoint(part.Position)
+							if onScreen then
+								local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+								if screenDist <= fovRadius and screenDist < shortestDist then
+									shortestDist = screenDist
+									closestPart = part
+									targetChar = entity
+								end
+							end
+						elseif aimMode == "180" then
+							local dir = (part.Position - myPos).Unit
+							if lpHRP.CFrame.LookVector:Dot(dir) >= 0 and worldDist < shortestDist then
+								shortestDist = worldDist
+								closestPart = part
+								targetChar = entity
+							end
+						else
+							if worldDist < shortestDist then
+								shortestDist = worldDist
+								closestPart = part
+								targetChar = entity
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local folders = {
+			Workspace:FindFirstChild("Enemies"),
+			Workspace:FindFirstChild("Characters"),
+		}
+		for _, f in ipairs(folders) do
+			if f then
+				for _, child in ipairs(f:GetChildren()) do
+					checkEntity(child)
+				end
+			end
+		end
+
+		if closestPart then
+			return closestPart, Core.predictPosition(closestPart), targetChar
+		end
+		return nil, nil, nil
+	end
+
+	function Core.resolveAnyTarget()
+		camera = Workspace.CurrentCamera or camera
 		local char = lp and lp.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if not hrp or not hum or hum.Health <= 0 or hum.PlatformStand then return end
-		local flatTarget = Vector3.new(aimPos.X, hrp.Position.Y, aimPos.Z)
-		local delta = flatTarget - hrp.Position
-		if delta.Magnitude < 0.25 then return end
+		local lpHRP = char and getHRP(char)
+		if not lpHRP then return nil, nil, nil end
+
+		if Core.PlayerAimEnabled then
+			local pPart, pPos, pChar = resolvePlayerTarget(lpHRP)
+			if pPart and pPos then return pPart, pPos, pChar end
+			if not Core.NPCAimEnabled then
+				return nil, nil, nil
+			end
+		end
+
+		if Core.NPCAimEnabled then
+			local nPart, nPos, nChar = resolveNPCTarget(lpHRP)
+			if nPart and nPos then return nPart, nPos, nChar end
+			return nil, nil, nil
+		end
+
+		local pPart, pPos, pChar = resolvePlayerTarget(lpHRP)
+		if pPart and pPos then return pPart, pPos, pChar end
+		return resolveNPCTarget(lpHRP)
+	end
+
+	local lastFaceTargetTick = 0
+	function Core.faceTarget(targetPos)
+		if not targetPos then return end
+		local now = os.clock()
+		if (now - lastFaceTargetTick) < 0.1 then return end
+		lastFaceTargetTick = now
 		pcall(function()
-			hum.AutoRotate = true
-			local targetCF = CFrame.lookAt(hrp.Position, flatTarget)
-			local alpha = isBuddySwordEquipped() and 0.65 or 0.35
-			hrp.CFrame = hrp.CFrame:Lerp(targetCF, alpha)
+			local char = lp and lp.Character
+			local hrp = char and getHRP(char)
+			if not hrp or not hrp.Parent then return end
+
+			local currentPos = hrp.Position
+			local diff = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z) - currentPos
+			if diff.Magnitude < 0.5 then return end
+
+			local look = diff.Unit
+			if (look.X == look.X) and (look.Z == look.Z) then
+				hrp.CFrame = CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0))
+			end
 		end)
 	end
 
-	local function getSilentAimPoint()
-		if not Core.SilentAimEnabled then return nil, nil end
-		local part = Core.CurrentTargetPart
-		if not (part and part.Parent and alive(part.Parent)) then
-			part = Core.resolveTargetNow()
+	function Core.setCurrentSkillKey(key)
+		Core.CurrentSkillKey = key
+		Core.LastSkillTime = os.clock()
+
+		if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+			local targetPart = Core.CurrentTargetPart
+			if targetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+				task.spawn(function() Core.faceTarget(targetPart.Position) end)
+			end
 		end
-		if not (part and part.Parent and alive(part.Parent)) then return nil, nil end
-		local pos = isBuddySwordEquipped() and part.Position or (Core.CurrentTargetPosition or part.Position)
-		if not pos or pos.X ~= pos.X then return nil, nil end
-		return part, pos
+
+		task.spawn(function()
+			local capturedTime = Core.LastSkillTime
+			task.wait(1.5)
+			if Core.LastSkillTime == capturedTime and Core.CurrentSkillKey == key then
+				Core.CurrentSkillKey = nil
+			end
+		end)
 	end
 
-	local function installHooks()
-		if Core.Hooked or _G.EtherealHub_SilentAimHooked then return end
-		if type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
+	local function getSkillKeyFromArgs(args)
+		for _, arg in ipairs(args) do
+			if type(arg) == "string" and table.find(SKILL_KEYS, arg) then
+				return arg
+			end
+		end
+		return nil
+	end
 
-		local ok = pcall(function()
-			local oldIndex
-			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-				if State.Running and Core.SilentAimEnabled and not (checkcaller and checkcaller()) then
-					if isTargetMouse(self) and (key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction") then
-						local part, pos = getSilentAimPoint()
-						if part and pos then
+	local function getRedirectPoint(target)
+		local isSword = isSwordLikeTool()
+		return (isSword and Core.CurrentTargetRawPosition) or (target and target.Position) or Core.CurrentTargetPosition or Core.CurrentTargetRawPosition
+	end
+
+	function Core.installHooks()
+		if Core.IsHooked then return end
+		Core.IsHooked = true
+
+		local mouse = Mouse or (lp and lp:GetMouse())
+		if mouse and type(hookmetamethod) == "function" and type(newcclosure) == "function" then
+			local okHook = pcall(function()
+				local oldIndex
+				oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+					if not State.Running or self ~= mouse or (checkcaller and checkcaller()) then
+						return oldIndex(self, key)
+					end
+					if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
+						return oldIndex(self, key)
+					end
+					local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+					if (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+						local activeKey = Core.CurrentSkillKey
+						if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+							return oldIndex(self, key)
+						end
+						local tp = getRedirectPoint(target)
+						if tp and (tp.X == tp.X) then
+							local cam = camera or Workspace.CurrentCamera
+							local cp = cam and cam.CFrame.Position or Vector3.zero
 							if key == "Hit" then
-								return CFrame.new(pos)
+								return CFrame.new(tp)
 							elseif key == "Target" then
-								return part
-							else
-								local origin = getOriginPos()
-								local delta = pos - origin
-								if delta.Magnitude > 0.001 then
-									if key == "UnitRay" then return Ray.new(origin, delta.Unit)
-									elseif key == "Origin" then return CFrame.new(origin, pos)
-									elseif key == "Direction" then return delta.Unit end
+								return target
+							elseif key == "UnitRay" then
+								local diff = tp - cp
+								if diff.Magnitude > 0.01 then return Ray.new(cp, diff.Unit) end
+							elseif key == "Origin" then
+								return CFrame.new(cp, tp)
+							elseif key == "Direction" then
+								local diff = tp - cp
+								if diff.Magnitude > 0.01 then return diff.Unit end
+							end
+						end
+					end
+					return oldIndex(self, key)
+				end))
+			end)
+
+			if not okHook and type(getrawmetatable) == "function" then
+				local rawMt = getrawmetatable(game)
+				if rawMt then
+					local oldIndex = rawMt.__index
+					pcall(setreadonly, rawMt, false)
+					rawMt.__index = newcclosure(function(t, k)
+						if not State.Running or t ~= mouse or (checkcaller and checkcaller()) then
+							return oldIndex(t, k)
+						end
+						if k ~= "Hit" and k ~= "Target" and k ~= "UnitRay" and k ~= "Origin" and k ~= "Direction" then
+							return oldIndex(t, k)
+						end
+						local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+						if (Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer or _G.G_SilentAimM1R or _G.G_SilentAimSkill) and target then
+							local activeKey = Core.CurrentSkillKey
+							if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+								return oldIndex(t, k)
+							end
+							local tp = getRedirectPoint(target)
+							if tp and (tp.X == tp.X) then
+								local cam = camera or Workspace.CurrentCamera
+								local cp = cam and cam.CFrame.Position or Vector3.zero
+								if k == "Hit" then return CFrame.new(tp)
+								elseif k == "Target" then return target
+								elseif k == "UnitRay" then
+									local diff = tp - cp
+									if diff.Magnitude > 0.01 then return Ray.new(cp, diff.Unit) end
+								elseif k == "Origin" then return CFrame.new(cp, tp)
+								elseif k == "Direction" then
+									local diff = tp - cp
+									if diff.Magnitude > 0.01 then return diff.Unit end
+								end
+							end
+						end
+						return oldIndex(t, k)
+					end)
+					pcall(setreadonly, rawMt, true)
+				end
+			end
+		end
+
+		local function hookMouseModule()
+			local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
+			if not mouseModInstance then
+				pcall(function() mouseModInstance = ReplicatedStorage:WaitForChild("Mouse", 2) end)
+			end
+			if mouseModInstance and type(getrawmetatable) == "function" then
+				local ok, mouseMod = pcall(require, mouseModInstance)
+				if ok and typeof(mouseMod) == "table" then
+					local realStore = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
+					local mmt = getrawmetatable(mouseMod) or {}
+					pcall(setreadonly, mmt, false)
+					rawset(mouseMod, "Hit", nil)
+					rawset(mouseMod, "Target", nil)
+					mmt.__index = function(self, key)
+						local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+						if State.Running and (Core.PlayerAimEnabled or Core.NPCAimEnabled or _G.G_SilentAimSkill) and target then
+							local activeKey = Core.CurrentSkillKey
+							if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+								return realStore[key] or rawget(self, key)
+							end
+							local tp = getRedirectPoint(target)
+							if tp then
+								if key == "Hit" then return CFrame.new(tp) end
+								if key == "Target" then return target end
+							end
+						end
+						return realStore[key] or rawget(self, key)
+					end
+					mmt.__newindex = function(self, key, value)
+						if key == "Hit" or key == "Target" then
+							realStore[key] = value
+						else
+							rawset(self, key, value)
+						end
+					end
+					setmetatable(mouseMod, mmt)
+					pcall(setreadonly, mmt, true)
+				end
+			end
+		end
+		hookMouseModule()
+		task.spawn(function() task.wait(1); hookMouseModule() end)
+
+		local okNamecall = false
+		if type(hookmetamethod) == "function" and type(newcclosure) == "function" and type(getnamecallmethod) == "function" then
+			local ok = pcall(function()
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+					local method = getnamecallmethod()
+					local args = { ... }
+
+					if args[1] == "TAP" then
+						return oldNamecall(self, ...)
+					end
+
+					local skillKey = getSkillKeyFromArgs(args)
+					if skillKey then
+						Core.setCurrentSkillKey(skillKey)
+					end
+
+					local activeKey = skillKey or Core.CurrentSkillKey
+					local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
+
+					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+						local targetPos = getRedirectPoint(Core.CurrentTargetPart)
+						if targetPos and (method == "FireServer" or method == "InvokeServer") then
+							local sName = tostring(self)
+							if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
+								for i, v in ipairs(args) do
+									if typeof(v) == "Vector3" then
+										args[i] = targetPos
+									end
+								end
+								if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
+									args[2] = targetPos
 								end
 							end
 						end
 					end
-				end
-				return oldIndex(self, key)
-			end))
-			_G.EtherealHub_SilentAimHooked = true
-			Core.Hooked = true
-		end)
-		if not ok then Core.Hooked = false end
+
+					return oldNamecall(self, unpack(args))
+				end))
+				okNamecall = true
+			end)
+		end
+
+		if not okNamecall and type(getrawmetatable) == "function" and type(getnamecallmethod) == "function" then
+			local rawMt = getrawmetatable(game)
+			if rawMt then
+				local oldNamecall = rawMt.__namecall
+				pcall(setreadonly, rawMt, false)
+				rawMt.__namecall = newcclosure(function(self, ...)
+					local method = getnamecallmethod()
+					local args = { ... }
+
+					if args[1] == "TAP" then
+						return oldNamecall(self, ...)
+					end
+
+					local skillKey = getSkillKeyFromArgs(args)
+					if skillKey then
+						Core.setCurrentSkillKey(skillKey)
+					end
+
+					local activeKey = skillKey or Core.CurrentSkillKey
+					local isBlacklisted = activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) or false
+
+					if State.Running and not isBlacklisted and (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart then
+						local targetPos = getRedirectPoint(Core.CurrentTargetPart)
+						if targetPos and (method == "FireServer" or method == "InvokeServer") then
+							local sName = tostring(self)
+							if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
+								for i, v in ipairs(args) do
+									if typeof(v) == "Vector3" then
+										args[i] = targetPos
+									end
+								end
+								if method == "InvokeServer" and (type(args[1]) == "string" and table.find(SKILL_KEYS, args[1])) then
+									args[2] = targetPos
+								end
+							end
+						end
+					end
+
+					return oldNamecall(self, unpack(args))
+				end)
+				pcall(setreadonly, rawMt, true)
+			end
+		end
 	end
 
-	function Core.startLoop()
-		if Core.SilentAimEnabled then pcall(installHooks) end
-		if Core.Conn or not State.Running then return end
-		Core.Conn = RunService.RenderStepped:Connect(function()
+	local lastTargetScanTick = 0
+	local TARGET_SCAN_INTERVAL = 0.08
+
+	local function isCurrentTargetValid(targetPart, targetChar, lpHRP, maxRange)
+		if not targetPart or not targetPart.Parent or not targetChar or not targetChar.Parent then
+			return false
+		end
+		local hum = targetChar:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then
+			return false
+		end
+		if (targetPart.Position - lpHRP.Position).Magnitude > (maxRange + 50) then
+			return false
+		end
+		return true
+	end
+
+	local function updateTargetCycle()
+		pcall(function()
 			if not State.Running then return end
-			if not Core.SilentAimEnabled and not Core.Tracers.Visible and not Core.FOV.Visible then
-				Core.CurrentTargetPart, Core.CurrentTargetRawPosition, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil, nil
+			camera = Workspace.CurrentCamera or camera
+			local char = lp and lp.Character
+			local lpHRP = char and getHRP(char)
+
+			if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
+				Core.CurrentTargetPart = nil
+				Core.CurrentTargetRawPosition = nil
+				Core.CurrentTargetPosition = nil
+				Core.CurrentTargetCharacter = nil
 				return
 			end
 
-			local part, char = Core.resolveTargetNow()
-			Core.CurrentTargetPart = part
-			Core.CurrentTargetRawPosition = part and part.Position or nil
-			local aimPos = part and getAimPosition(part) or nil
-			Core.CurrentTargetPosition = aimPos
-			Core.CurrentTargetCharacter = char
+			local maxRange = Core.MaxRange or 1000
+			local now = os.clock()
 
-			if Core.SilentAimEnabled and aimPos then
-				faceTarget(aimPos)
+			if Core.LockPlayer then
+				if not Core.LockedTargetPlayer or not isAlive(Core.LockedTargetPlayer.Character) then
+					local myPos = lpHRP.Position
+					local closestPlayer = nil
+					local closestDist = maxRange
+					for _, p in ipairs(Players:GetPlayers()) do
+						if p ~= lp and isEnemy(p) and not Core.isPlayerBlacklisted(p) and p.Character and isAlive(p.Character) then
+							local pHRP = getHRP(p.Character)
+							if pHRP then
+								local d = (pHRP.Position - myPos).Magnitude
+								if d < closestDist then
+									closestDist = d
+									closestPlayer = p
+								end
+							end
+						end
+					end
+					if closestPlayer then
+						Core.LockedTargetPlayer = closestPlayer
+					end
+				end
+
+				if Core.LockedTargetPlayer and isAlive(Core.LockedTargetPlayer.Character) then
+					local tPart = getEntityPart(Core.LockedTargetPlayer.Character)
+					if tPart then
+						Core.CurrentTargetPart = tPart
+						Core.CurrentTargetRawPosition = tPart.Position
+						Core.CurrentTargetPosition = Core.predictPosition(tPart)
+						Core.CurrentTargetCharacter = Core.LockedTargetPlayer.Character
+						Core.CurrentTargetIsPlayer = true
+						_G.DarlingSilentAimTarget = tPart
+						_G.currentSilentAimTarget = tPart
+
+						if Workspace.CurrentCamera and tPart and tPart.Parent then
+							local cam = Workspace.CurrentCamera
+							local camPos = cam.CFrame.Position
+							local aimPos = tPart.Position + Vector3.new(0, 1.5, 0)
+							local diff = aimPos - camPos
+							if diff.Magnitude > 0.5 and (aimPos.X == aimPos.X) and (camPos.X == camPos.X) then
+								pcall(function()
+									cam.CFrame = CFrame.lookAt(camPos, aimPos)
+								end)
+							end
+						end
+						return
+					end
+				else
+					Core.LockedTargetPlayer = nil
+				end
 			end
+
+			if Core.CurrentTargetPart and isCurrentTargetValid(Core.CurrentTargetPart, Core.CurrentTargetCharacter, lpHRP, maxRange) then
+				if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) then
+					if (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
+						Core.CurrentTargetRawPosition = Core.CurrentTargetPart.Position
+						Core.CurrentTargetPosition = Core.predictPosition(Core.CurrentTargetPart)
+						return
+					end
+				end
+			end
+
+			lastTargetScanTick = now
+			local targetPart, predictedPos, targetChar = nil, nil, nil
+
+			if Core.PlayerAimEnabled then
+				targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
+				if targetPart then Core.CurrentTargetIsPlayer = true end
+			end
+
+			if not targetPart and Core.NPCAimEnabled then
+				targetPart, predictedPos, targetChar = resolveNPCTarget(lpHRP)
+				if targetPart then Core.CurrentTargetIsPlayer = false end
+			end
+
+			Core.CurrentTargetPart = targetPart
+			Core.CurrentTargetRawPosition = targetPart and targetPart.Position or nil
+			Core.CurrentTargetPosition = predictedPos
+			Core.CurrentTargetCharacter = targetChar
+			_G.DarlingSilentAimTarget = targetPart
+			_G.currentSilentAimTarget = targetPart
 		end)
 	end
 
+	function Core.startLoop()
+		if Core.RenderConnection then return end
+		Core.installHooks()
+		lastTargetScanTick = 0
+		Core.RenderConnection = RunService.RenderStepped:Connect(updateTargetCycle)
+	end
+
 	function Core.stopLoop()
-		if Core.SilentAimEnabled or Core.Tracers.Visible or Core.FOV.Visible then return end
-		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
-		Core.CurrentTargetPart, Core.CurrentTargetRawPosition, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil, nil
+		if Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.LockPlayer then return end
+		if Core.RenderConnection then
+			Core.RenderConnection:Disconnect()
+			Core.RenderConnection = nil
+		end
+		lastTargetScanTick = 0
+		Core.CurrentTargetPart = nil
+		Core.CurrentTargetRawPosition = nil
+		Core.CurrentTargetPosition = nil
+		Core.CurrentTargetCharacter = nil
 	end
 
 	function Core.forceStopAll()
-		Core.SilentAimEnabled = false
-		if Core.Conn then pcall(function() Core.Conn:Disconnect() end); Core.Conn = nil end
-		Core.CurrentTargetPart, Core.CurrentTargetRawPosition, Core.CurrentTargetPosition, Core.CurrentTargetCharacter = nil, nil, nil, nil
+		Core.PlayerAimEnabled = false
+		Core.NPCAimEnabled = false
+		Core.LockPlayer = false
+		Core.LockedTargetPlayer = nil
+		if Core.RenderConnection then
+			pcall(function() Core.RenderConnection:Disconnect() end)
+			Core.RenderConnection = nil
+		end
+		for _, c in ipairs(Core.CharConnections) do pcall(function() c:Disconnect() end) end
+		table.clear(Core.CharConnections)
+		Core.CurrentTargetPart = nil
+		Core.CurrentTargetRawPosition = nil
+		Core.CurrentTargetPosition = nil
+		Core.CurrentTargetCharacter = nil
+		_G.DarlingSilentAimTarget = nil
+		_G.currentSilentAimTarget = nil
 	end
+
+	local function setupCharacter(char)
+		for _, c in ipairs(Core.CharConnections) do pcall(function() c:Disconnect() end) end
+		table.clear(Core.CharConnections)
+
+		local function checkTool(child)
+			if child:IsA("Tool") then
+				Core.CurrentTool = child
+				Core.CurrentToolCategory = Core.getToolCategory(child)
+				Core.CurrentSkillKey = nil
+				table.insert(Core.CharConnections, child.AncestryChanged:Connect(function(_, parent)
+					if not parent then Core.CurrentTool = nil end
+				end))
+			end
+		end
+
+		for _, child in ipairs(char:GetChildren()) do checkTool(child) end
+		table.insert(Core.CharConnections, char.ChildAdded:Connect(checkTool))
+		table.insert(Core.CharConnections, char.ChildRemoved:Connect(function(child)
+			if child == Core.CurrentTool then Core.CurrentTool = nil end
+		end))
+	end
+
+	if lp then
+		trackConn(lp.CharacterAdded:Connect(setupCharacter))
+		if lp.Character then setupCharacter(lp.Character) end
+	end
+
+	trackConn(UserInputService.InputBegan:Connect(function(input, processed)
+		if processed or not State.Running then return end
+		local keyMap = {
+			[Enum.KeyCode.Z] = "Z",
+			[Enum.KeyCode.X] = "X",
+			[Enum.KeyCode.C] = "C",
+			[Enum.KeyCode.V] = "V",
+			[Enum.KeyCode.F] = "F",
+		}
+		if input and input.KeyCode and keyMap[input.KeyCode] then
+			Core.setCurrentSkillKey(keyMap[input.KeyCode])
+		end
+	end))
+
+	task.spawn(function()
+		while State.Running and (not lp or not lp:FindFirstChild("PlayerGui")) do task.wait(0.5) end
+		if not State.Running then return end
+		local pGui = lp.PlayerGui
+		local main = pGui:WaitForChild("Main", 10)
+		if main then
+			local skills = main:WaitForChild("Skills", 10)
+			if skills then
+				local function hookBtn(b)
+					if (b:IsA("ImageButton") or b:IsA("TextButton")) and table.find(SKILL_KEYS, b.Name) then
+						trackConn(b.Activated:Connect(function()
+							if State.Running then Core.setCurrentSkillKey(b.Name) end
+						end))
+					end
+				end
+				for _, wf in ipairs(skills:GetChildren()) do
+					if wf:IsA("GuiObject") then
+						for _, b in ipairs(wf:GetChildren()) do hookBtn(b) end
+					end
+				end
+			end
+		end
+	end)
+
+	pcall(function() Core.installHooks() end)
+	_G.DarlingCombatCore = Core
+	if getgenv then pcall(function() getgenv().DarlingCombatCore = Core end) end
 
 	return Core
 end)()
 
 local FOVModule = (function()
-	local Mod = { Enabled = false, Radius = 120, Mode = "Center" }
+	local Mod = { Enabled = false, Radius = 100, Mode = "Center" }
 	local gui, ring, conn = nil, nil, nil
 	local function cleanup() if conn then pcall(function() conn:Disconnect() end); conn = nil end; if ring then ring.Visible = false end end
 	function Mod.enable()
@@ -1169,12 +1801,12 @@ local FOVModule = (function()
 		end)
 	end
 	function Mod.disable() Mod.Enabled = false; AimbotCore.FOV.Visible = false; cleanup(); if gui then gui.Enabled = false end; AimbotCore.stopLoop() end
-	function Mod.setRadius(r) Mod.Radius = math.clamp(tonumber(r) or 120, 20, 600); AimbotCore.FOV.Radius = Mod.Radius end
+	function Mod.setRadius(r) Mod.Radius = math.clamp(tonumber(r) or 100, 20, 600); AimbotCore.FOV.Radius = Mod.Radius end
 	function Mod.setMode(m) Mod.Mode = tostring(m or "Center"); AimbotCore.FOV.Mode = Mod.Mode end
 	return Mod
 end)()
 
--- Avatar-to-Target Tracers (starts from avatar's root/head screen position, not bottom of screen)
+-- Avatar-to-Target Tracers (starts from avatar's root/head screen position)
 local TracersModule = (function()
 	local Mod = { Enabled = false }
 	local gui, line, conn = nil, nil, nil
@@ -1183,9 +1815,7 @@ local TracersModule = (function()
 		local anchor = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
 		if not anchor then return nil end
 		local sp, onScr = cam:WorldToViewportPoint(anchor.Position)
-		if not onScr or sp.Z <= 0 then
-			return nil
-		end
+		if not onScr or sp.Z <= 0 then return nil end
 		return Vector2.new(sp.X, sp.Y)
 	end
 	function Mod.enable()
@@ -1203,6 +1833,9 @@ local TracersModule = (function()
 				if not Mod.Enabled or not State.Running or not line then return end
 				local cam = Workspace.CurrentCamera
 				local tPart = AimbotCore.CurrentTargetPart
+				if not cam or not tPart or not tPart.Parent then
+					tPart = AimbotCore.resolveAnyTarget()
+				end
 				if not cam or not tPart or not tPart.Parent then line.Visible = false; return end
 				local fromPos = getAvatarScreenPos(cam)
 				if not fromPos then line.Visible = false; return end
@@ -1291,7 +1924,11 @@ local WidgetsModule = (function()
 		guis[name] = g; return g, b
 	end
 	makePill("SuperJumpWidget", "SUPER JUMP", UDim2.new(0.84, 0, 0.58, 0), function() MovementEngine.DoSuperJump() end)
-	makePill("CamlockWidget", "SILENT: ON", UDim2.new(0.84, 0, 0.50, 0), function(btn) AimbotCore.SilentAimEnabled = not AimbotCore.SilentAimEnabled; if AimbotCore.SilentAimEnabled then AimbotCore.startLoop() else AimbotCore.stopLoop() end; btn.Text = AimbotCore.SilentAimEnabled and "SILENT: ON" or "SILENT: OFF" end)
+	makePill("CamlockWidget", "LOCK: OFF", UDim2.new(0.84, 0, 0.50, 0), function(btn)
+		AimbotCore.LockPlayer = not AimbotCore.LockPlayer
+		if AimbotCore.LockPlayer then AimbotCore.startLoop() else AimbotCore.LockedTargetPlayer = nil; AimbotCore.stopLoop() end
+		btn.Text = AimbotCore.LockPlayer and "LOCK: ON" or "LOCK: OFF"
+	end)
 	makePill("DragonM1Widget", "ATK: OFF", UDim2.new(0.84, 0, 0.42, 0), function(btn) if FastAttackEngine.Enabled then FastAttackEngine.disable() else FastAttackEngine.enable() end; btn.Text = FastAttackEngine.Enabled and "ATK: ON" or "ATK: OFF" end)
 	makePill("SanguineWidget", "MACRO", UDim2.new(0.84, 0, 0.34, 0), function() MacroEngine.executeCombo() end)
 	function Mod.SetLocked(v) Mod.Locked = (v == true) end
@@ -1566,7 +2203,6 @@ local loadSaved = nil
 
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
-	CreateLabel(homeSec, "Silent Aim (Players / NPCs + Buddy Sword X)")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
 	CreateButton(homeSec, "Unstick Character Now", function()
 		MovementEngine.ResetAll()
@@ -1575,28 +2211,32 @@ do
 	end)
 	CreateButton(homeSec, "Rejoin Server", function() local ts = game:GetService("TeleportService"); pcall(function() ts:Teleport(game.PlaceId, lp) end) end)
 
-	local aimPage = CreateTabPage("Aimbot", "Silent Aim", 2)
-	local aimSec = CreateSection(aimPage, "Silent Aim & Target Filter")
-	CreateToggle(aimSec, "SilentAim", "Silent Aim", true, function(v)
-		AimbotCore.SilentAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
+	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
+	local aimSec = CreateSection(aimPage, "Player & NPC Silent Aim")
+	CreateToggle(aimSec, "PlayerAim", "Player Aimbot", false, function(v)
+		AimbotCore.PlayerAimEnabled = v
+		if not v then _G.G_PlayerSilentAim = false end
+		if v or AimbotCore.NPCAimEnabled or AimbotCore.LockPlayer then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
-	CreateToggle(aimSec, "TargetPlayers", "Target Players", true, function(v)
-		AimbotCore.TargetPlayers = v
-	end)
-	CreateToggle(aimSec, "TargetNPCs", "Target NPCs / Enemies", true, function(v)
-		AimbotCore.TargetNPCs = v
+	CreateToggle(aimSec, "NPCAim", "NPC Aimbot", false, function(v)
+		AimbotCore.NPCAimEnabled = v
+		if not v then _G.G_NPCSilentAim = false end
+		if v or AimbotCore.PlayerAimEnabled or AimbotCore.LockPlayer then AimbotCore.startLoop() else AimbotCore.stopLoop() end
 	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
-	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v end)
+	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v)
+		AimbotCore.TargetHitbox = v
+		AimbotCore.TargetPart = v
+	end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
-	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1500, function(v) AimbotCore.MaxRange = v end)
+	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1000, function(v) AimbotCore.MaxRange = v end)
 	CreateToggle(aimSec, "Prediction", "Velocity Prediction", true, function(v) AimbotCore.PredictionEnabled = v end)
 	CreateSlider(aimSec, "PredAmt", "Prediction Amount", 0, 0.35, 0.12, function(v) AimbotCore.PredictionAmount = v end)
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
-	CreateSlider(aimSec, "FOVRad", "FOV Radius", 20, 600, 120, function(v) FOVModule.setRadius(v) end)
+	CreateSlider(aimSec, "FOVRad", "FOV Radius", 20, 600, 100, function(v) FOVModule.setRadius(v) end)
 	CreateDropdown(aimSec, "FOVMode", "FOV Origin", { "Center", "Mouse" }, "Center", function(v) FOVModule.setMode(v) end)
-	CreateToggle(aimSec, "TracersVis", "Avatar-to-Target Tracers", false, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
+	CreateToggle(aimSec, "TracersVis", "Tracers", false, function(v) if v then TracersModule.enable() else TracersModule.disable() end end)
 
 	local pvpPage = CreateTabPage("PvP", "PvP", 3)
 	local pvpSec = CreateSection(pvpPage, "Fast Attack & Haki")
@@ -1646,7 +2286,7 @@ do
 	local widSec = CreateSection(widPage, "Floating Widgets")
 	CreateToggle(widSec, "LockWid", "Lock Widget Positions", false, function(v) WidgetsModule.SetLocked(v) end)
 	CreateToggle(widSec, "WidJump", "Super Jump Widget", false, function(v) WidgetsModule.SetVisible("SuperJumpWidget", v) end)
-	CreateToggle(widSec, "WidAim", "Silent Aim Widget", false, function(v) WidgetsModule.SetVisible("CamlockWidget", v) end)
+	CreateToggle(widSec, "WidAim", "Lock Player Widget", false, function(v) WidgetsModule.SetVisible("CamlockWidget", v) end)
 	CreateToggle(widSec, "WidAtk", "Fast Attack Widget", false, function(v) WidgetsModule.SetVisible("DragonM1Widget", v) end)
 	CreateToggle(widSec, "WidMacro", "Macro Widget", false, function(v) WidgetsModule.SetVisible("SanguineWidget", v) end)
 
@@ -1685,14 +2325,14 @@ do
 			if exMakeDir and exIsDir and not exIsDir(CONFIG_FOLDER) then exMakeDir(CONFIG_FOLDER) end
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
-				silentAim = AimbotCore.SilentAimEnabled, targetPlayers = AimbotCore.TargetPlayers, targetNPCs = AimbotCore.TargetNPCs,
-				teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
-				maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius,
-				fovMode = FOVModule.Mode, atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop,
-				macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey,
-				soruDelay = SoruController.SkillDelay, espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health,
-				espDist = ESPModule.Distance, espChams = ESPModule.Chams, lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue,
-				sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed, showFPS = State.ShowFPS,
+				playerAim = AimbotCore.PlayerAimEnabled, npcAim = AimbotCore.NPCAimEnabled, teamCheck = AimbotCore.TeamCheck,
+				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange,
+				pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
+				atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot,
+				macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey, soruDelay = SoruController.SkillDelay,
+				espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
+				lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue, sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed,
+				showFPS = State.ShowFPS,
 			}
 			exWrite(CONFIG_FILE, HttpService:JSONEncode(data))
 			if manual then Notify("Auto Save", "Configuration saved.", 2, true) end
