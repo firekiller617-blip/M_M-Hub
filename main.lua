@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Unstuck Movement + Silent Aim + Camlock + Buddy Sword X ]]
+--[[ ETHEREAL HUB | Working Aimbot + Untouched Buddy Sword X UI & Moves ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.6"
+local APP_VERSION = "v4.9.7"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -233,7 +233,7 @@ local function ResetTheme()
 end
 
 -- ============================================================
--- MOVEMENT ENGINE MODULE (NON-LOCKING, SAFE CLEANUP)
+-- MOVEMENT ENGINE MODULE
 -- ============================================================
 local MovementEngine = (function()
 	local Engine = {
@@ -856,20 +856,20 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- BLOX FRUITS AIMBOT: SILENT AIM (NO CAMLOCK NEEDED), CAMLOCK & BUDDY SWORD X
+-- AIMBOT CORE: ACTIVE TARGETING + UNTOUCHED BUDDY SWORD UI/MOVES
 -- ============================================================
 local AimbotCore = (function()
 	local Core = {
 		SilentAimEnabled = true,
-		PlayerAimEnabled = false,
-		NPCAimEnabled = false,
+		PlayerAimEnabled = true,
+		NPCAimEnabled = true,
 		CameraLockEnabled = false,
-		BuddySwordXGuaranteed = true,
+		BuddySwordAimEnabled = true,
 		TeamCheck = false,
 
-		AimMode = "360", -- "360", "FOV", "180"
-		TargetPriority = "Nearest", -- "Nearest", "Low HP", "Looking At Me"
-		TargetPart = "Head", -- "Head", "HumanoidRootPart"
+		AimMode = "360",
+		TargetPriority = "Nearest",
+		TargetPart = "Head",
 		TargetHitbox = "Head",
 		MaxRange = 1500,
 		PredictionEnabled = true,
@@ -882,17 +882,17 @@ local AimbotCore = (function()
 		CurrentTargetRawPosition = nil,
 		CurrentTargetPosition = nil,
 		CurrentTargetCharacter = nil,
-		CurrentTool = nil,
-		CurrentSkillKey = nil,
-		LastSkillTime = 0,
-		BuddyXBurstUntil = 0,
 
 		Hooked = false,
 		Conn = nil,
-		CharConns = {},
+		_mouse = nil,
 	}
 
-	local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
+	local function getMouse()
+		if Core._mouse then return Core._mouse end
+		pcall(function() if lp then Core._mouse = lp:GetMouse() end end)
+		return Core._mouse
+	end
 
 	local function alive(char)
 		if not char or not char.Parent then return false end
@@ -900,29 +900,11 @@ local AimbotCore = (function()
 		return hum and hum.Health > 0
 	end
 
-	local function isBuddySword(tool)
-		tool = tool or Core.CurrentTool
-		if not tool then
-			local char = lp and lp.Character
-			tool = char and char:FindFirstChildOfClass("Tool")
-		end
+	local function isBuddySwordEquipped()
+		local char = lp and lp.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
 		if not tool then return false end
-		local n = string.lower(tool.Name or "")
-		return string.find(n, "buddy", 1, true) ~= nil
-	end
-
-	local function isSwordOrBuddy(tool)
-		tool = tool or Core.CurrentTool
-		if not tool then
-			local char = lp and lp.Character
-			tool = char and char:FindFirstChildOfClass("Tool")
-		end
-		if not tool then return false end
-		local n = string.lower(tool.Name or "")
-		local tip = string.lower(tostring(tool.ToolTip or ""))
-		return string.find(tip, "sword", 1, true) ~= nil
-			or string.find(n, "sword", 1, true) ~= nil
-			or string.find(n, "buddy", 1, true) ~= nil
+		return string.find(string.lower(tool.Name or ""), "buddy", 1, true) ~= nil
 	end
 
 	local function getPart(char)
@@ -945,7 +927,7 @@ local AimbotCore = (function()
 
 	local function predict(part)
 		if not part or not part.Parent then return nil end
-		if isSwordOrBuddy() or (Core.BuddySwordXGuaranteed and isBuddySword() and (Core.CurrentSkillKey == "X" or os.clock() <= Core.BuddyXBurstUntil)) then
+		if isBuddySwordEquipped() and Core.BuddySwordAimEnabled then
 			return part.Position
 		end
 		if not Core.PredictionEnabled then return part.Position end
@@ -1060,84 +1042,46 @@ local AimbotCore = (function()
 	end
 
 	local function anyAimActive()
-		local buddyActive = Core.BuddySwordXGuaranteed and isBuddySword()
-		return Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.CameraLockEnabled or buddyActive
+		local buddyActive = Core.BuddySwordAimEnabled and isBuddySwordEquipped()
+		return Core.SilentAimEnabled or Core.PlayerAimEnabled or Core.NPCAimEnabled or Core.CameraLockEnabled or buddyActive
 	end
 
 	function Core.resolveTargetNow()
 		local originPos = getOriginPos()
 		local part, char = nil, nil
-		local buddyActive = Core.BuddySwordXGuaranteed and isBuddySword()
-
-		if Core.PlayerAimEnabled or buddyActive then
+		if Core.PlayerAimEnabled then
 			part, char = findPlayerTarget(originPos)
 		end
-		if not part and (Core.NPCAimEnabled or buddyActive) then
+		if not part and Core.NPCAimEnabled then
 			part, char = findNPCTarget(originPos)
 		end
-		if not part and Core.CameraLockEnabled then
+		if not part and (Core.SilentAimEnabled or Core.CameraLockEnabled or (Core.BuddySwordAimEnabled and isBuddySwordEquipped())) then
 			part, char = findPlayerTarget(originPos)
 			if not part then part, char = findNPCTarget(originPos) end
 		end
 		return part, char
 	end
 
-	-- Refresh target coordinates without locking character movement
-	function Core.primeBuddySwordX()
-		if not State.Running or not Core.BuddySwordXGuaranteed then return end
-		Core.BuddyXBurstUntil = os.clock() + 0.65
+	local function getSilentAimPoint()
 		local part = Core.CurrentTargetPart
 		if not (part and part.Parent and alive(part.Parent)) then
 			part = Core.resolveTargetNow()
 		end
-		if part and part.Parent then
-			Core.CurrentTargetPart = part
-			Core.CurrentTargetRawPosition = part.Position
-			Core.CurrentTargetPosition = part.Position
-			Core.CurrentTargetCharacter = part.Parent
-		end
-	end
-
-	function Core.setSkillKey(key)
-		Core.CurrentSkillKey = key
-		Core.LastSkillTime = os.clock()
-		if key == "X" and Core.BuddySwordXGuaranteed and isBuddySword() then
-			Core.primeBuddySwordX()
-		end
-		task.delay(1.2, function()
-			if Core.CurrentSkillKey == key and (os.clock() - Core.LastSkillTime) >= 1.1 then
-				Core.CurrentSkillKey = nil
-			end
-		end)
-	end
-
-	local function getSilentAimPoint()
-		local part = Core.CurrentTargetPart
 		if not (part and part.Parent and alive(part.Parent)) then return nil, nil end
-		local buddyHit = Core.BuddySwordXGuaranteed and isBuddySword() and (Core.CurrentSkillKey == "X" or os.clock() <= Core.BuddyXBurstUntil)
-		local pos = buddyHit and part.Position or (Core.CurrentTargetPosition or part.Position)
+		local pos = (isBuddySwordEquipped() and Core.BuddySwordAimEnabled) and part.Position or (Core.CurrentTargetPosition or part.Position)
 		if not pos or pos.X ~= pos.X then return nil, nil end
 		return part, pos
-	end
-
-	local function getSkillKeyFromArgs(args)
-		for _, v in ipairs(args) do
-			if type(v) == "string" and table.find(SKILL_KEYS, v) then return v end
-		end
-		return nil
 	end
 
 	local function installHooks()
 		if Core.Hooked or _G.EtherealHub_SilentAimHooked then return end
 		if type(hookmetamethod) ~= "function" or type(newcclosure) ~= "function" then return end
 
-		local mouse = nil
-		pcall(function() mouse = lp and lp:GetMouse() end)
-
-		local okIndex = pcall(function()
+		local ok = pcall(function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
 				if State.Running and Core.SilentAimEnabled and not (checkcaller and checkcaller()) then
+					local mouse = getMouse()
 					if mouse and self == mouse and (key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction") then
 						local part, pos = getSilentAimPoint()
 						if part and pos then
@@ -1160,71 +1104,11 @@ local AimbotCore = (function()
 				end
 				return oldIndex(self, key)
 			end))
-		end)
-
-		if type(getnamecallmethod) == "function" then
-			pcall(function()
-				local oldNamecall
-				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-					if State.Running and not (checkcaller and checkcaller()) then
-						local method = getnamecallmethod()
-						if method == "FireServer" or method == "InvokeServer" then
-							local args = { ... }
-							local sk = getSkillKeyFromArgs(args)
-							if sk then Core.setSkillKey(sk) end
-						end
-					end
-					return oldNamecall(self, ...)
-				end))
-			end)
-		end
-
-		if okIndex then
 			_G.EtherealHub_SilentAimHooked = true
 			Core.Hooked = true
-		end
+		end)
+		if not ok then Core.Hooked = false end
 	end
-
-	local function bindCharacter(char)
-		for _, c in ipairs(Core.CharConns) do pcall(function() c:Disconnect() end) end
-		table.clear(Core.CharConns)
-		if not char then return end
-		unstickCharacter(char)
-		local function onTool(child)
-			if child:IsA("Tool") then
-				Core.CurrentTool = child
-				if Core.BuddySwordXGuaranteed and isBuddySword(child) then
-					Core.startLoop()
-				end
-			end
-		end
-		for _, ch in ipairs(char:GetChildren()) do onTool(ch) end
-		table.insert(Core.CharConns, char.ChildAdded:Connect(onTool))
-		table.insert(Core.CharConns, char.ChildRemoved:Connect(function(ch) if ch == Core.CurrentTool then Core.CurrentTool = nil end end))
-		local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 4)
-		if hum then
-			table.insert(Core.CharConns, hum.AnimationPlayed:Connect(function(tr)
-				if State.Running and Core.BuddySwordXGuaranteed and isBuddySword() then
-					local an = string.lower(tr.Name or "")
-					if an:find("x", 1, true) or an:find("buddy", 1, true) or an:find("slash", 1, true) then
-						Core.setSkillKey("X")
-					end
-				end
-			end))
-		end
-	end
-
-	if lp then
-		if lp.Character then bindCharacter(lp.Character) end
-		trackConn(lp.CharacterAdded:Connect(bindCharacter))
-	end
-
-	trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
-		if gp or not State.Running then return end
-		local map = { [Enum.KeyCode.Z] = "Z", [Enum.KeyCode.X] = "X", [Enum.KeyCode.C] = "C", [Enum.KeyCode.V] = "V", [Enum.KeyCode.F] = "F" }
-		local k = inp and inp.KeyCode and map[inp.KeyCode]
-		if k then Core.setSkillKey(k) end
-	end))
 
 	function Core.startLoop()
 		if Core.SilentAimEnabled then pcall(installHooks) end
@@ -1241,10 +1125,6 @@ local AimbotCore = (function()
 			Core.CurrentTargetRawPosition = part and part.Position or nil
 			Core.CurrentTargetPosition = part and predict(part) or nil
 			Core.CurrentTargetCharacter = char
-
-			if part and Core.BuddySwordXGuaranteed and isBuddySword() and (Core.CurrentSkillKey == "X" or os.clock() <= Core.BuddyXBurstUntil) then
-				Core.CurrentTargetPosition = part.Position
-			end
 
 			if part and Core.CameraLockEnabled then
 				local cam = Workspace.CurrentCamera
@@ -1398,12 +1278,12 @@ local WidgetsModule = (function()
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		local dragging, dragStart, startPos, moved = false, nil, nil, false
 		b.InputBegan:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and not Mod.Locked then dragging = true; moved = false; dragStart = inp.Position; startPos = f.Position end end)
-		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
+		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
 		b.InputEnded:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and dragging then dragging = false; if not moved and onTap then pcall(onTap, b) end end end)
 		guis[name] = g; return g, b
 	end
 	makePill("SuperJumpWidget", "SUPER JUMP", UDim2.new(0.84, 0, 0.58, 0), function() MovementEngine.DoSuperJump() end)
-	makePill("CamlockWidget", "AIM: OFF", UDim2.new(0.84, 0, 0.50, 0), function(btn) AimbotCore.CameraLockEnabled = not AimbotCore.CameraLockEnabled; if AimbotCore.CameraLockEnabled then AimbotCore.startLoop() else AimbotCore.stopLoop() end; btn.Text = AimbotCore.CameraLockEnabled and "AIM: ON" or "AIM: OFF" end)
+	makePill("CamlockWidget", "AIM: OFF", UDim2.new(0.84, 0, 0.50, 0), function(btn) AimbotCore.CameraLockEnabled = not AimbotCore.CameraLockEnabled; if AimbotCore.CameraLockEnabled then AimbotCore.startLoop() end; btn.Text = AimbotCore.CameraLockEnabled and "AIM: ON" or "AIM: OFF" end)
 	makePill("DragonM1Widget", "ATK: OFF", UDim2.new(0.84, 0, 0.42, 0), function(btn) if FastAttackEngine.Enabled then FastAttackEngine.disable() else FastAttackEngine.enable() end; btn.Text = FastAttackEngine.Enabled and "ATK: ON" or "ATK: OFF" end)
 	makePill("SanguineWidget", "MACRO", UDim2.new(0.84, 0, 0.34, 0), function() MacroEngine.executeCombo() end)
 	function Mod.SetLocked(v) Mod.Locked = (v == true) end
@@ -1678,7 +1558,7 @@ local loadSaved = nil
 
 do
 	local homeSec = CreateSection(CreateTabPage("Home", "Home", 1), APP_TITLE .. " (" .. APP_VERSION .. ")")
-	CreateLabel(homeSec, "Blox Fruits Silent Aim + Camlock + Buddy Sword X")
+	CreateLabel(homeSec, "Aimbot + Camlock + Buddy Sword Aim (UI Safe)")
 	CreateLabel(homeSec, "Player: " .. (lp and lp.DisplayName or "Guest"))
 	CreateButton(homeSec, "Unstick Character Now", function()
 		MovementEngine.ResetAll()
@@ -1688,24 +1568,21 @@ do
 	CreateButton(homeSec, "Rejoin Server", function() local ts = game:GetService("TeleportService"); pcall(function() ts:Teleport(game.PlaceId, lp) end) end)
 
 	local aimPage = CreateTabPage("Aimbot", "Aimbot", 2)
-	local aimSec = CreateSection(aimPage, "Silent Aim, Camlock & Buddy Sword X")
-	CreateToggle(aimSec, "SilentAim", "Silent Aim (No Camlock Needed)", true, function(v)
-		AimbotCore.SilentAimEnabled = v; if v then AimbotCore.startLoop() end
+	local aimSec = CreateSection(aimPage, "Silent Aim, Camlock & Buddy Sword")
+	CreateToggle(aimSec, "SilentAim", "Silent Aim", true, function(v)
+		AimbotCore.SilentAimEnabled = v; AimbotCore.startLoop()
 	end)
-	CreateToggle(aimSec, "PlayerAim", "Target Players", false, function(v)
-		AimbotCore.PlayerAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
+	CreateToggle(aimSec, "PlayerAim", "Target Players", true, function(v)
+		AimbotCore.PlayerAimEnabled = v; AimbotCore.startLoop()
 	end)
-	CreateToggle(aimSec, "NPCAim", "Target NPCs / Enemies", false, function(v)
-		AimbotCore.NPCAimEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
+	CreateToggle(aimSec, "NPCAim", "Target NPCs / Enemies", true, function(v)
+		AimbotCore.NPCAimEnabled = v; AimbotCore.startLoop()
 	end)
-	CreateToggle(aimSec, "CamLock", "Camlock (Optional Camera Turn)", false, function(v)
-		AimbotCore.CameraLockEnabled = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
+	CreateToggle(aimSec, "CamLock", "Camlock (Camera Only)", false, function(v)
+		AimbotCore.CameraLockEnabled = v; AimbotCore.startLoop()
 	end)
-	CreateToggle(aimSec, "BuddyX", "Buddy Sword X Guaranteed Hit", true, function(v)
-		AimbotCore.BuddySwordXGuaranteed = v; if v then AimbotCore.startLoop() else AimbotCore.stopLoop() end
-	end)
-	CreateButton(aimSec, "Prime Buddy Sword X Target", function()
-		AimbotCore.primeBuddySwordX()
+	CreateToggle(aimSec, "BuddyAim", "Buddy Sword Aim (No UI Lock)", true, function(v)
+		AimbotCore.BuddySwordAimEnabled = v; AimbotCore.startLoop()
 	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
@@ -1806,7 +1683,7 @@ do
 			if exMakeDir and exIsDir and not exIsDir(CONFIG_FOLDER) then exMakeDir(CONFIG_FOLDER) end
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
-				silentAim = AimbotCore.SilentAimEnabled, buddyX = AimbotCore.BuddySwordXGuaranteed, teamCheck = AimbotCore.TeamCheck,
+				silentAim = AimbotCore.SilentAimEnabled, buddyAim = AimbotCore.BuddySwordAimEnabled, teamCheck = AimbotCore.TeamCheck,
 				hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange,
 				pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode,
 				atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot,
@@ -1894,6 +1771,7 @@ _G.EtherealHub = {
 task.delay(0.35, function()
 	if not State.Running then return end
 	unstickCharacter()
+	AimbotCore.startLoop()
 	pcall(function() SelectTab("Home") end)
 	pcall(maximizeUI)
 	if State.Running then Notify(APP_TITLE, "Version " .. APP_VERSION .. " ready.", 2, true) end
