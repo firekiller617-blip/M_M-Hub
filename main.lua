@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB v5.8.2 | Clean Remote Hook + Guaranteed Mobile UI ]]
+--[[ ETHEREAL HUB v5.8.3 | Mobile Aimbot + Clean Remote Hook + Guaranteed Mobile UI ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -20,7 +20,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v5.8.2"
+local APP_VERSION = "v5.8.3"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -886,11 +886,10 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- AIMBOT CORE (SAFE MOUSE/RAY HOOK + GODHUMAN Z + GUN M1S + BUDDY SWORD X)
+-- AIMBOT CORE (V5.8.3: MOBILE-SAFE AIM + MOUSE + RAYCAST REDIRECT)
 -- ============================================================
 local AimbotCore = (function()
 	local Mouse = lp and lp:GetMouse()
-	local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
 
 	local Core = {
 		PlayerAimEnabled = false,
@@ -901,11 +900,11 @@ local AimbotCore = (function()
 		TargetPriority = "Nearest",
 		TargetPart = "Head",
 		TargetHitbox = "Head",
-		MaxRange = 1000,
+		MaxRange = 1200,
 		PredictionEnabled = true,
 		PredictionAmount = 0.12,
 
-		FOV = { Visible = false, Radius = 100, Mode = "Center" },
+		FOV = { Visible = false, Radius = 120, Mode = "Center" },
 		Tracers = { Visible = false },
 
 		CurrentTargetPart = nil,
@@ -1092,7 +1091,7 @@ local AimbotCore = (function()
 		return camera and Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2) or Vector2.new(640, 360)
 	end
 
-	function Core.getFOVRadius() return Core.FOV.Radius or 100 end
+	function Core.getFOVRadius() return Core.FOV.Radius or 120 end
 
 	function Core.predictPosition(targetPart)
 		if not targetPart or not targetPart.Parent or not isValidVec3(targetPart.Position) then return nil end
@@ -1137,8 +1136,8 @@ local AimbotCore = (function()
 	local function resolvePlayerTarget(lpHRP)
 		if not lpHRP then return nil, nil, nil end
 		camera = Workspace.CurrentCamera or camera
-		local maxRange = Core.MaxRange or 1000
-		local aimMode = Core.AimMode or "360"
+		local maxRange = Core.MaxRange or 1200
+		local aimMode = UserInputService.TouchEnabled and (Core.AimMode == "180" and "360" or Core.AimMode) or (Core.AimMode or "360")
 		local fovCenter = Core.getFOVCenter()
 		local fovRadius = Core.getFOVRadius()
 		local priority = Core.TargetPriority or "Nearest"
@@ -1212,8 +1211,8 @@ local AimbotCore = (function()
 	local function resolveNPCTarget(lpHRP)
 		if not lpHRP then return nil, nil, nil end
 		camera = Workspace.CurrentCamera or camera
-		local maxRange = Core.MaxRange or 1000
-		local aimMode = Core.AimMode or "360"
+		local maxRange = Core.MaxRange or 1200
+		local aimMode = UserInputService.TouchEnabled and (Core.AimMode == "180" and "360" or Core.AimMode) or (Core.AimMode or "360")
 		local fovCenter = Core.getFOVCenter()
 		local fovRadius = Core.getFOVRadius()
 		local myPos = lpHRP.Position
@@ -1320,43 +1319,81 @@ local AimbotCore = (function()
 		end
 	end
 
+	local function getActiveTarget()
+		if not State.Running or not hasAnyAimActive() then return nil end
+		local activeKey = Core.CurrentSkillKey
+		if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+			return nil
+		end
+		local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
+		if target and target.Parent and isAlive(target.Parent) then
+			return target
+		end
+		return nil
+	end
+
 	function Core.installHooks()
 		if Core.IsHooked then return end
 		Core.IsHooked = true
 
 		local mouse = Mouse or (lp and lp:GetMouse())
-		if mouse and type(hookmetamethod) == "function" and type(newcclosure) == "function" then
+		if type(hookmetamethod) == "function" and type(newcclosure) == "function" then
 			pcall(function()
 				local oldIndex
 				oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-					if not State.Running or self ~= mouse or (checkcaller and checkcaller()) then
+					if not State.Running or (checkcaller and checkcaller()) then
 						return oldIndex(self, key)
 					end
-					if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
-						return oldIndex(self, key)
-					end
-					if not hasAnyAimActive() then return oldIndex(self, key) end
-					local target = Core.CurrentTargetPart or _G.currentSilentAimTarget or _G.DarlingSilentAimTarget
-					if target and target.Parent then
-						local activeKey = Core.CurrentSkillKey
-						if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
-							return oldIndex(self, key)
-						end
-						local tp = getRedirectPoint(target)
-						if tp and isValidVec3(tp) then
-							local cam = camera or Workspace.CurrentCamera
-							local cp = cam and cam.CFrame.Position or Vector3.zero
-							if key == "Hit" then return CFrame.new(tp) end
-							if key == "Target" then return target end
-							local diff = tp - cp
-							if diff.Magnitude > 0.01 then
-								if key == "UnitRay" then return Ray.new(cp, diff.Unit) end
-								if key == "Origin" then return CFrame.new(cp, tp) end
-								if key == "Direction" then return diff.Unit end
+					if mouse and self == mouse then
+						if key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction" then
+							local target = getActiveTarget()
+							local tp = target and getRedirectPoint(target)
+							if tp and isValidVec3(tp) then
+								local cam = camera or Workspace.CurrentCamera
+								local cp = cam and cam.CFrame.Position or Vector3.zero
+								if key == "Hit" then return CFrame.new(tp) end
+								if key == "Target" then return target end
+								local diff = tp - cp
+								if diff.Magnitude > 0.01 then
+									if key == "UnitRay" then return Ray.new(cp, diff.Unit) end
+									if key == "Origin" then return CFrame.new(cp, tp) end
+									if key == "Direction" then return diff.Unit end
+								end
 							end
 						end
 					end
 					return oldIndex(self, key)
+				end))
+
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+					if not State.Running or (checkcaller and checkcaller()) then
+						return oldNamecall(self, ...)
+					end
+					local method = (type(getnamecallmethod) == "function" and getnamecallmethod()) or ""
+					local target = getActiveTarget()
+					local tp = target and getRedirectPoint(target)
+					if tp and isValidVec3(tp) then
+						if method == "Raycast" and self == Workspace then
+							local args = { ... }
+							if typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
+								local dist = math.max((tp - args[1]).Magnitude + 10, args[2].Magnitude)
+								args[2] = (tp - args[1]).Unit * dist
+								return oldNamecall(self, unpack(args))
+							end
+						elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+							local args = { ... }
+							if typeof(args[1]) == "Ray" then
+								local origin = args[1].Origin
+								local diff = tp - origin
+								if diff.Magnitude > 0.01 then
+									args[1] = Ray.new(origin, diff.Unit * math.max(diff.Magnitude + 10, args[1].Direction.Magnitude))
+									return oldNamecall(self, unpack(args))
+								end
+							end
+						end
+					end
+					return oldNamecall(self, ...)
 				end))
 			end)
 		end
@@ -1384,7 +1421,7 @@ local AimbotCore = (function()
 				return
 			end
 
-			local maxRange = Core.MaxRange or 1000
+			local maxRange = Core.MaxRange or 1200
 			local now = os.clock()
 
 			if Core.LockPlayer then
@@ -1809,7 +1846,7 @@ local WidgetsModule = (function()
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		local dragging, dragStart, startPos, moved = false, nil, nil, false
 		b.InputBegan:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and not Mod.Locked then dragging = true; moved = false; dragStart = inp.Position; startPos = f.Position end end)
-		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
+		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
 		b.InputEnded:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and dragging then dragging = false; if not moved and onTap then pcall(onTap, b) end end end)
 		guis[name] = g; return g, b
 	end
@@ -2107,7 +2144,7 @@ local function CreateSlider(parent, key, text, minV, maxV, defV, cb)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then sliding = false end
 	end))
 	trackConn(UserInputService.InputChanged:Connect(function(inp)
-		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
 			setFromX(inp.Position.X)
 		end
 	end))
@@ -2173,11 +2210,11 @@ do
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v; AimbotCore.TargetPart = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
 	CreateDropdown(aimSec, "Priority", "Priority", { "Nearest", "Low HP", "Looking At Me" }, "Nearest", function(v) AimbotCore.TargetPriority = v end)
-	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1000, function(v) AimbotCore.MaxRange = v end)
+	CreateSlider(aimSec, "MaxRange", "Max Range", 100, 2500, 1200, function(v) AimbotCore.MaxRange = v end)
 	CreateToggle(aimSec, "Prediction", "Velocity Prediction", true, function(v) AimbotCore.PredictionEnabled = v end)
 	CreateSlider(aimSec, "PredAmt", "Prediction Amount", 0, 0.35, 0.12, function(v) AimbotCore.PredictionAmount = v end)
 	CreateToggle(aimSec, "FOVVis", "Show FOV Circle", false, function(v) if v then FOVModule.enable() else FOVModule.disable() end end)
-	CreateSlider(aimSec, "FOVRad", "FOV Radius", 20, 600, 100, function(v) FOVModule.setRadius(v) end)
+	CreateSlider(aimSec, "FOVRad", "FOV Radius", 20, 600, 120, function(v) FOVModule.setRadius(v) end)
 	CreateDropdown(aimSec, "FOVMode", "FOV Origin", { "Center", "Mouse" }, "Center", function(v) FOVModule.setMode(v) end)
 
 	local tracerSec = CreateSection(aimPage, "Tracers (3D Beam & 2D Line)")
