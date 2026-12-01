@@ -1,5 +1,5 @@
 --!nocheck
---[[ ETHEREAL HUB | Silent Aim + Avatar Facing Alignment (Buddy Sword X) & Tracers ]]
+--[[ ETHEREAL HUB | Silent Aim + Built-In Avatar Facing & Skill Lock Fix ]]
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local VirtualInputManager = nil
 pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v4.9.9"
+local APP_VERSION = "v5.0.0"
 local APP_AUTHOR = "ETHEREAL HUB"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -856,14 +856,13 @@ local FastAttackEngine = (function()
 end)()
 
 -- ============================================================
--- SILENT AIM (PLAYER / NPC TOGGLE + AVATAR FACING FOR BUDDY X)
+-- SILENT AIM (PLAYER / NPC TOGGLE + BUILT-IN FACING + SKILL REDIRECT)
 -- ============================================================
 local AimbotCore = (function()
 	local Core = {
 		SilentAimEnabled = true,
 		TargetPlayers = true,
 		TargetNPCs = true,
-		FaceTargetEnabled = true, -- Turns avatar toward target cleanly for moves like Buddy Sword X
 		TeamCheck = false,
 
 		AimMode = "360", -- "360", "FOV", "180"
@@ -891,6 +890,17 @@ local AimbotCore = (function()
 		Core._mouse = nil
 		pcall(function() if lp then Core._mouse = lp:GetMouse() end end)
 		return Core._mouse
+	end
+
+	local function isTargetMouse(self)
+		if not self then return false end
+		local mouse = getMouse()
+		if mouse and self == mouse then return true end
+		if typeof(self) == "Instance" then
+			local ok, isM = pcall(function() return self:IsA("Mouse") end)
+			if ok and isM then return true end
+		end
+		return false
 	end
 
 	local function alive(char)
@@ -1033,9 +1043,9 @@ local AimbotCore = (function()
 		return bestPart, bestChar
 	end
 
-	-- Rotates the character's root horizontally toward the target without locking movement or AutoRotate
+	-- Built into AimbotCore: turns avatar toward active target without locking movement or AutoRotate
 	local function faceTarget(aimPos)
-		if not Core.FaceTargetEnabled or not aimPos then return end
+		if not aimPos then return end
 		local char = lp and lp.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1046,7 +1056,6 @@ local AimbotCore = (function()
 		pcall(function()
 			hum.AutoRotate = true
 			local targetCF = CFrame.lookAt(hrp.Position, flatTarget)
-			-- Snap faster when Buddy Sword is equipped so X move direction matches immediately
 			local alpha = isBuddySwordEquipped() and 0.65 or 0.35
 			hrp.CFrame = hrp.CFrame:Lerp(targetCF, alpha)
 		end)
@@ -1072,8 +1081,7 @@ local AimbotCore = (function()
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
 				if State.Running and Core.SilentAimEnabled and not (checkcaller and checkcaller()) then
-					local mouse = getMouse()
-					if mouse and self == mouse and (key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction") then
+					if isTargetMouse(self) and (key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "Direction") then
 						local part, pos = getSilentAimPoint()
 						if part and pos then
 							if key == "Hit" then
@@ -1081,8 +1089,7 @@ local AimbotCore = (function()
 							elseif key == "Target" then
 								return part
 							else
-								local cam = Workspace.CurrentCamera
-								local origin = cam and cam.CFrame.Position or Vector3.zero
+								local origin = getOriginPos()
 								local delta = pos - origin
 								if delta.Magnitude > 0.001 then
 									if key == "UnitRay" then return Ray.new(origin, delta.Unit)
@@ -1279,7 +1286,7 @@ local WidgetsModule = (function()
 		local b = Instance.new("TextButton", f); b.Size = UDim2.fromScale(1, 1); b.BackgroundTransparency = 1; b.Text = label; b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		local dragging, dragStart, startPos, moved = false, nil, nil, false
 		b.InputBegan:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and not Mod.Locked then dragging = true; moved = false; dragStart = inp.Position; startPos = f.Position end end)
-		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
+		trackConn(UserInputService.InputChanged:Connect(function(inp) if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then local d = inp.Position - dragStart; if d.Magnitude > 8 then moved = true end; f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end))
 		b.InputEnded:Connect(function(inp) if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and dragging then dragging = false; if not moved and onTap then pcall(onTap, b) end end end)
 		guis[name] = g; return g, b
 	end
@@ -1579,9 +1586,6 @@ do
 	CreateToggle(aimSec, "TargetNPCs", "Target NPCs / Enemies", true, function(v)
 		AimbotCore.TargetNPCs = v
 	end)
-	CreateToggle(aimSec, "FaceTarget", "Face Target (Buddy X Aim)", true, function(v)
-		AimbotCore.FaceTargetEnabled = v
-	end)
 	CreateToggle(aimSec, "TeamCheck", "Team Check", false, function(v) AimbotCore.TeamCheck = v end)
 	CreateDropdown(aimSec, "Hitbox", "Hitbox Part", { "Head", "HumanoidRootPart" }, "Head", function(v) AimbotCore.TargetHitbox = v end)
 	CreateDropdown(aimSec, "AimMode", "Aim Mode", { "360", "FOV", "180" }, "360", function(v) AimbotCore.AimMode = v end)
@@ -1682,14 +1686,13 @@ do
 			local data = {
 				theme = State.ThemeName, font = State.FontName, bgIdx = State.BgIdx, rain = State.RainEnabled, rainCount = State.MaxRainDrops,
 				silentAim = AimbotCore.SilentAimEnabled, targetPlayers = AimbotCore.TargetPlayers, targetNPCs = AimbotCore.TargetNPCs,
-				faceTarget = AimbotCore.FaceTargetEnabled, teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox,
-				aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority, maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled,
-				predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius, fovMode = FOVModule.Mode, atkDelay = FastAttackEngine.Cooldown,
-				atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop, macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton,
-				soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey, soruDelay = SoruController.SkillDelay, espStyle = ESPModule.Style,
-				espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health, espDist = ESPModule.Distance, espChams = ESPModule.Chams,
-				lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue, sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed,
-				showFPS = State.ShowFPS,
+				teamCheck = AimbotCore.TeamCheck, hitbox = AimbotCore.TargetHitbox, aimMode = AimbotCore.AimMode, priority = AimbotCore.TargetPriority,
+				maxRange = AimbotCore.MaxRange, pred = AimbotCore.PredictionEnabled, predAmt = AimbotCore.PredictionAmount, fovRad = FOVModule.Radius,
+				fovMode = FOVModule.Mode, atkDelay = FastAttackEngine.Cooldown, atkRange = FastAttackEngine.Distance, macroLoop = MacroEngine.Loop,
+				macroSlot = MacroEngine.ActiveSlot, macroBtn = MacroEngine.ShowMobileButton, soruWpn = SoruController.SkillWeapon, soruKey = SoruController.SkillKey,
+				soruDelay = SoruController.SkillDelay, espStyle = ESPModule.Style, espBoxes = ESPModule.Boxes, espHealth = ESPModule.Health,
+				espDist = ESPModule.Distance, espChams = ESPModule.Chams, lockWid = WidgetsModule.Locked, walkVal = MovementEngine.WalkSpeedValue,
+				sJumpPow = MovementEngine.SuperJumpPower, flySpd = MovementEngine.FlySpeed, showFPS = State.ShowFPS,
 			}
 			exWrite(CONFIG_FILE, HttpService:JSONEncode(data))
 			if manual then Notify("Auto Save", "Configuration saved.", 2, true) end
