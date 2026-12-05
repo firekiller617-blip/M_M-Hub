@@ -19,7 +19,7 @@ local APP_VERSION = "v1.0"
 local APP_AUTHOR = "Firekiller"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
-local MODULE_BASE_URL = "" -- Set to raw base URL if loading remote modules, e.g. "https://raw.githubusercontent.com/<user>/<repo>/main"
+local MODULE_BASE_URL = ""
 
 local FONT_ORDER = { "Gotham", "GothamBold", "GothamBlack", "SourceSans", "Code" }
 local CurrentFontName = "Gotham"
@@ -409,15 +409,23 @@ local Notify = nil
 local introCompleted = false
 local uiOpened = false
 
+local function forceShowMain()
+    if ScreenGui then
+        ScreenGui.Enabled = true
+    end
+    if Main then
+        Main.Visible = true
+        Main.Size = UDim2.new(0, 440, 0, 300)
+        Main.Position = UDim2.new(0.5, -220, 0.5, -150)
+    end
+end
+
 local function triggerUIOpen()
     if introCompleted and uiReadyToOpen and not uiOpened then
         uiOpened = true
+        forceShowMain()
         if maximizeUI then
             pcall(maximizeUI)
-        elseif Main then
-            Main.Visible = true
-            Main.Size = UDim2.new(0, 440, 0, 300)
-            Main.Position = UDim2.new(0.5, -220, 0.5, -150)
         end
         if Notify then
             Notify(APP_TITLE, "Version " .. APP_VERSION .. " by " .. APP_AUTHOR .. " ready.")
@@ -502,8 +510,8 @@ local function playCinematicIntro(onFinish)
         TweenService:Create(haloStroke, TweenInfo.new(0.85), { Transparency = 1 }):Play()
 
         local elapsed = 0
-        local minDuration = 1.4
-        local maxWait = 4.0
+        local minDuration = 1.2
+        local maxWait = 2.5
         while elapsed < maxWait do
             if elapsed >= minDuration and uiReadyToOpen then
                 break
@@ -512,13 +520,6 @@ local function playCinematicIntro(onFinish)
             elapsed = elapsed + 0.05
         end
 
-        TweenService:Create(scale, TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.In), { Scale = 1.25 }):Play()
-        TweenService:Create(title, TweenInfo.new(0.3), { TextTransparency = 1 }):Play()
-        TweenService:Create(sub, TweenInfo.new(0.3), { TextTransparency = 1 }):Play()
-        TweenService:Create(logoImg, TweenInfo.new(0.3), { ImageTransparency = 1 }):Play()
-        TweenService:Create(bg, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
-
-        task.wait(0.35)
         pcall(function() introGui:Destroy() end)
         if onFinish then onFinish() end
     end)
@@ -531,11 +532,10 @@ task.spawn(function()
     end)
 end)
 
-task.delay(4.5, function()
-    if not introCompleted then
-        introCompleted = true
-        triggerUIOpen()
-    end
+task.delay(3.0, function()
+    introCompleted = true
+    triggerUIOpen()
+    forceShowMain()
 end)
 
 -- ============================================================
@@ -644,7 +644,7 @@ Main.Visible = false
 Main.Size = UDim2.new(0, 440, 0, 300)
 Main.Position = UDim2.new(0.5, -220, 0.5, -150)
 Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
-Main.BackgroundTransparency = 0.22
+Main.BackgroundTransparency = 0.2
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Active = true
@@ -874,38 +874,17 @@ local function createHeaderBtn(symbol, offsetRight, color, callback)
 end
 
 local function minimizeUI()
-    TweenService:Create(Main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
-        Size = UDim2.new(0, 0, 0, 0), Position = UDim2.new(0.5, 0, 0.5, 0)
-    }):Play()
-    task.wait(0.25)
     Main.Visible = false
     FloatingOpen.Visible = true
     Notify(APP_TITLE, "Minimized. Tap floating button to reopen.")
 end
 
-local opening = false
 maximizeUI = function()
-    if opening then return end
-    opening = true
     FloatingOpen.Visible = false
-    Main.Visible = true
-    Main.Size = UDim2.new(0, 0, 0, 0)
-    Main.Position = UDim2.new(0.5, 0, 0.5, 0)
-    local openTween = TweenService:Create(Main, TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+    forceShowMain()
+    TweenService:Create(Main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
         Size = UDim2.new(0, 440, 0, 300), Position = UDim2.new(0.5, -220, 0.5, -150)
-    })
-    openTween.Completed:Connect(function()
-        opening = false
-    end)
-    openTween:Play()
-    task.delay(0.45, function()
-        opening = false
-        if Main and not Main.Visible then
-            Main.Visible = true
-            Main.Size = UDim2.new(0, 440, 0, 300)
-            Main.Position = UDim2.new(0.5, -220, 0.5, -150)
-        end
-    end)
+    }):Play()
 end
 
 local function fullCloseUI()
