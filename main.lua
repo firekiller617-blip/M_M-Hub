@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY v3.2.0 :: Smooth Aimbot + Shake-Free Camera + Full Auto Bounty (by firekiller)
+-- ETHEREAL BOUNTY v3.3.0 :: Silent Aimbot + Weapon Cycling + Fixed UI & Void (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -13,10 +13,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 export type RuntimeState = "Idle" | "Hunting" | "Panic" | "Hopping"
+export type AimPriority = "Nearest" | "Lowest HP" | "Selected"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "3.2.0",
+	Version = "3.3.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -30,18 +31,20 @@ local EtherealBounty = {
 		},
 		["Panic % Health"] = { 35, 55 },
 		["Chatting"] = {},
-		["Lock Cam"] = true,
+		["Lock Cam"] = false,
 		["Hop Region"] = "Singapore",
 		["Min Bounty"] = 0,
 		["Max Bounty"] = 100000000,
 		["Random Y Tween"] = false,
-		["Click Delay"] = 0.16,
+		["Click Delay"] = 0.14,
 	},
 	Hunter = {
 		["Auto Bounty"] = true,
 		["Auto Attack"] = true,
 		["Aimbot"] = true,
-		["Aim Smoothness"] = 0.28, -- 0.08 (very smooth) to 0.85 (snappy)
+		["Aim Priority"] = ("Nearest" :: AimPriority), -- "Nearest" | "Lowest HP" | "Selected"
+		["Selected Target"] = "",
+		["Silent Aim"] = true, -- Aims toward target without forcing Camlock
 		["Move Mode"] = "Instant TP", -- "Instant TP" | "Fly"
 		["Use Blade F On TP"] = true,
 		["Fly Speed"] = 260,
@@ -91,27 +94,27 @@ local EtherealBounty = {
 	Skills = {
 		["Melee"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.08, 0.15 },
-			["X"] = { true, 0.15, 0.20 },
-			["C"] = { true, 0.20, 0.15 },
-		},
-		["Blox Fruit"] = {
-			["Enabled"] = { true, true },
-			["Z"] = { true, 0.20, 0.25 },
-			["X"] = { true, 0.20, 0.25 },
-			["C"] = { true, 0.20, 0.25 },
-			["V"] = { true, 0.25, 0.25 },
-			["F"] = { true, 0.10, 0.25 },
+			["Z"] = { true, 0.06, 0.12 },
+			["X"] = { true, 0.08, 0.14 },
+			["C"] = { true, 0.08, 0.14 },
 		},
 		["Sword"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.15, 0.20 },
-			["X"] = { true, 0.15, 0.20 },
+			["Z"] = { true, 0.06, 0.12 },
+			["X"] = { true, 0.08, 0.14 },
+		},
+		["Blox Fruit"] = {
+			["Enabled"] = { true, true },
+			["Z"] = { true, 0.08, 0.14 },
+			["X"] = { true, 0.08, 0.14 },
+			["C"] = { true, 0.08, 0.14 },
+			["V"] = { true, 0.10, 0.16 },
+			["F"] = { true, 0.06, 0.12 },
 		},
 		["Gun"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.15, 0.20 },
-			["X"] = { true, 0.15, 0.20 },
+			["Z"] = { true, 0.06, 0.12 },
+			["X"] = { true, 0.08, 0.14 },
 		},
 	},
 	Macro = {
@@ -149,18 +152,20 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE: SMOOTH AIMBOT, INSTANT TP + BLADE F, FLY, COMBO & VOID MOVE
+-- 1. RUNTIME ENGINE: SILENT AIMBOT, WEAPON CYCLING, INSTANT TP & VOID MOVE
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
 Engine.Cooldowns = {} :: { [string]: number }
 Engine.TargetPlayer = nil :: Player?
-Engine.CurrentAimPos = nil :: Vector3?
+Engine.AimPoint = nil :: Vector3?
+Engine.ActiveCategory = "Melee"
 Engine.LastTpTarget = nil :: Player?
 Engine.LastTpPos = nil :: Vector3?
 Engine.LastBladeFCast = 0
 Engine.LastVoidMove = 0
 Engine.LastAttack = 0
+Engine.LastWeaponSwap = 0
 Engine.LastV3 = 0
 Engine.LastV4 = 0
 Engine.LastHaki = 0
@@ -176,6 +181,7 @@ local saveConfigRef: (() -> ())? = nil
 local queueTeleportOnce = false
 
 local SKILL_ORDER = { "Z", "X", "C", "V", "F" }
+local WEAPON_CYCLE = { "Melee", "Sword", "Blox Fruit", "Gun" }
 local KEY_MAP: { [string]: Enum.KeyCode } = {
 	Z = Enum.KeyCode.Z,
 	X = Enum.KeyCode.X,
@@ -184,10 +190,23 @@ local KEY_MAP: { [string]: Enum.KeyCode } = {
 	F = Enum.KeyCode.F,
 }
 
+local function getAimScreenCoords(worldPos: Vector3?): (number, number)
+	local cam = Workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	if cam and worldPos then
+		local screenPt, onScreen = cam:WorldToViewportPoint(worldPos)
+		if onScreen and screenPt.Z > 0 then
+			return math.clamp(math.floor(screenPt.X), 1, math.max(1, math.floor(vp.X - 1))),
+				math.clamp(math.floor(screenPt.Y), 1, math.max(1, math.floor(vp.Y - 1)))
+		end
+	end
+	return math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
+end
+
 local function sendKey(keyCode: Enum.KeyCode)
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.delay(0.04, function()
+		task.delay(0.035, function()
 			pcall(function()
 				VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 			end)
@@ -195,16 +214,14 @@ local function sendKey(keyCode: Enum.KeyCode)
 	end)
 end
 
-local function sendM1()
-	local cam = Workspace.CurrentCamera
-	local vp = if cam then cam.ViewportSize else Vector2.new(640, 360)
-	local cx = math.floor(vp.X * 0.5)
-	local cy = math.floor(vp.Y * 0.5)
+local function sendM1At(worldPos: Vector3?)
+	local x, y = getAimScreenCoords(worldPos)
 	pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+		VirtualInputManager:SendMouseMoveEvent(x, y, game)
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
 		task.delay(0.03, function()
 			pcall(function()
-				VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+				VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
 			end)
 		end)
 	end)
@@ -368,19 +385,41 @@ function Engine.FindTarget(): Player?
 		return nil
 	end
 	local myChar = lp.Character
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	local myLevel = Engine.GetPlayerLevel(lp)
 	local range = EtherealBounty.Hunter["Level Range"]
+	local priority = EtherealBounty.Hunter["Aim Priority"]
+
+	if priority == "Selected" then
+		local wanted = string.lower(EtherealBounty.Hunter["Selected Target"])
+		if #wanted > 0 then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if Engine.IsValidTarget(plr, myLevel, range) then
+					if string.find(string.lower(plr.Name), wanted, 1, true) or string.find(string.lower(plr.DisplayName), wanted, 1, true) then
+						return plr
+					end
+				end
+			end
+		end
+	end
 
 	local bestPlr: Player? = nil
-	local bestDist = math.huge
+	local bestScore = math.huge
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if Engine.IsValidTarget(plr, myLevel, range) then
-			local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			local dist = if myRoot and root then (root.Position - myRoot.Position).Magnitude else 0
-			if dist < bestDist then
-				bestDist = dist
+			local root = plr.Character and (plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
+			local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			local score = math.huge
+			if priority == "Lowest HP" and hum then
+				score = hum.Health
+			elseif myRoot and root then
+				score = (root.Position - myRoot.Position).Magnitude
+			else
+				score = 0
+			end
+			if score < bestScore then
+				bestScore = score
 				bestPlr = plr
 			end
 		end
@@ -388,53 +427,111 @@ function Engine.FindTarget(): Player?
 	return bestPlr
 end
 
+local function matchesCategory(toolName: string, category: string): boolean
+	local n = string.lower(toolName)
+	local cat = string.lower(category)
+	if cat == "blox fruit" then
+		return string.find(n, "fruit", 1, true) ~= nil
+			or string.find(n, "blade", 1, true) ~= nil
+			or string.find(n, "dough", 1, true) ~= nil
+			or string.find(n, "leopard", 1, true) ~= nil
+			or string.find(n, "kitsune", 1, true) ~= nil
+			or string.find(n, "portal", 1, true) ~= nil
+			or string.find(n, "buddha", 1, true) ~= nil
+			or string.find(n, "magma", 1, true) ~= nil
+			or string.find(n, "light", 1, true) ~= nil
+			or string.find(n, "ice", 1, true) ~= nil
+			or string.find(n, "flame", 1, true) ~= nil
+			or string.find(n, "dark", 1, true) ~= nil
+			or string.find(n, "venom", 1, true) ~= nil
+			or string.find(n, "shadow", 1, true) ~= nil
+			or string.find(n, "mammoth", 1, true) ~= nil
+			or string.find(n, "dragon", 1, true) ~= nil
+			or string.find(n, "phoenix", 1, true) ~= nil
+			or string.find(n, "rumble", 1, true) ~= nil
+			or string.find(n, "spirit", 1, true) ~= nil
+			or string.find(n, "control", 1, true) ~= nil
+	elseif cat == "sword" then
+		return string.find(n, "sword", 1, true) ~= nil
+			or string.find(n, "katana", 1, true) ~= nil
+			or string.find(n, "cutlass", 1, true) ~= nil
+			or string.find(n, " saber", 1, true) ~= nil
+			or string.find(n, "saber", 1, true) ~= nil
+			or string.find(n, "bisento", 1, true) ~= nil
+			or string.find(n, "trident", 1, true) ~= nil
+			or string.find(n, "yami", 1, true) ~= nil
+			or string.find(n, "ttk", 1, true) ~= nil
+			or string.find(n, "cdk", 1, true) ~= nil
+			or string.find(n, "anchor", 1, true) ~= nil
+	elseif cat == "gun" then
+		return string.find(n, "gun", 1, true) ~= nil
+			or string.find(n, "pistol", 1, true) ~= nil
+			or string.find(n, "rifle", 1, true) ~= nil
+			or string.find(n, "bow", 1, true) ~= nil
+			or string.find(n, "musket", 1, true) ~= nil
+			or string.find(n, "flintlock", 1, true) ~= nil
+			or string.find(n, "slingshot", 1, true) ~= nil
+			or string.find(n, "guitar", 1, true) ~= nil
+			or string.find(n, "kabucha", 1, true) ~= nil
+			or string.find(n, "bazaar", 1, true) ~= nil
+	elseif cat == "melee" then
+		return string.find(n, "combat", 1, true) ~= nil
+			or string.find(n, "melee", 1, true) ~= nil
+			or string.find(n, "style", 1, true) ~= nil
+			or string.find(n, "fighting", 1, true) ~= nil
+			or string.find(n, "step", 1, true) ~= nil
+			or string.find(n, "claw", 1, true) ~= nil
+			or string.find(n, "talon", 1, true) ~= nil
+			or string.find(n, "karate", 1, true) ~= nil
+			or string.find(n, "sanguine", 1, true) ~= nil
+			or string.find(n, "godhuman", 1, true) ~= nil
+			or string.find(n, "superhuman", 1, true) ~= nil
+			or string.find(n, "dragon breath", 1, true) ~= nil
+	end
+	return false
+end
+
 function Engine.EquipToolByCategory(category: string?): Tool?
 	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
-	local backpack = lp and lp:FindFirstChildClass("Backpack")
+	local backpack = lp and lp:FindFirstChildOfClass("Backpack")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not backpack or not hum then
 		return nil
 	end
 
 	local equipped = char:FindFirstChildOfClass("Tool")
-	if equipped and not category then
+	if not category then
 		return equipped
 	end
 
-	local catLower = if category then string.lower(category) else ""
-	local fallback: Tool? = nil
+	if equipped and matchesCategory(equipped.Name, category) then
+		Engine.ActiveCategory = category
+		return equipped
+	end
 
 	for _, item in ipairs(backpack:GetChildren()) do
-		if item:IsA("Tool") then
-			if not fallback then
-				fallback = item
-			end
-			local n = string.lower(item.Name)
-			if catLower == "blox fruit" and (string.find(n, "blade", 1, true) or string.find(n, "fruit", 1, true)) then
+		if item:IsA("Tool") and matchesCategory(item.Name, category) then
+			pcall(function()
 				hum:EquipTool(item)
-				return item
-			elseif catLower == "sword" and (string.find(n, "sword", 1, true) or string.find(n, "katana", 1, true) or string.find(n, "cutlass", 1, true) or string.find(n, "blade", 1, true)) then
-				hum:EquipTool(item)
-				return item
-			elseif catLower == "gun" and (string.find(n, "gun", 1, true) or string.find(n, "pistol", 1, true) or string.find(n, "rifle", 1, true) or string.find(n, "bow", 1, true) or string.find(n, "musket", 1, true)) then
-				hum:EquipTool(item)
-				return item
-			elseif catLower == "melee" and (string.find(n, "combat", 1, true) or string.find(n, "melee", 1, true) or string.find(n, "style", 1, true) or string.find(n, "fighting", 1, true)) then
-				hum:EquipTool(item)
-				return item
-			end
+			end)
+			Engine.ActiveCategory = category
+			return item
 		end
 	end
 
-	if equipped then
-		return equipped
+	-- Fallback: if a category has no named match, pick an unused tool when cycling
+	for _, item in ipairs(backpack:GetChildren()) do
+		if item:IsA("Tool") then
+			pcall(function()
+				hum:EquipTool(item)
+			end)
+			Engine.ActiveCategory = category
+			return item
+		end
 	end
-	if fallback then
-		hum:EquipTool(fallback)
-		return fallback
-	end
-	return nil
+
+	return equipped
 end
 
 function Engine.TriggerBladeFruitF()
@@ -449,9 +546,9 @@ function Engine.TriggerBladeFruitF()
 	sendKey(Enum.KeyCode.F)
 end
 
--- Smooth frame-based aimbot (called on RenderStepped to eliminate camera shake)
-function Engine.StepSmoothAim(dt: number)
-	if not EtherealBounty.Hunter["Aimbot"] and not EtherealBounty.Setup["Lock Cam"] then
+-- Computes target aim point & aims silently toward target without forcing Camlock
+function Engine.ComputeAndApplyAim()
+	if not EtherealBounty.Hunter["Aimbot"] then
 		return
 	end
 	local target = Engine.TargetPlayer
@@ -459,41 +556,36 @@ function Engine.StepSmoothAim(dt: number)
 	local targetRoot = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	local head = char and (char:FindFirstChild("Head") :: BasePart?)
 	if not target or not targetRoot then
+		Engine.AimPoint = nil
 		return
 	end
 
-	local aimPos = if head then head.Position else (targetRoot.Position + Vector3.new(0, 1.2, 0))
+	local basePos = if head then head.Position:Lerp(targetRoot.Position, 0.35) else targetRoot.Position
 	if EtherealBounty.Hunter["Predict Move"] then
-		local dist = 0
-		local myRoot = Players.LocalPlayer and Players.LocalPlayer.Character and (Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
-		if myRoot then
-			dist = (targetRoot.Position - myRoot.Position).Magnitude
-		end
-		local leadTime = math.clamp(dist / 260, 0.04, 0.22)
-		aimPos += targetRoot.AssemblyLinearVelocity * leadTime
+		local lp = Players.LocalPlayer
+		local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
+		local dist = if myRoot then (targetRoot.Position - myRoot.Position).Magnitude else 20
+		local lead = math.clamp(dist / 240, 0.03, 0.20)
+		basePos += targetRoot.AssemblyLinearVelocity * lead
 	end
-	Engine.CurrentAimPos = aimPos
+	Engine.AimPoint = basePos
 
-	local cam = Workspace.CurrentCamera
-	if cam then
-		if cam.CameraType ~= Enum.CameraType.Custom then
-			cam.CameraType = Enum.CameraType.Custom
-		end
-		local desiredCamCf = CFrame.lookAt(cam.CFrame.Position, aimPos)
-		local smooth = math.clamp(EtherealBounty.Hunter["Aim Smoothness"], 0.05, 0.9)
-		local alpha = 1 - ((1 - smooth) ^ (dt * 60))
-		cam.CFrame = cam.CFrame:Lerp(desiredCamCf, math.clamp(alpha, 0.05, 0.85))
-	end
-
-	-- Gently align character yaw toward target without micro-jitter
 	local lp = Players.LocalPlayer
 	local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	if myRoot then
-		local flatGoal = Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z)
-		if (flatGoal - myRoot.Position).Magnitude > 0.25 then
-			local desiredBodyCf = CFrame.lookAt(myRoot.Position, flatGoal)
-			local bodyAlpha = math.clamp(EtherealBounty.Hunter["Aim Smoothness"] * 0.65, 0.08, 0.55)
-			myRoot.CFrame = myRoot.CFrame:Lerp(desiredBodyCf, bodyAlpha)
+		local lookGoal = Vector3.new(basePos.X, myRoot.Position.Y, basePos.Z)
+		if (lookGoal - myRoot.Position).Magnitude > 0.2 then
+			myRoot.CFrame = CFrame.lookAt(myRoot.Position, lookGoal)
+		end
+	end
+
+	-- Optional Lock Cam only if user explicitly enables Setup["Lock Cam"]
+	if EtherealBounty.Setup["Lock Cam"] then
+		local cam = Workspace.CurrentCamera
+		if cam then
+			cam.CameraType = Enum.CameraType.Custom
+			local goalCf = CFrame.lookAt(cam.CFrame.Position, basePos)
+			cam.CFrame = cam.CFrame:Lerp(goalCf, 0.22)
 		end
 	end
 end
@@ -536,32 +628,36 @@ function Engine.StepAbilities()
 	end
 end
 
-function Engine.PerformAttackAndSkills(_targetChar: Model)
+function Engine.PerformAttackAndSkills(targetChar: Model)
 	if not EtherealBounty.Hunter["Auto Attack"] then
 		return
 	end
 
-	local clickDelay = math.max(0.06, EtherealBounty.Setup["Click Delay"])
-	local canM1 = (os.clock() - Engine.LastAttack) >= clickDelay
-	if canM1 then
-		Engine.LastAttack = os.clock()
-		local tool = Engine.EquipToolByCategory(nil)
-		if tool then
-			pcall(function()
-				tool:Activate()
-			end)
-		end
-		sendM1()
+	Engine.ComputeAndApplyAim()
+	local aimPos = Engine.AimPoint
+	if not aimPos then
+		local tr = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		aimPos = tr and tr.Position
 	end
 
-	local categories = if EtherealBounty.Hunter["Gun Mode"]
-		then { "Gun", "Melee", "Sword", "Blox Fruit" }
-		else { "Melee", "Sword", "Blox Fruit", "Gun" }
+	local categories: { string } = {}
+	if EtherealBounty.Macro.Enabled and #EtherealBounty.Macro.Skills > 0 then
+		for _, step in ipairs(EtherealBounty.Macro.Skills) do
+			if typeof(step) == "table" and typeof(step[1]) == "string" then
+				table.insert(categories, step[1])
+			end
+		end
+	else
+		categories = WEAPON_CYCLE
+	end
+	if EtherealBounty.Hunter["Gun Mode"] then
+		table.insert(categories, 1, "Gun")
+	end
 
 	local firedSkill = false
 	for _, catName in ipairs(categories) do
 		local catTable = (EtherealBounty.Skills :: any)[catName]
-		if typeof(catTable) == "table" then
+		if typeof(catTable) == "table" and (typeof(catTable.Enabled) ~= "table" or catTable.Enabled[1] ~= false) then
 			for _, keyName in ipairs(SKILL_ORDER) do
 				local skillTuple = catTable[keyName]
 				if typeof(skillTuple) == "table" and skillTuple[1] == true then
@@ -569,19 +665,25 @@ function Engine.PerformAttackAndSkills(_targetChar: Model)
 					local readyAt = Engine.Cooldowns[cdKey] or 0
 					if os.clock() >= readyAt then
 						local preDelay = tonumber(skillTuple[2]) or 0.05
-						local postDelay = tonumber(skillTuple[3]) or 0.15
-						Engine.Cooldowns[cdKey] = os.clock() + math.max(0.35, preDelay + postDelay + 0.20)
+						local postDelay = tonumber(skillTuple[3]) or 0.12
+						Engine.Cooldowns[cdKey] = os.clock() + math.max(0.28, preDelay + postDelay + 0.12)
 
-						Engine.EquipToolByCategory(catName)
+						local equipped = Engine.EquipToolByCategory(catName)
+						Engine.ComputeAndApplyAim()
 						local kc = KEY_MAP[keyName]
 						if kc then
 							sendKey(kc)
 						end
-						task.delay(0.06, function()
-							sendM1()
+						if equipped then
+							pcall(function()
+								equipped:Activate()
+							end)
+						end
+						task.delay(0.05, function()
+							sendM1At(Engine.AimPoint or aimPos)
 						end)
 						firedSkill = true
-						Engine.Log(string.format("%s [%s] + M1", catName, keyName))
+						Engine.Log(string.format("[%s] %s + M1", catName, keyName))
 						break
 					end
 				end
@@ -592,8 +694,29 @@ function Engine.PerformAttackAndSkills(_targetChar: Model)
 		end
 	end
 
-	if not firedSkill and not canM1 then
-		sendM1()
+	-- Cycle weapons & M1 continuously between skill cooldowns
+	local clickDelay = math.max(0.06, EtherealBounty.Setup["Click Delay"])
+	if (os.clock() - Engine.LastAttack) >= clickDelay then
+		Engine.LastAttack = os.clock()
+		if (os.clock() - Engine.LastWeaponSwap) >= 0.35 then
+			Engine.LastWeaponSwap = os.clock()
+			local curIdx = 1
+			for i, c in ipairs(WEAPON_CYCLE) do
+				if c == Engine.ActiveCategory then
+					curIdx = i
+					break
+				end
+			end
+			local nextCat = WEAPON_CYCLE[(curIdx % #WEAPON_CYCLE) + 1]
+			Engine.EquipToolByCategory(nextCat)
+		end
+		local tool = Engine.EquipToolByCategory(nil)
+		if tool then
+			pcall(function()
+				tool:Activate()
+			end)
+		end
+		sendM1At(aimPos)
 	end
 end
 
@@ -601,7 +724,7 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	if not EtherealBounty.Hunter["Void Move"] then
 		return
 	end
-	if (os.clock() - Engine.LastVoidMove) < 1.2 then
+	if (os.clock() - Engine.LastVoidMove) < 0.85 then
 		return
 	end
 	local targetRoot = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -619,14 +742,22 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	end
 
 	local fallLimit = Workspace.FallenPartsDestroyHeight
-	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 120 else -5000
+	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 250 else -6000
+	local voidCf = CFrame.new(targetRoot.Position.X, voidY, targetRoot.Position.Z)
+
 	pcall(function()
-		targetRoot.AssemblyLinearVelocity = Vector3.new(0, -600, 0)
-		targetRoot.CFrame = CFrame.new(targetRoot.Position.X, voidY, targetRoot.Position.Z)
+		for _, part in ipairs(targetChar:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.AssemblyLinearVelocity = Vector3.new(0, -1200, 0)
+				part.Velocity = Vector3.new(0, -1200, 0)
+			end
+		end
+		targetChar:PivotTo(voidCf)
+		targetRoot.CFrame = voidCf
 	end)
+	Engine.Log(string.format("Void -> %s (%s %s)", targetChar.Name, cat, keyName))
 end
 
--- Only snap when target changes or moves noticeably so the character doesn't shake in place
 function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3, forceSnap: boolean)
 	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
@@ -675,7 +806,7 @@ function Engine.StepBountyHunt(dt: number)
 		Engine.EmptySince = nil
 		Engine.LastTpTarget = nil
 		Engine.LastTpPos = nil
-		Engine.CurrentAimPos = nil
+		Engine.AimPoint = nil
 		if Engine.TargetPlayer then
 			Engine.TargetPlayer = nil
 			if Engine.OnTargetChange then
@@ -718,7 +849,7 @@ function Engine.StepBountyHunt(dt: number)
 			end
 		else
 			Engine.LastTpTarget = nil
-			Engine.CurrentAimPos = nil
+			Engine.AimPoint = nil
 			if not Engine.EmptySince then
 				Engine.EmptySince = os.clock()
 			end
@@ -742,7 +873,7 @@ function Engine.StepBountyHunt(dt: number)
 				aimPoint += targetRoot.AssemblyLinearVelocity * 0.10
 			end
 
-			local offset = Vector3.new(0, 3.2, -3.0)
+			local offset = Vector3.new(0, 3.0, -3.0)
 			if EtherealBounty.Hunter["Random Position"] then
 				offset = Vector3.new(0, 4.5, -3.5)
 			elseif EtherealBounty.Hunter["Hit And Run"] then
@@ -754,6 +885,7 @@ function Engine.StepBountyHunt(dt: number)
 			if isNewTarget and EtherealBounty.Hunter["Move Mode"] == "Instant TP" then
 				Engine.TriggerBladeFruitF()
 			end
+			Engine.ComputeAndApplyAim()
 			Engine.StepAbilities()
 			Engine.PerformAttackAndSkills(current.Character)
 			Engine.ExecuteVoidMove(current.Character)
@@ -924,7 +1056,6 @@ local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local CONFIG_FILE = "EtherealBounty_Config.json"
 
 local lp = Players.LocalPlayer
-local camera = Workspace.CurrentCamera
 local parentGui: Instance = CoreGui
 pcall(function()
 	local g = (gethui :: any)()
@@ -1187,17 +1318,6 @@ main.BorderSizePixel = 0
 main.ClipsDescendants = true
 main.Parent = gui
 Instance.new("UICorner", main).CornerRadius = UDim.new(0, 22)
-
-local mainScale = Instance.new("UIScale")
-mainScale.Parent = main
-local function updateMobileScale()
-	local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	mainScale.Scale = math.clamp(math.min((vp.X - 24) / 440, (vp.Y - 24) / 300), 0.65, 1)
-end
-updateMobileScale()
-if camera then
-	camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateMobileScale)
-end
 
 local mainStroke = Instance.new("UIStroke")
 mainStroke.Thickness = 1.2
@@ -2348,7 +2468,7 @@ local function updateEspEntry(entry: ESPEntry)
 	end
 
 	local char = player.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hrp = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local head = char and char:FindFirstChild("Head")
 
@@ -2360,7 +2480,7 @@ local function updateEspEntry(entry: ESPEntry)
 		return
 	end
 
-	local myRoot = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	local dist = if myRoot then math.floor((hrp.Position - myRoot.Position).Magnitude) else 0
 	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
 	local level, fruit, bounty = getPlayerStats(player)
@@ -2585,21 +2705,30 @@ end)
 -- 5. POPULATE TABS & WIRE ETHEREAL BOUNTY
 -- ============================================================================
 local hunterTab = registerTab("Hunter", "Hunter")
-local hunterCard = createCard(hunterTab, "Auto Bounty & Movement")
+local hunterCard = createCard(hunterTab, "Auto Bounty & Aimbot")
 addToggle(hunterCard, "Auto Bounty", "Hunts targets outside safezone", EtherealBounty.Hunter["Auto Bounty"], function(v)
 	EtherealBounty.Hunter["Auto Bounty"] = v
 	if v then
 		Engine.TriggerImmediateHunt()
 	end
 end)
-addToggle(hunterCard, "Auto Attack", "All skills + M1 in-between & CDs", EtherealBounty.Hunter["Auto Attack"], function(v)
+addToggle(hunterCard, "Auto Attack", "Cycles Sword/Melee/Fruit/Gun + Skills + M1", EtherealBounty.Hunter["Auto Attack"], function(v)
 	EtherealBounty.Hunter["Auto Attack"] = v
 end)
-addToggle(hunterCard, "Aimbot", "Smoothly aims camera & target lock", EtherealBounty.Hunter["Aimbot"], function(v)
+addToggle(hunterCard, "Aimbot", "Aims toward target without Camlock", EtherealBounty.Hunter["Aimbot"], function(v)
 	EtherealBounty.Hunter["Aimbot"] = v
 end)
-addSlider(hunterCard, "Aim Smoothness", 0.05, 0.9, EtherealBounty.Hunter["Aim Smoothness"], 0.05, function(v)
-	EtherealBounty.Hunter["Aim Smoothness"] = v
+addChoice(hunterCard, "Aim Priority", { "Nearest", "Lowest HP", "Selected" }, 1, function(v)
+	EtherealBounty.Hunter["Aim Priority"] = v :: AimPriority
+	Engine.TargetPlayer = nil
+	Engine.TriggerImmediateHunt()
+end)
+addInput(hunterCard, "Selected Player", "Username or display name...", EtherealBounty.Hunter["Selected Target"], function(v)
+	EtherealBounty.Hunter["Selected Target"] = v
+	if EtherealBounty.Hunter["Aim Priority"] == "Selected" then
+		Engine.TargetPlayer = nil
+		Engine.TriggerImmediateHunt()
+	end
 end)
 addChoice(hunterCard, "Move Mode", { "Instant TP", "Fly" }, 1, function(v)
 	EtherealBounty.Hunter["Move Mode"] = v
@@ -2614,7 +2743,7 @@ end)
 addSlider(hunterCard, "Fly Speed", 60, 600, EtherealBounty.Hunter["Fly Speed"], 20, function(v)
 	EtherealBounty.Hunter["Fly Speed"] = v
 end)
-addToggle(hunterCard, "Void Move", "Uses void skill + target void pull", EtherealBounty.Hunter["Void Move"], function(v)
+addToggle(hunterCard, "Void Move", "Uses void skill + pulls target into void", EtherealBounty.Hunter["Void Move"], function(v)
 	EtherealBounty.Hunter["Void Move"] = v
 end)
 addChoice(hunterCard, "Void Skill Cat", { "Blox Fruit", "Sword", "Melee", "Gun" }, 1, function(v)
@@ -2720,7 +2849,7 @@ end)
 addToggle(setupCard, "Auto Team", nil, EtherealBounty.Setup["Auto Team"].Enabled, function(v)
 	EtherealBounty.Setup["Auto Team"].Enabled = v
 end)
-addToggle(setupCard, "Lock Cam", nil, EtherealBounty.Setup["Lock Cam"], function(v)
+addToggle(setupCard, "Lock Cam", "Optional manual camera lock", EtherealBounty.Setup["Lock Cam"], function(v)
 	EtherealBounty.Setup["Lock Cam"] = v
 end)
 addToggle(setupCard, "Random Y Tween", nil, EtherealBounty.Setup["Random Y Tween"], function(v)
@@ -2751,7 +2880,7 @@ addButton(macroCard, "Fire Next Skill + M1", function()
 	if Engine.TargetPlayer and Engine.TargetPlayer.Character then
 		Engine.PerformAttackAndSkills(Engine.TargetPlayer.Character)
 	else
-		sendM1()
+		sendM1At(Engine.AimPoint)
 	end
 	Notify("Combo", "Fired skill + M1")
 end)
@@ -2818,8 +2947,10 @@ Engine.OnLog = function(entry: string)
 	latestLogLbl.Text = "  " .. entry
 end
 
-RunService.RenderStepped:Connect(function(dt: number)
-	Engine.StepSmoothAim(dt)
+RunService.RenderStepped:Connect(function()
+	if EtherealBounty.Hunter["Auto Bounty"] and EtherealBounty.State == "Hunting" then
+		Engine.ComputeAndApplyAim()
+	end
 end)
 
 local loopTimer = 0
