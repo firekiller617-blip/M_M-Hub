@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY v3.4.0 :: No Mouse Cursor + Fixed UI + Working Aimbot (by firekiller)
+-- ETHEREAL BOUNTY v3.5.0 :: Continuous Skills + Smooth Move + Public Hop + Void Pull (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -17,7 +17,7 @@ export type AimPriority = "Nearest" | "Lowest HP" | "Selected"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "3.4.0",
+	Version = "3.5.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -36,20 +36,20 @@ local EtherealBounty = {
 		["Min Bounty"] = 0,
 		["Max Bounty"] = 100000000,
 		["Random Y Tween"] = false,
-		["Click Delay"] = 0.14,
+		["Click Delay"] = 0.09,
 	},
 	Hunter = {
 		["Auto Bounty"] = true,
 		["Auto Attack"] = true,
 		["Aimbot"] = true,
-		["Aim Priority"] = ("Nearest" :: AimPriority), -- "Nearest" | "Lowest HP" | "Selected"
+		["Aim Priority"] = ("Nearest" :: AimPriority),
 		["Selected Target"] = "",
 		["Move Mode"] = "Instant TP", -- "Instant TP" | "Fly"
 		["Use Blade F On TP"] = true,
-		["Fly Speed"] = 260,
+		["Fly Speed"] = 280,
 		["Void Move"] = false,
-		["Void Skill Category"] = "Blox Fruit", -- "Blox Fruit" | "Sword" | "Melee" | "Gun"
-		["Void Skill Key"] = "C", -- "Z" | "X" | "C" | "V" | "F"
+		["Void Skill Category"] = "Blox Fruit",
+		["Void Skill Key"] = "C",
 		["Auto V3"] = true,
 		["Auto V4"] = true,
 		["Auto Haki"] = true,
@@ -71,7 +71,7 @@ local EtherealBounty = {
 	},
 	ESP = {
 		["Enabled"] = true,
-		["Style"] = "2D Boxes", -- "2D Boxes" | "Overhead Billboard"
+		["Style"] = "2D Boxes",
 		["Boxes"] = true,
 		["Names"] = true,
 		["Health"] = true,
@@ -93,27 +93,27 @@ local EtherealBounty = {
 	Skills = {
 		["Melee"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.06, 0.12 },
-			["X"] = { true, 0.08, 0.14 },
-			["C"] = { true, 0.08, 0.14 },
+			["Z"] = { true, 0.04, 0.08 },
+			["X"] = { true, 0.04, 0.08 },
+			["C"] = { true, 0.04, 0.08 },
 		},
 		["Sword"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.06, 0.12 },
-			["X"] = { true, 0.08, 0.14 },
+			["Z"] = { true, 0.04, 0.08 },
+			["X"] = { true, 0.04, 0.08 },
 		},
 		["Blox Fruit"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.08, 0.14 },
-			["X"] = { true, 0.08, 0.14 },
-			["C"] = { true, 0.08, 0.14 },
-			["V"] = { true, 0.10, 0.16 },
-			["F"] = { true, 0.06, 0.12 },
+			["Z"] = { true, 0.04, 0.08 },
+			["X"] = { true, 0.04, 0.08 },
+			["C"] = { true, 0.04, 0.08 },
+			["V"] = { true, 0.06, 0.10 },
+			["F"] = { true, 0.04, 0.08 },
 		},
 		["Gun"] = {
 			["Enabled"] = { true, true },
-			["Z"] = { true, 0.06, 0.12 },
-			["X"] = { true, 0.08, 0.14 },
+			["Z"] = { true, 0.04, 0.08 },
+			["X"] = { true, 0.04, 0.08 },
 		},
 	},
 	Macro = {
@@ -151,7 +151,7 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE: WORKING AIMBOT, NO VIRTUAL CURSOR, WEAPON CYCLING & VOID
+-- 1. RUNTIME ENGINE
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
@@ -193,7 +193,7 @@ local KEY_MAP: { [string]: Enum.KeyCode } = {
 local function sendKey(keyCode: Enum.KeyCode)
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.delay(0.035, function()
+		task.delay(0.025, function()
 			pcall(function()
 				VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 			end)
@@ -206,7 +206,6 @@ local function fireToolAttack(tool: Tool?, aimPos: Vector3?)
 		pcall(function()
 			tool:Activate()
 		end)
-		-- Trigger any RemoteEvent / RemoteFunction inside the equipped tool with aim position
 		for _, desc in ipairs(tool:GetDescendants()) do
 			if desc:IsA("RemoteEvent") then
 				pcall(function()
@@ -228,8 +227,7 @@ local function fireToolAttack(tool: Tool?, aimPos: Vector3?)
 		end
 	end
 
-	-- Fire common combat remotes in ReplicatedStorage toward aimPos if present
-	if aimPos and (os.clock() - Engine.LastRemoteFire) >= 0.14 then
+	if aimPos and (os.clock() - Engine.LastRemoteFire) >= 0.12 then
 		Engine.LastRemoteFire = os.clock()
 		pcall(function()
 			for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
@@ -553,7 +551,7 @@ function Engine.TriggerBladeFruitF()
 	if not EtherealBounty.Hunter["Use Blade F On TP"] then
 		return
 	end
-	if (os.clock() - Engine.LastBladeFCast) < 0.8 then
+	if (os.clock() - Engine.LastBladeFCast) < 0.7 then
 		return
 	end
 	Engine.LastBladeFCast = os.clock()
@@ -561,7 +559,6 @@ function Engine.TriggerBladeFruitF()
 	sendKey(Enum.KeyCode.F)
 end
 
--- Aimbot computes target aim coordinates and faces character toward target
 function Engine.ComputeAndApplyAim()
 	if not EtherealBounty.Hunter["Aimbot"] then
 		return
@@ -590,7 +587,7 @@ function Engine.ComputeAndApplyAim()
 	if myRoot then
 		local flatGoal = Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z)
 		if (flatGoal - myRoot.Position).Magnitude > 0.15 then
-			myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatGoal)
+			myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myRoot.Position, flatGoal), 0.55)
 		end
 	end
 end
@@ -659,7 +656,7 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 		table.insert(categories, 1, "Gun")
 	end
 
-	local firedSkill = false
+	local now = os.clock()
 	for _, catName in ipairs(categories) do
 		local catTable = (EtherealBounty.Skills :: any)[catName]
 		if typeof(catTable) == "table" and (typeof(catTable.Enabled) ~= "table" or catTable.Enabled[1] ~= false) then
@@ -668,11 +665,9 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 				if typeof(skillTuple) == "table" and skillTuple[1] == true then
 					local cdKey = catName .. ":" .. keyName
 					local readyAt = Engine.Cooldowns[cdKey] or 0
-					if os.clock() >= readyAt then
-						local preDelay = tonumber(skillTuple[2]) or 0.05
-						local postDelay = tonumber(skillTuple[3]) or 0.12
-						Engine.Cooldowns[cdKey] = os.clock() + math.max(0.28, preDelay + postDelay + 0.12)
-
+					if now >= readyAt then
+						-- Short non-blocking cooldown so moves keep cycling continuously
+						Engine.Cooldowns[cdKey] = now + 0.55
 						local equipped = Engine.EquipToolByCategory(catName)
 						Engine.ComputeAndApplyAim()
 						local kc = KEY_MAP[keyName]
@@ -680,23 +675,18 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 							sendKey(kc)
 						end
 						fireToolAttack(equipped, Engine.AimPoint or aimPos)
-						firedSkill = true
 						Engine.Log(string.format("[%s] %s + M1", catName, keyName))
-						break
 					end
 				end
 			end
 		end
-		if firedSkill then
-			break
-		end
 	end
 
-	local clickDelay = math.max(0.06, EtherealBounty.Setup["Click Delay"])
-	if (os.clock() - Engine.LastAttack) >= clickDelay then
-		Engine.LastAttack = os.clock()
-		if (os.clock() - Engine.LastWeaponSwap) >= 0.35 then
-			Engine.LastWeaponSwap = os.clock()
+	local clickDelay = math.max(0.05, EtherealBounty.Setup["Click Delay"])
+	if (now - Engine.LastAttack) >= clickDelay then
+		Engine.LastAttack = now
+		if (now - Engine.LastWeaponSwap) >= 0.25 then
+			Engine.LastWeaponSwap = now
 			local curIdx = 1
 			for i, c in ipairs(WEAPON_CYCLE) do
 				if c == Engine.ActiveCategory then
@@ -716,7 +706,7 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	if not EtherealBounty.Hunter["Void Move"] then
 		return
 	end
-	if (os.clock() - Engine.LastVoidMove) < 0.85 then
+	if (os.clock() - Engine.LastVoidMove) < 0.35 then
 		return
 	end
 	local targetRoot = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -735,20 +725,32 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	fireToolAttack(equipped, targetRoot.Position)
 
 	local fallLimit = Workspace.FallenPartsDestroyHeight
-	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 250 else -6000
-	local voidCf = CFrame.new(targetRoot.Position.X, voidY, targetRoot.Position.Z)
+	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 350 else -8000
 
 	pcall(function()
 		for _, part in ipairs(targetChar:GetDescendants()) do
 			if part:IsA("BasePart") then
-				part.AssemblyLinearVelocity = Vector3.new(0, -1200, 0)
-				part.Velocity = Vector3.new(0, -1200, 0)
+				part.AssemblyLinearVelocity = Vector3.new(0, -2500, 0)
+				part.Velocity = Vector3.new(0, -2500, 0)
+				local bv = part:FindFirstChild("EtherealVoidPull") :: BodyVelocity?
+				if not bv then
+					bv = Instance.new("BodyVelocity")
+					bv.Name = "EtherealVoidPull"
+					bv.MaxForce = Vector3.new(0, 1e6, 0)
+					bv.Parent = part
+				end
+				bv.Velocity = Vector3.new(0, -2500, 0)
+				task.delay(0.6, function()
+					if bv and bv.Parent then
+						bv:Destroy()
+					end
+				end)
 			end
 		end
-		targetChar:PivotTo(voidCf)
-		targetRoot.CFrame = voidCf
+		local dropPos = Vector3.new(targetRoot.Position.X, math.max(voidY, targetRoot.Position.Y - 120), targetRoot.Position.Z)
+		targetChar:PivotTo(CFrame.new(dropPos))
 	end)
-	Engine.Log(string.format("Void -> %s (%s %s)", targetChar.Name, cat, keyName))
+	Engine.Log(string.format("Void pull -> %s (%s %s)", targetChar.Name, cat, keyName))
 end
 
 function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3, forceSnap: boolean)
@@ -760,7 +762,7 @@ function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3, forceSna
 		return
 	end
 
-	local movedEnough = (not Engine.LastTpPos) or ((goalPos - Engine.LastTpPos).Magnitude > 2.2) or ((myRoot.Position - goalPos).Magnitude > 4.5)
+	local movedEnough = (not Engine.LastTpPos) or ((goalPos - Engine.LastTpPos).Magnitude > 1.2) or ((myRoot.Position - goalPos).Magnitude > 2.5)
 	if not forceSnap and not movedEnough then
 		return
 	end
@@ -774,8 +776,8 @@ function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3, forceSna
 		end
 		myRoot.AssemblyLinearVelocity = Vector3.zero
 		myRoot.AssemblyAngularVelocity = Vector3.zero
-		char:PivotTo(targetCf)
-		myRoot.CFrame = targetCf
+		local smoothCf = if forceSnap then targetCf else myRoot.CFrame:Lerp(targetCf, 0.75)
+		char:PivotTo(smoothCf)
 	end)
 end
 
@@ -788,10 +790,10 @@ function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Ve
 
 	local delta = goalPos - myRoot.Position
 	local dist = delta.Magnitude
-	local speed = math.max(40, EtherealBounty.Hunter["Fly Speed"])
+	local speed = math.max(50, EtherealBounty.Hunter["Fly Speed"])
 	local nextPos = if dist <= speed * dt then goalPos else myRoot.Position + (delta.Unit * speed * dt)
 	myRoot.AssemblyLinearVelocity = Vector3.zero
-	myRoot.CFrame = CFrame.lookAt(nextPos, lookAtPos)
+	myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(nextPos, lookAtPos), 0.85)
 end
 
 function Engine.StepBountyHunt(dt: number)
@@ -866,11 +868,11 @@ function Engine.StepBountyHunt(dt: number)
 				aimPoint += targetRoot.AssemblyLinearVelocity * 0.10
 			end
 
-			local offset = Vector3.new(0, 3.0, -3.0)
+			local offset = Vector3.new(0, 2.5, -2.8)
 			if EtherealBounty.Hunter["Random Position"] then
-				offset = Vector3.new(0, 4.5, -3.5)
+				offset = Vector3.new(0, 4.0, -3.2)
 			elseif EtherealBounty.Hunter["Hit And Run"] then
-				offset = Vector3.new(0, 8, -4)
+				offset = Vector3.new(0, 7.5, -3.8)
 			end
 
 			local goalPos = aimPoint + offset
@@ -899,13 +901,14 @@ function Engine.TriggerImmediateHunt()
 	end)
 end
 
+-- Public server hop only (avoids restricted/reserved server errors)
 function Engine.ServerHop(reason: string?)
 	if Engine.HopInProgress then
 		return
 	end
 	Engine.HopInProgress = true
 	Engine.SetState("Hopping")
-	Engine.Log(string.format("Hop (%s | Region: %s)", reason or "Manual", EtherealBounty.Setup["Hop Region"]))
+	Engine.Log(string.format("Public Hop (%s)", reason or "Manual"))
 
 	if saveConfigRef then
 		saveConfigRef()
@@ -914,39 +917,40 @@ function Engine.ServerHop(reason: string?)
 
 	local placeId = game.PlaceId
 	local jobId = game.JobId
-	local servers: { string } = {}
+	local publicServers: { string } = {}
 
 	pcall(function()
-		local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", placeId)
+		local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100", placeId)
 		local raw = game:HttpGet(url)
 		local decoded = HttpService:JSONDecode(raw)
 		if typeof(decoded) == "table" and typeof(decoded.data) == "table" then
 			for _, srv in ipairs(decoded.data) do
-				if typeof(srv) == "table" and typeof(srv.id) == "string" and srv.id ~= jobId then
+				if typeof(srv) == "table" and typeof(srv.id) == "string" and #srv.id > 0 and srv.id ~= jobId then
 					local playing = tonumber(srv.playing) or 0
-					local maxPlayers = tonumber(srv.maxPlayers) or 1
-					if playing < maxPlayers then
-						table.insert(servers, srv.id)
+					local maxPlayers = tonumber(srv.maxPlayers) or 0
+					if maxPlayers > 0 and playing > 0 and playing < maxPlayers then
+						table.insert(publicServers, srv.id)
 					end
 				end
 			end
 		end
 	end)
 
-	local ok = false
-	if #servers > 0 then
-		local chosen = servers[math.random(1, #servers)]
-		ok = pcall(function()
-			TeleportService:TeleportToPlaceInstance(placeId, chosen, Players.LocalPlayer)
+	local lp = Players.LocalPlayer
+	local hopped = false
+	if #publicServers > 0 and lp then
+		local picked = publicServers[math.random(1, #publicServers)]
+		hopped = pcall(function()
+			TeleportService:TeleportToPlaceInstance(placeId, picked, lp)
 		end)
 	end
-	if not ok then
+	if not hopped and lp then
 		pcall(function()
-			TeleportService:Teleport(placeId, Players.LocalPlayer)
+			TeleportService:Teleport(placeId, lp)
 		end)
 	end
 
-	task.delay(8, function()
+	task.delay(7, function()
 		Engine.HopInProgress = false
 		Engine.SessionStart = os.clock()
 		Engine.EmptySince = nil
@@ -2747,7 +2751,7 @@ addToggle(hopCard, "Auto Load AFK", "Queues script across server hops", Ethereal
 		Engine.QueueAfkReload()
 	end
 end)
-addButton(hopCard, "Hop Server Now", function()
+addButton(hopCard, "Hop Public Server Now", function()
 	Engine.ServerHop("Manual")
 end)
 local hopTimerLbl = addReadout(hopCard, "Hop Timer: --:--")
@@ -2894,7 +2898,7 @@ end)
 local loopTimer = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	loopTimer += dt
-	if loopTimer >= 0.06 then
+	if loopTimer >= 0.04 then
 		local stepDt = loopTimer
 		loopTimer = 0
 		Engine.EvaluateHealthState()
