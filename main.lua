@@ -1,5 +1,5 @@
 --[[
-    ETHEREAL HUB | Modular UI Foundation (Smooth Mobile + Safe Silent Aim)
+    ETHEREAL HUB | Modular UI Foundation (Unblocked HUD + Safe Move Aim)
     Liquid Glass Theme with Dynamic Themes, Static Wallpapers, and Modular Engine
     Author: Firekiller
 ]]
@@ -13,7 +13,7 @@ local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v1.3 Mobile"
+local APP_VERSION = "v1.4 Mobile"
 local APP_AUTHOR = "Firekiller"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -458,22 +458,24 @@ local function getBestSilentTarget()
 end
 
 local function redirectRemoteArgs(args, targetPos, originPos)
+    local changed = false
     for i = 1, #args do
         local v = args[i]
         if typeof(v) == "Vector3" then
-            if i == 1 and originPos and (v - originPos).Magnitude < 25 then
-                -- Keep ray start near origin
-            else
-                local mag = v.Magnitude
-                if mag > 0.001 then
-                    local dir = (targetPos - (originPos or getOriginPosition())).Unit
-                    args[i] = (originPos and i > 1) and (dir * mag) or targetPos
+            local mag = v.Magnitude
+            if mag > 1.0 then
+                local dir = targetPos - (originPos or getOriginPosition())
+                if dir.Magnitude > 0.01 then
+                    args[i] = (i == 1) and targetPos or (dir.Unit * mag)
+                    changed = true
                 end
             end
         elseif typeof(v) == "CFrame" then
             args[i] = CFrame.lookAt(v.Position, targetPos)
+            changed = true
         end
     end
+    return changed
 end
 
 local hookInstalled = false
@@ -486,7 +488,6 @@ local function installSilentAimHook()
     local oldNamecall
     pcall(function()
         oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            -- Fast exit: only touch combat remotes or Workspace raycasts when enabled
             if not IsScriptRunning or not AimbotState.Enabled then
                 return oldNamecall(self, ...)
             end
@@ -524,7 +525,7 @@ local function installSilentAimHook()
                     local origin = args[1]
                     local len = args[2].Magnitude
                     local dir = targetPos - origin
-                    if dir.Magnitude > 0.001 then
+                    if dir.Magnitude > 0.01 and len > 0.1 then
                         args[2] = dir.Unit * math.max(len, dir.Magnitude + 4)
                         return oldNamecall(self, unpack(args))
                     end
@@ -532,14 +533,15 @@ local function installSilentAimHook()
                     local ray = args[1]
                     local len = ray.Direction.Magnitude
                     local dir = targetPos - ray.Origin
-                    if dir.Magnitude > 0.001 then
+                    if dir.Magnitude > 0.01 and len > 0.1 then
                         args[1] = Ray.new(ray.Origin, dir.Unit * math.max(len, dir.Magnitude + 4))
                         return oldNamecall(self, unpack(args))
                     end
                 end
             elseif isCombatRemote then
-                redirectRemoteArgs(args, targetPos, getOriginPosition())
-                return oldNamecall(self, unpack(args))
+                if redirectRemoteArgs(args, targetPos, getOriginPosition()) then
+                    return oldNamecall(self, unpack(args))
+                end
             end
 
             return oldNamecall(self, ...)
@@ -645,8 +647,8 @@ end
 local function playCinematicIntro(onFinish)
     local introGui = Instance.new("ScreenGui")
     introGui.Name = "EtherealHub_IntroGui"
-    introGui.DisplayOrder = 999999
-    introGui.IgnoreGuiInset = true
+    introGui.DisplayOrder = 300
+    introGui.IgnoreGuiInset = false
     introGui.ResetOnSpawn = false
     pcall(function()
         if syn and syn.protect_gui then syn.protect_gui(introGui) end
@@ -656,7 +658,7 @@ local function playCinematicIntro(onFinish)
     local bg = Instance.new("Frame", introGui)
     bg.Size = UDim2.new(1, 0, 1, 0)
     bg.BackgroundColor3 = Color3.fromRGB(4, 4, 8)
-    bg.BackgroundTransparency = 0.2
+    bg.BackgroundTransparency = 0.25
     bg.BorderSizePixel = 0
     bg.Active = false
 
@@ -665,6 +667,7 @@ local function playCinematicIntro(onFinish)
     center.Position = UDim2.new(0.5, 0, 0.5, 0)
     center.Size = UDim2.new(0, 360, 0, 130)
     center.BackgroundTransparency = 1
+    center.Active = false
 
     local scale = Instance.new("UIScale", center)
     scale.Scale = 0.7
@@ -675,6 +678,7 @@ local function playCinematicIntro(onFinish)
     logoImg.BackgroundTransparency = 1
     logoImg.Image = GetLogoAsset()
     logoImg.ScaleType = Enum.ScaleType.Crop
+    logoImg.Active = false
     Instance.new("UICorner", logoImg).CornerRadius = UDim.new(0, 8)
 
     local title = Instance.new("TextLabel", center)
@@ -686,6 +690,7 @@ local function playCinematicIntro(onFinish)
     title.TextSize = 26
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.TextTransparency = 1
+    title.Active = false
 
     local sub = Instance.new("TextLabel", center)
     sub.Size = UDim2.new(1, 0, 0, 20)
@@ -696,6 +701,7 @@ local function playCinematicIntro(onFinish)
     sub.TextSize = 11
     sub.TextColor3 = Color3.fromRGB(255, 255, 255)
     sub.TextTransparency = 1
+    sub.Active = false
 
     task.spawn(function()
         TweenService:Create(scale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.0 }):Play()
@@ -730,13 +736,13 @@ task.delay(2.0, function()
 end)
 
 -- ============================================================
--- UI FRAMEWORK: LIQUID GLASS COMPACT (MOBILE SMOOTH)
+-- UI FRAMEWORK: LIQUID GLASS COMPACT (UNBLOCKED HUD)
 -- ============================================================
 ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EtherealHub_UI"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.DisplayOrder = 10000
-ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 250
+ScreenGui.IgnoreGuiInset = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function()
     if syn and syn.protect_gui then syn.protect_gui(ScreenGui) end
@@ -748,7 +754,8 @@ ToastContainer.Name = "ToastContainer"
 ToastContainer.Size = UDim2.new(0, 210, 0, 64)
 ToastContainer.Position = UDim2.new(1, -220, 1, -76)
 ToastContainer.BackgroundTransparency = 1
-ToastContainer.ZIndex = 500
+ToastContainer.Active = false
+ToastContainer.ZIndex = 260
 
 local activeToast = nil
 local activeToastTimer = nil
@@ -769,6 +776,7 @@ Notify = function(titleText, msgText, duration, force)
     toast.Size = UDim2.new(1, 0, 0, 46)
     toast.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
     toast.BackgroundTransparency = 0.2
+    toast.Active = false
     Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 10)
 
     local stroke = Instance.new("UIStroke", toast)
@@ -786,6 +794,7 @@ Notify = function(titleText, msgText, duration, force)
     tLbl.TextSize = 10.5
     tLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     tLbl.TextXAlignment = Enum.TextXAlignment.Left
+    tLbl.Active = false
 
     local mLbl = Instance.new("TextLabel", toast)
     mLbl.Size = UDim2.new(1, -20, 0, 14)
@@ -797,6 +806,7 @@ Notify = function(titleText, msgText, duration, force)
     mLbl.TextColor3 = Color3.fromRGB(185, 180, 200)
     mLbl.TextXAlignment = Enum.TextXAlignment.Left
     mLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    mLbl.Active = false
 
     activeToast = toast
     activeToastTimer = task.delay(duration, function()
@@ -819,7 +829,7 @@ FloatingOpen.ScaleType = Enum.ScaleType.Crop
 FloatingOpen.AutoButtonColor = false
 FloatingOpen.Active = true
 FloatingOpen.Selectable = true
-FloatingOpen.ZIndex = 100
+FloatingOpen.ZIndex = 255
 FloatingOpen.Visible = false
 Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 10)
 
@@ -832,7 +842,7 @@ Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
 Main.BackgroundTransparency = 0.16
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
-Main.Active = true
+Main.Active = false
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 20)
 
 local MainScale = Instance.new("UIScale", Main)
@@ -995,6 +1005,7 @@ local Header = Instance.new("Frame", Main)
 Header.Name = "Header"
 Header.Size = UDim2.new(1, 0, 0, 42)
 Header.BackgroundTransparency = 1
+Header.Active = false
 Header.ZIndex = 15
 
 local LogoBadge = Instance.new("ImageLabel", Header)
@@ -1005,6 +1016,7 @@ LogoBadge.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 LogoBadge.BackgroundTransparency = 0
 LogoBadge.Image = GetLogoAsset()
 LogoBadge.ScaleType = Enum.ScaleType.Crop
+LogoBadge.Active = false
 LogoBadge.ZIndex = 16
 Instance.new("UICorner", LogoBadge).CornerRadius = UDim.new(0, 6)
 local lStroke = Instance.new("UIStroke", LogoBadge)
@@ -1021,6 +1033,7 @@ Title.Font = Enum.Font.GothamBold
 Title.TextSize = 12.5
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Active = false
 Title.ZIndex = 16
 
 local SubTitle = Instance.new("TextLabel", Header)
@@ -1032,6 +1045,7 @@ SubTitle.Font = Enum.Font.GothamMedium
 SubTitle.TextSize = 8.5
 SubTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
 SubTitle.TextXAlignment = Enum.TextXAlignment.Left
+SubTitle.Active = false
 SubTitle.ZIndex = 16
 
 local function createHeaderBtn(symbol, offsetRight, color, callback)
@@ -1126,7 +1140,7 @@ BottomDock.BorderSizePixel = 0
 BottomDock.ScrollBarThickness = 0
 BottomDock.AutomaticCanvasSize = Enum.AutomaticSize.Y
 BottomDock.CanvasSize = UDim2.new(0, 0, 0, 180)
-BottomDock.Active = true
+BottomDock.Active = false
 Instance.new("UICorner", BottomDock).CornerRadius = UDim.new(0, 14)
 table.insert(GlassFrames, BottomDock)
 
@@ -1379,7 +1393,7 @@ local function BuildTabEntity(tabId, tabName, iconId, orderIndex)
     page.AutomaticCanvasSize = Enum.AutomaticSize.None
     page.CanvasSize = UDim2.new(0, 0, 0, 400)
     page.ClipsDescendants = true
-    page.Active = true
+    page.Active = false
     page.ScrollingEnabled = true
     page.Visible = false
     page.ZIndex = 10
@@ -1741,6 +1755,7 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
     wrapper.Size = UDim2.new(1, 0, 0, 30)
     wrapper.BackgroundTransparency = 1
     wrapper.ClipsDescendants = false
+    wrapper.Active = false
     wrapper.ZIndex = 14
 
     local headerBtn = Instance.new("TextButton", wrapper)
@@ -1795,6 +1810,7 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
     menuFrame.ScrollBarImageColor3 = CurrentAccent
     menuFrame.CanvasSize = UDim2.new(0, 0, 0, #values * itemHeight + 4)
     menuFrame.Visible = false
+    menuFrame.Active = false
     menuFrame.ZIndex = 45
     Instance.new("UICorner", menuFrame).CornerRadius = UDim.new(0, 8)
 
@@ -1969,6 +1985,7 @@ do
     nameLbl.TextSize = 10
     nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nameLbl.Active = false
     nameLbl.ZIndex = 11
     UpdateCardGeometry(infoCard)
 
@@ -2049,6 +2066,7 @@ do
     local tGrid = Instance.new("Frame", themeCard)
     tGrid.Size = UDim2.new(1, 0, 0, 62)
     tGrid.BackgroundTransparency = 1
+    tGrid.Active = false
     tGrid.ZIndex = 11
     local tgLayout = Instance.new("UIGridLayout", tGrid)
     tgLayout.CellSize = UDim2.new(0, 60, 0, 26)
