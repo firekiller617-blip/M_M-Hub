@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY v3.0.0 :: Reworked Auto Bounty + PvP ESP + Smart Hop (by firekiller)
+-- ETHEREAL BOUNTY v3.1.0 :: Immediate Auto Bounty + Working Instant TP (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ export type RuntimeState = "Idle" | "Hunting" | "Panic" | "Hopping"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "3.0.0",
+	Version = "3.1.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -148,7 +148,7 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE: V3/V4/HAKI/KEN, INSTANT TP + BLADE F, FLY, AIMBOT, COMBO & VOID MOVE
+-- 1. RUNTIME ENGINE: IMMEDIATE HUNT, INSTANT TP + BLADE F, FLY, AIMBOT, COMBO & VOID MOVE
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
@@ -438,7 +438,7 @@ function Engine.TriggerBladeFruitF()
 	if not EtherealBounty.Hunter["Use Blade F On TP"] then
 		return
 	end
-	if (os.clock() - Engine.LastBladeFCast) < 1.0 then
+	if (os.clock() - Engine.LastBladeFCast) < 0.7 then
 		return
 	end
 	Engine.LastBladeFCast = os.clock()
@@ -469,7 +469,6 @@ function Engine.StepAbilities()
 		return
 	end
 
-	-- Auto Haki (Buso / Armament)
 	if EtherealBounty.Hunter["Auto Haki"] and (os.clock() - Engine.LastHaki) >= 6 then
 		Engine.LastHaki = os.clock()
 		local hasBuso = char:FindFirstChild("Buso") ~= nil or char:FindFirstChild("HasBuso") ~= nil
@@ -485,26 +484,23 @@ function Engine.StepAbilities()
 		end
 	end
 
-	-- Auto Observation (Ken Haki)
 	if EtherealBounty.Hunter["Auto Observation"] and (os.clock() - Engine.LastKen) >= 8 then
 		Engine.LastKen = os.clock()
 		sendKey(Enum.KeyCode.E)
 	end
 
-	-- Auto V3
 	if EtherealBounty.Hunter["Auto V3"] and (os.clock() - Engine.LastV3) >= 12 then
 		Engine.LastV3 = os.clock()
 		sendKey(Enum.KeyCode.T)
 	end
 
-	-- Auto V4
 	if EtherealBounty.Hunter["Auto V4"] and (os.clock() - Engine.LastV4) >= 18 then
 		Engine.LastV4 = os.clock()
 		sendKey(Enum.KeyCode.Y)
 	end
 end
 
-function Engine.PerformAttackAndSkills(targetChar: Model)
+function Engine.PerformAttackAndSkills(_targetChar: Model)
 	if not EtherealBounty.Hunter["Auto Attack"] then
 		return
 	end
@@ -545,7 +541,6 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 						if kc then
 							sendKey(kc)
 						end
-						-- M1 in-between moves
 						task.delay(0.06, function()
 							sendM1()
 						end)
@@ -561,7 +556,6 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 		end
 	end
 
-	-- If all moves are on cooldown, keep M1ing
 	if not firedSkill and not canM1 then
 		sendM1()
 	end
@@ -580,7 +574,6 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	end
 	Engine.LastVoidMove = os.clock()
 
-	-- Use your configured Void Move skill (e.g., Blox Fruit C) while aiming at target
 	local cat = EtherealBounty.Hunter["Void Skill Category"]
 	local keyName = EtherealBounty.Hunter["Void Skill Key"]
 	Engine.EquipToolByCategory(cat)
@@ -589,7 +582,6 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 		sendKey(kc)
 	end
 
-	-- Attempt to pull only the target root downward toward void without moving LocalPlayer
 	local fallLimit = Workspace.FallenPartsDestroyHeight
 	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 120 else -5000
 	pcall(function()
@@ -598,15 +590,53 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	end)
 end
 
-function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number)
-	local mode = EtherealBounty.Hunter["Move Mode"]
-	if mode == "Instant TP" then
-		myRoot.AssemblyLinearVelocity = Vector3.zero
-		myRoot.CFrame = CFrame.lookAt(goalPos, lookAtPos)
+function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3)
+	local lp = Players.LocalPlayer
+	local char = lp and lp.Character
+	local myRoot = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not myRoot then
 		return
 	end
 
-	-- Fly mode smoothly flies to target
+	local targetCf = CFrame.lookAt(goalPos, lookAtPos)
+	pcall(function()
+		if hum then
+			hum.Sit = false
+			hum.PlatformStand = false
+		end
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+		char:PivotTo(targetCf)
+		myRoot.CFrame = targetCf
+	end)
+
+	-- Reinforce TP on next render step so physics or character controllers don't snap back
+	task.defer(function()
+		local c = lp and lp.Character
+		local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if c and r then
+			pcall(function()
+				r.AssemblyLinearVelocity = Vector3.zero
+				r.AssemblyAngularVelocity = Vector3.zero
+				c:PivotTo(targetCf)
+				r.CFrame = targetCf
+			end)
+		end
+	end)
+end
+
+function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number)
+	local mode = EtherealBounty.Hunter["Move Mode"]
+	if mode == "Instant TP" then
+		Engine.InstantTeleportTo(goalPos, lookAtPos)
+		return
+	end
+
 	local delta = goalPos - myRoot.Position
 	local dist = delta.Magnitude
 	local speed = math.max(40, EtherealBounty.Hunter["Fly Speed"])
@@ -616,8 +646,6 @@ function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Ve
 end
 
 function Engine.StepBountyHunt(dt: number)
-	Engine.StepAbilities()
-
 	if not EtherealBounty.Hunter["Auto Bounty"] then
 		Engine.EmptySince = nil
 		Engine.LastTpTarget = nil
@@ -675,11 +703,9 @@ function Engine.StepBountyHunt(dt: number)
 		Engine.SetState("Hunting")
 		local targetRoot = current.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if myRoot and targetRoot then
-			if Engine.LastTpTarget ~= current then
+			local isNewTarget = Engine.LastTpTarget ~= current
+			if isNewTarget then
 				Engine.LastTpTarget = current
-				if EtherealBounty.Hunter["Move Mode"] == "Instant TP" then
-					Engine.TriggerBladeFruitF()
-				end
 			end
 
 			local aimPoint = targetRoot.Position
@@ -696,13 +722,28 @@ function Engine.StepBountyHunt(dt: number)
 
 			local goalPos = aimPoint + offset
 			Engine.MoveToPosition(myRoot, goalPos, aimPoint, dt)
+			if isNewTarget and EtherealBounty.Hunter["Move Mode"] == "Instant TP" then
+				Engine.TriggerBladeFruitF()
+			end
 			Engine.AimAtPosition(aimPoint)
+			Engine.StepAbilities()
 			Engine.PerformAttackAndSkills(current.Character)
 			Engine.ExecuteVoidMove(current.Character)
 		end
 	elseif EtherealBounty.State == "Hunting" then
 		Engine.SetState("Idle")
 	end
+end
+
+function Engine.TriggerImmediateHunt()
+	task.spawn(function()
+		local lp = Players.LocalPlayer
+		if lp and not lp.Character then
+			lp.CharacterAdded:Wait()
+		end
+		Engine.EvaluateHealthState()
+		Engine.StepBountyHunt(0.05)
+	end)
 end
 
 function Engine.ServerHop(reason: string?)
@@ -2519,6 +2560,9 @@ local hunterTab = registerTab("Hunter", "Hunter")
 local hunterCard = createCard(hunterTab, "Auto Bounty & Movement")
 addToggle(hunterCard, "Auto Bounty", "Hunts targets outside safezone", EtherealBounty.Hunter["Auto Bounty"], function(v)
 	EtherealBounty.Hunter["Auto Bounty"] = v
+	if v then
+		Engine.TriggerImmediateHunt()
+	end
 end)
 addToggle(hunterCard, "Auto Attack", "All skills + M1 in-between & CDs", EtherealBounty.Hunter["Auto Attack"], function(v)
 	EtherealBounty.Hunter["Auto Attack"] = v
@@ -2528,6 +2572,9 @@ addToggle(hunterCard, "Aimbot", "Auto aims camera & character", EtherealBounty.H
 end)
 addChoice(hunterCard, "Move Mode", { "Instant TP", "Fly" }, 1, function(v)
 	EtherealBounty.Hunter["Move Mode"] = v
+	if v == "Instant TP" and EtherealBounty.Hunter["Auto Bounty"] then
+		Engine.TriggerImmediateHunt()
+	end
 end)
 addToggle(hunterCard, "Use Blade F On TP", "Casts Blade Fruit F on target TP", EtherealBounty.Hunter["Use Blade F On TP"], function(v)
 	EtherealBounty.Hunter["Use Blade F On TP"] = v
@@ -2742,7 +2789,7 @@ end
 local loopTimer = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	loopTimer += dt
-	if loopTimer >= 0.08 then
+	if loopTimer >= 0.04 then
 		local stepDt = loopTimer
 		loopTimer = 0
 		Engine.EvaluateHealthState()
@@ -2772,3 +2819,4 @@ if RainEnabled then
 	startRain()
 end
 Engine.Log(APP_TITLE .. " " .. APP_VERSION .. " by " .. APP_AUTHOR .. " loaded.")
+Engine.TriggerImmediateHunt()
