@@ -14,7 +14,7 @@ export type RuntimeState = "Idle" | "Hunting" | "Panic" | "Hopping"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "2.2.0",
+	Version = "2.3.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -28,13 +28,15 @@ local EtherealBounty = {
 		},
 		["Panic % Health"] = { 35, 55 },
 		["Chatting"] = {},
-		["Lock Cam"] = false,
+		["Lock Cam"] = true,
 		["Hop Region"] = "Singapore",
 		["Random Y Tween"] = false,
 		["Click Delay"] = 0.2,
 	},
 	Hunter = {
 		["Auto Bounty"] = true,
+		["Auto Attack"] = true,
+		["Aimbot"] = true,
 		["Level Range"] = 200,
 		["Move Mode"] = "Fly", -- "Fly" | "Instant TP"
 		["Fly Speed"] = 240,
@@ -52,6 +54,21 @@ local EtherealBounty = {
 		["Predict Move"] = true,
 		["Hit And Run"] = true,
 		["Random Position"] = false,
+	},
+	ESP = {
+		["Enabled"] = true,
+		["Style"] = "2D Boxes", -- "2D Boxes" | "Overhead Billboard"
+		["Boxes"] = true,
+		["Names"] = true,
+		["Health"] = true,
+		["Distance"] = true,
+		["Fruit"] = true,
+		["Bounty"] = true,
+		["Level"] = true,
+		["Tool"] = true,
+		["PvPStatus"] = true,
+		["Chams"] = false,
+		["Tracers"] = false,
 	},
 	Booster = {
 		["Hide Gui"] = false,
@@ -122,7 +139,7 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE, SAFEZONE, VOID TP & AFK AUTO-HOP CONTROLLER
+-- 1. RUNTIME ENGINE, AIMBOT, ATTACK, VOID TP & AFK AUTO-HOP CONTROLLER
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
@@ -131,6 +148,7 @@ Engine.MacroIndex = 1
 Engine.TargetPlayer = nil :: Player?
 Engine.SessionStart = os.clock()
 Engine.EmptySince = nil :: number?
+Engine.LastAttack = 0
 Engine.HopInProgress = false
 Engine.OnLog = nil :: ((string) -> ())?
 Engine.OnStateChange = nil :: ((RuntimeState) -> ())?
@@ -215,8 +233,6 @@ function Engine.IsInSafeZone(char: Model?): boolean
 	if not hrp then
 		return false
 	end
-
-	-- Attribute / ForceField / Tag checks common in safe zones
 	if char:FindFirstChildOfClass("ForceField") then
 		return true
 	end
@@ -224,12 +240,11 @@ function Engine.IsInSafeZone(char: Model?): boolean
 		return true
 	end
 
-	local pos = hrp.Position
 	local overlap = OverlapParams.new()
 	overlap.FilterType = Enum.RaycastFilterType.Exclude
 	overlap.FilterDescendantsInstances = { char }
 
-	local parts = Workspace:GetPartBoundsInRadius(pos, 18, overlap)
+	local parts = Workspace:GetPartBoundsInRadius(hrp.Position, 18, overlap)
 	for _, part in ipairs(parts) do
 		local n = string.lower(part.Name)
 		if string.find(n, "safe", 1, true) or string.find(n, "sanctuary", 1, true) or string.find(n, "protected", 1, true) then
@@ -243,7 +258,6 @@ function Engine.IsInSafeZone(char: Model?): boolean
 			end
 		end
 	end
-
 	return false
 end
 
@@ -291,8 +305,72 @@ function Engine.FindTarget(): Player?
 			end
 		end
 	end
-
 	return bestPlr
+end
+
+function Engine.AimAtPosition(aimPos: Vector3)
+	if not EtherealBounty.Hunter["Aimbot"] and not EtherealBounty.Setup["Lock Cam"] then
+		return
+	end
+	local cam = Workspace.CurrentCamera
+	if cam then
+		cam.CameraType = Enum.CameraType.Custom
+		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos)
+	end
+	local lp = Players.LocalPlayer
+	local myRoot = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if myRoot then
+		myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z))
+	end
+end
+
+function Engine.PerformAttack(targetChar: Model)
+	if not EtherealBounty.Hunter["Auto Attack"] then
+		return
+	end
+	local delaySec = math.max(0.05, EtherealBounty.Setup["Click Delay"])
+	if (os.clock() - Engine.LastAttack) < delaySec then
+		return
+	end
+	Engine.LastAttack = os.clock()
+
+	local lp = Players.LocalPlayer
+	local char = lp and lp.Character
+	if not char then
+		return
+	end
+
+	local tool = char:FindFirstChildOfClass("Tool")
+	if not tool and lp then
+		local backpack = lp:FindFirstChildOfClass("Backpack")
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if backpack and hum then
+			local preferred = backpack:FindFirstChildOfClass("Tool")
+			if preferred then
+				hum:EquipTool(preferred)
+				tool = preferred
+			end
+		end
+	end
+
+	if tool then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+
+	local targetRoot = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if targetRoot then
+		pcall(function()
+			local vIm = (VirtualInputManager :: any) or game:GetService("VirtualInputManager")
+			vIm:SendMouseButtonEvent(targetRoot.Position.X, targetRoot.Position.Y, 0, true, game, 0)
+			task.delay(0.03, function()
+				pcall(function()
+					vIm:SendMouseButtonEvent(targetRoot.Position.X, targetRoot.Position.Y, 0, false, game, 0)
+				end)
+			end)
+		end)
+	end
 end
 
 function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number)
@@ -303,7 +381,6 @@ function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Ve
 		return
 	end
 
-	-- Smooth Fly toward goalPos
 	local delta = goalPos - myRoot.Position
 	local dist = delta.Magnitude
 	local speed = math.max(30, EtherealBounty.Hunter["Fly Speed"])
@@ -323,6 +400,7 @@ function Engine.ApplyVoidTP(targetChar: Model)
 	local fallLimit = Workspace.FallenPartsDestroyHeight
 	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 120 else -5000
 	pcall(function()
+		-- Attempt to move only the target's root into the void without moving LocalPlayer
 		targetRoot.CFrame = CFrame.new(targetRoot.Position.X, voidY, targetRoot.Position.Z)
 		targetRoot.AssemblyLinearVelocity = Vector3.new(0, -450, 0)
 	end)
@@ -384,17 +462,22 @@ function Engine.StepBountyHunt(dt: number)
 		Engine.SetState("Hunting")
 		local targetRoot = current.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if myRoot and targetRoot then
-			local offset = Vector3.new(0, 8, 0)
-			if EtherealBounty.Hunter["Random Position"] then
-				offset = Vector3.new(math.random(-6, 6), math.random(6, 12), math.random(-6, 6))
-			elseif EtherealBounty.Hunter["Hit And Run"] then
-				offset = Vector3.new(0, 14, 0)
-			end
-			local goalPos = targetRoot.Position + offset
+			local aimPoint = targetRoot.Position
 			if EtherealBounty.Hunter["Predict Move"] then
-				goalPos += targetRoot.AssemblyLinearVelocity * 0.15
+				aimPoint += targetRoot.AssemblyLinearVelocity * 0.15
 			end
-			Engine.MoveToPosition(myRoot, goalPos, targetRoot.Position, dt)
+
+			local offset = Vector3.new(0, 6, 0)
+			if EtherealBounty.Hunter["Random Position"] then
+				offset = Vector3.new(math.random(-5, 5), math.random(5, 10), math.random(-5, 5))
+			elseif EtherealBounty.Hunter["Hit And Run"] then
+				offset = Vector3.new(0, 11, 0)
+			end
+
+			local goalPos = aimPoint + offset
+			Engine.MoveToPosition(myRoot, goalPos, aimPoint, dt)
+			Engine.AimAtPosition(aimPoint)
+			Engine.PerformAttack(current.Character)
 			Engine.ApplyVoidTP(current.Character)
 		end
 		Engine.StepMacro()
@@ -1094,8 +1177,12 @@ createHeaderBtn("-", -60, Color3.fromRGB(255, 255, 255), function()
 	setWindowOpen(false)
 end)
 
+local espCleanupRef: (() -> ())? = nil
 createHeaderBtn("X", -30, Color3.fromRGB(255, 75, 75), function()
 	stopRain()
+	if espCleanupRef then
+		espCleanupRef()
+	end
 	if screenOverlay then
 		screenOverlay:Destroy()
 	end
@@ -1804,12 +1891,477 @@ local function addReadout(card: Frame, text: string): TextLabel
 end
 
 -- ============================================================================
--- 4. POPULATE TABS & WIRE ETHEREAL BOUNTY
+-- 4. PVP ESP SUBSYSTEM
+-- ============================================================================
+type ESPEntry = {
+	Player: Player,
+	Container: Frame,
+	BoxOutline: Frame,
+	Box: Frame,
+	HealthBarBg: Frame,
+	HealthBar: Frame,
+	NameLabel: TextLabel,
+	InfoLabel: TextLabel,
+	Billboard: BillboardGui,
+	BillLabel: TextLabel,
+	Highlight: Highlight?,
+	TracerLine: Frame,
+}
+
+local ESPController = {}
+local espOverlay: ScreenGui? = nil
+local espCache: { [Player]: ESPEntry } = {}
+local espConn: RBXScriptConnection? = nil
+
+local function getEspOverlay(): ScreenGui?
+	if espOverlay and espOverlay.Parent then
+		return espOverlay
+	end
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "EtherealPvPESPOverlay"
+	sg.ResetOnSpawn = false
+	sg.IgnoreGuiInset = true
+	sg.DisplayOrder = 9999
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	pcall(function()
+		if (syn :: any) and (syn :: any).protect_gui then
+			(syn :: any).protect_gui(sg)
+		end
+		sg.Parent = parentGui
+	end)
+	espOverlay = sg
+	return sg
+end
+
+local function getTeamInfo(player: Player): (string, Color3)
+	local teamName = if player.Team then player.Team.Name else "Neutral"
+	if string.find(teamName, "Pirate", 1, true) then
+		return teamName, Color3.fromRGB(245, 60, 60)
+	elseif string.find(teamName, "Marine", 1, true) then
+		return teamName, Color3.fromRGB(60, 140, 255)
+	end
+	return teamName, Color3.fromRGB(255, 255, 255)
+end
+
+local function getPlayerStats(player: Player): (string, string, number)
+	local level = "--"
+	local fruit = "None"
+	local bounty = 0
+	pcall(function()
+		local data = player:FindFirstChild("Data")
+		if data then
+			local lvl = data:FindFirstChild("Level")
+			if lvl and (lvl:IsA("IntValue") or lvl:IsA("NumberValue")) then
+				level = tostring(lvl.Value)
+			end
+			local df = data:FindFirstChild("DevilFruit")
+			if df and df:IsA("StringValue") and #df.Value > 0 then
+				fruit = string.gsub(df.Value, "%-%w+", "")
+			end
+		end
+		local ls = player:FindFirstChild("leaderstats")
+		if ls then
+			local b = ls:FindFirstChild("Bounty/Honor") or ls:FindFirstChild("Bounty")
+			if b and (b:IsA("IntValue") or b:IsA("NumberValue")) then
+				bounty = b.Value
+			end
+		end
+	end)
+	return level, fruit, bounty
+end
+
+local function cleanupEspEntry(entry: ESPEntry)
+	if entry.Highlight then
+		pcall(function() entry.Highlight:Destroy() end)
+	end
+	pcall(function() entry.Container:Destroy() end)
+	pcall(function() entry.Billboard:Destroy() end)
+	pcall(function() entry.TracerLine:Destroy() end)
+end
+
+local function createEspEntry(player: Player): ESPEntry?
+	local overlay = getEspOverlay()
+	if not overlay then
+		return nil
+	end
+
+	local container = Instance.new("Frame")
+	container.Name = "PlayerESPContainer"
+	container.BackgroundTransparency = 1
+	container.BorderSizePixel = 0
+	container.Visible = false
+	container.Parent = overlay
+
+	local boxOutline = Instance.new("Frame")
+	boxOutline.Name = "BoxOutline"
+	boxOutline.BackgroundTransparency = 1
+	boxOutline.BorderSizePixel = 0
+	boxOutline.Size = UDim2.fromScale(1, 1)
+	boxOutline.Visible = false
+	boxOutline.Parent = container
+
+	local strokeOut = Instance.new("UIStroke")
+	strokeOut.Color = Color3.fromRGB(0, 0, 0)
+	strokeOut.Thickness = 2
+	strokeOut.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	strokeOut.Parent = boxOutline
+
+	local box = Instance.new("Frame")
+	box.Name = "Box"
+	box.BackgroundTransparency = 1
+	box.BorderSizePixel = 0
+	box.Size = UDim2.fromScale(1, 1)
+	box.Parent = boxOutline
+
+	local strokeIn = Instance.new("UIStroke")
+	strokeIn.Color = Color3.fromRGB(255, 255, 255)
+	strokeIn.Thickness = 1
+	strokeIn.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	strokeIn.Parent = box
+
+	local hpBg = Instance.new("Frame")
+	hpBg.Name = "HPBg"
+	hpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	hpBg.BorderSizePixel = 0
+	hpBg.Size = UDim2.new(0, 3, 1, 0)
+	hpBg.Position = UDim2.fromOffset(-6, 0)
+	hpBg.Parent = container
+
+	local hpFill = Instance.new("Frame")
+	hpFill.Name = "HPFill"
+	hpFill.BackgroundColor3 = Color3.fromRGB(16, 215, 135)
+	hpFill.BorderSizePixel = 0
+	hpFill.Size = UDim2.fromScale(1, 1)
+	hpFill.AnchorPoint = Vector2.new(0, 1)
+	hpFill.Position = UDim2.fromScale(0, 1)
+	hpFill.Parent = hpBg
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Name = "NameLabel"
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Size = UDim2.new(1, 0, 0, 14)
+	nameLbl.Position = UDim2.fromOffset(0, -16)
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.TextSize = 12
+	nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	nameLbl.TextStrokeTransparency = 0
+	nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	nameLbl.Text = player.DisplayName
+	nameLbl.Parent = container
+
+	local infoLbl = Instance.new("TextLabel")
+	infoLbl.Name = "InfoLabel"
+	infoLbl.BackgroundTransparency = 1
+	infoLbl.Size = UDim2.new(1, 0, 0, 13)
+	infoLbl.Position = UDim2.new(0, 0, 1, 2)
+	infoLbl.Font = Enum.Font.Gotham
+	infoLbl.TextSize = 10
+	infoLbl.TextColor3 = Color3.fromRGB(220, 220, 220)
+	infoLbl.TextStrokeTransparency = 0
+	infoLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	infoLbl.Parent = container
+
+	local bbg = Instance.new("BillboardGui")
+	bbg.Name = "EtherealOverheadESP"
+	bbg.Size = UDim2.fromOffset(240, 70)
+	bbg.StudsOffset = Vector3.new(0, 3.2, 0)
+	bbg.AlwaysOnTop = true
+	bbg.MaxDistance = math.huge
+	bbg.LightInfluence = 0
+	bbg.Enabled = false
+
+	local bLbl = Instance.new("TextLabel")
+	bLbl.Size = UDim2.fromScale(1, 1)
+	bLbl.BackgroundTransparency = 1
+	bLbl.Font = Enum.Font.GothamBold
+	bLbl.TextSize = 12
+	bLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	bLbl.TextStrokeTransparency = 0
+	bLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	bLbl.TextYAlignment = Enum.TextYAlignment.Bottom
+	bLbl.Parent = bbg
+
+	local tracer = Instance.new("Frame")
+	tracer.Name = "Tracer"
+	tracer.BorderSizePixel = 0
+	tracer.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	tracer.BackgroundTransparency = 0.25
+	tracer.AnchorPoint = Vector2.new(0.5, 0.5)
+	tracer.Visible = false
+	tracer.Parent = overlay
+
+	return {
+		Player = player,
+		Container = container,
+		BoxOutline = boxOutline,
+		Box = box,
+		HealthBarBg = hpBg,
+		HealthBar = hpFill,
+		NameLabel = nameLbl,
+		InfoLabel = infoLbl,
+		Billboard = bbg,
+		BillLabel = bLbl,
+		Highlight = nil,
+		TracerLine = tracer,
+	}
+end
+
+local function updateEspEntry(entry: ESPEntry)
+	local espCfg = EtherealBounty.ESP
+	local player = entry.Player
+	if not player.Parent then
+		cleanupEspEntry(entry)
+		espCache[player] = nil
+		return
+	end
+
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local head = char and char:FindFirstChild("Head")
+
+	if not char or not hrp or not hum or hum.Health <= 0 then
+		entry.Container.Visible = false
+		entry.BoxOutline.Visible = false
+		entry.Billboard.Enabled = false
+		entry.TracerLine.Visible = false
+		return
+	end
+
+	local myRoot = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local dist = if myRoot then math.floor((hrp.Position - myRoot.Position).Magnitude) else 0
+	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+	local level, fruit, bounty = getPlayerStats(player)
+	local team, teamCol = getTeamInfo(player)
+	local bountyStr = if bounty >= 1000000
+		then tostring(math.floor(bounty / 1000000)) .. "M"
+		else tostring(math.floor(bounty / 1000)) .. "K"
+
+	if espCfg["Chams"] then
+		if not entry.Highlight or entry.Highlight.Parent ~= char then
+			if entry.Highlight then
+				pcall(function() entry.Highlight:Destroy() end)
+			end
+			local hl = Instance.new("Highlight")
+			hl.Name = "EtherealChams"
+			hl.FillColor = Color3.fromRGB(244, 63, 94)
+			hl.FillTransparency = 0.4
+			hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+			hl.OutlineTransparency = 0.1
+			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.Adornee = char
+			hl.Parent = char
+			entry.Highlight = hl
+		else
+			entry.Highlight.Enabled = true
+		end
+	elseif entry.Highlight then
+		entry.Highlight.Enabled = false
+	end
+
+	if espCfg["Style"] == "Overhead Billboard" then
+		entry.Container.Visible = false
+		entry.BoxOutline.Visible = false
+		local adornee = head or hrp
+		if entry.Billboard.Adornee ~= adornee then
+			entry.Billboard.Adornee = adornee
+			entry.Billboard.Parent = adornee
+		end
+
+		local parts: { string } = {}
+		if espCfg["Names"] then
+			local nStr = string.format("[%s] %s", team, player.DisplayName)
+			if espCfg["Level"] then
+				nStr ..= string.format(" [Lv.%s]", level)
+			end
+			table.insert(parts, nStr)
+		end
+		if espCfg["PvPStatus"] then
+			table.insert(parts, if player:GetAttribute("PvpDisabled") == true then "[PVP OFF]" else "[PVP ON]")
+		end
+		if espCfg["Tool"] then
+			local held = char:FindFirstChildOfClass("Tool")
+			if held then
+				table.insert(parts, "Tool: " .. held.Name)
+			end
+		end
+		if espCfg["Fruit"] and fruit ~= "None" then
+			table.insert(parts, "Fruit: " .. fruit)
+		end
+		if espCfg["Bounty"] and bounty > 0 then
+			table.insert(parts, "Bounty: " .. bountyStr)
+		end
+		if espCfg["Distance"] or espCfg["Health"] then
+			local sub = ""
+			if espCfg["Distance"] then
+				sub ..= tostring(dist) .. "m"
+			end
+			if espCfg["Distance"] and espCfg["Health"] then
+				sub ..= " | "
+			end
+			if espCfg["Health"] then
+				sub ..= "HP " .. tostring(math.floor(hpPct * 100)) .. "%"
+			end
+			table.insert(parts, sub)
+		end
+
+		entry.BillLabel.Text = table.concat(parts, "\n")
+		entry.BillLabel.TextColor3 = teamCol
+		entry.Billboard.Enabled = true
+	else
+		entry.Billboard.Enabled = false
+		local cam = Workspace.CurrentCamera
+		if not cam then
+			return
+		end
+
+		local hrpPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+		if not onScreen or hrpPos.Z <= 0 then
+			entry.Container.Visible = false
+			entry.BoxOutline.Visible = false
+			entry.TracerLine.Visible = false
+			return
+		end
+
+		local headPos = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.8, 0))
+		local footPos = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
+		local height = math.clamp(math.abs(headPos.Y - footPos.Y), 14, 2000)
+		local width = math.clamp(height * 0.65, 10, 1400)
+
+		entry.Container.Position = UDim2.fromOffset(hrpPos.X - width / 2, hrpPos.Y - height / 2)
+		entry.Container.Size = UDim2.fromOffset(width, height)
+		entry.Container.Visible = espCfg["Boxes"] or espCfg["Health"] or espCfg["Names"] or espCfg["Distance"] or espCfg["Fruit"] or espCfg["Tool"] or espCfg["Bounty"]
+		entry.BoxOutline.Visible = espCfg["Boxes"]
+
+		entry.HealthBarBg.Visible = espCfg["Health"]
+		if espCfg["Health"] then
+			entry.HealthBar.Size = UDim2.new(1, 0, hpPct, 0)
+			entry.HealthBar.BackgroundColor3 = if hpPct > 0.5
+				then Color3.fromRGB(16, 215, 135)
+				elseif hpPct > 0.25 then Color3.fromRGB(245, 180, 20)
+				else Color3.fromRGB(245, 60, 60)
+		end
+
+		entry.NameLabel.Visible = espCfg["Names"]
+		if espCfg["Names"] then
+			local nStr = player.DisplayName
+			if espCfg["Level"] then
+				nStr ..= string.format(" [Lv.%s]", level)
+			end
+			entry.NameLabel.Text = nStr
+		end
+
+		local hasInfo = espCfg["Distance"] or espCfg["Fruit"] or espCfg["Tool"] or espCfg["Bounty"]
+		entry.InfoLabel.Visible = hasInfo
+		if hasInfo then
+			local infoParts: { string } = {}
+			if espCfg["Distance"] then
+				table.insert(infoParts, tostring(dist) .. " studs")
+			end
+			if espCfg["Tool"] then
+				local held = char:FindFirstChildOfClass("Tool")
+				if held then
+					table.insert(infoParts, held.Name)
+				end
+			end
+			if espCfg["Fruit"] and fruit ~= "None" then
+				table.insert(infoParts, fruit)
+			end
+			if espCfg["Bounty"] and bounty > 0 then
+				table.insert(infoParts, bountyStr)
+			end
+			entry.InfoLabel.Text = table.concat(infoParts, " | ")
+		end
+	end
+
+	if espCfg["Tracers"] then
+		local cam = Workspace.CurrentCamera
+		if cam then
+			local hrpPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+			if onScreen then
+				local origin = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+				local target = Vector2.new(hrpPos.X, hrpPos.Y)
+				local delta = target - origin
+				entry.TracerLine.Position = UDim2.fromOffset(origin.X + delta.X / 2, origin.Y + delta.Y / 2)
+				entry.TracerLine.Size = UDim2.fromOffset(delta.Magnitude, 1.5)
+				entry.TracerLine.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+				entry.TracerLine.Visible = true
+			else
+				entry.TracerLine.Visible = false
+			end
+		end
+	else
+		entry.TracerLine.Visible = false
+	end
+end
+
+local function onEspRender()
+	if not EtherealBounty.ESP["Enabled"] then
+		return
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= lp then
+			local entry = espCache[p]
+			if not entry then
+				entry = createEspEntry(p)
+				if entry then
+					espCache[p] = entry
+				end
+			end
+			if entry then
+				updateEspEntry(entry)
+			end
+		end
+	end
+end
+
+function ESPController.SetEnabled(enabled: boolean)
+	EtherealBounty.ESP["Enabled"] = enabled
+	if enabled then
+		if not espConn then
+			espConn = RunService.RenderStepped:Connect(onEspRender)
+		end
+	else
+		if espConn then
+			espConn:Disconnect()
+			espConn = nil
+		end
+		for _, entry in pairs(espCache) do
+			cleanupEspEntry(entry)
+		end
+		table.clear(espCache)
+		if espOverlay then
+			pcall(function() espOverlay:Destroy() end)
+			espOverlay = nil
+		end
+	end
+end
+
+espCleanupRef = function()
+	ESPController.SetEnabled(false)
+end
+
+Players.PlayerRemoving:Connect(function(p)
+	local entry = espCache[p]
+	if entry then
+		cleanupEspEntry(entry)
+		espCache[p] = nil
+	end
+end)
+
+-- ============================================================================
+-- 5. POPULATE TABS & WIRE ETHEREAL BOUNTY
 -- ============================================================================
 local hunterTab = registerTab("Hunter", "Hunter")
 local hunterCard = createCard(hunterTab, "Auto Bounty & Hop")
 addToggle(hunterCard, "Auto Bounty", "Targets ±Level Range outside safezone", EtherealBounty.Hunter["Auto Bounty"], function(v)
 	EtherealBounty.Hunter["Auto Bounty"] = v
+end)
+addToggle(hunterCard, "Auto Attack", "Equips & clicks target", EtherealBounty.Hunter["Auto Attack"], function(v)
+	EtherealBounty.Hunter["Auto Attack"] = v
+end)
+addToggle(hunterCard, "Aimbot", "Locks camera & facing to target", EtherealBounty.Hunter["Aimbot"], function(v)
+	EtherealBounty.Hunter["Aimbot"] = v
 end)
 addSlider(hunterCard, "Level Range (±)", 50, 1000, EtherealBounty.Hunter["Level Range"], 25, function(v)
 	EtherealBounty.Hunter["Level Range"] = v
@@ -1820,7 +2372,7 @@ end)
 addSlider(hunterCard, "Fly Speed", 60, 600, EtherealBounty.Hunter["Fly Speed"], 20, function(v)
 	EtherealBounty.Hunter["Fly Speed"] = v
 end)
-addToggle(hunterCard, "Void TP", "Pulls target into void", EtherealBounty.Hunter["Void TP"], function(v)
+addToggle(hunterCard, "Void TP", "Attempts target void pull only", EtherealBounty.Hunter["Void TP"], function(v)
 	EtherealBounty.Hunter["Void TP"] = v
 end)
 addToggle(hunterCard, "Auto Hop", "Hops after Hop Minutes or empty", EtherealBounty.Hunter["Auto Hop"], function(v)
@@ -1863,6 +2415,33 @@ addToggle(combatCard, "Ignore V4", nil, EtherealBounty.Hunter.Ignore.V4, functio
 end)
 addSlider(combatCard, "Ignore Timer (s)", 10, 300, EtherealBounty.Hunter.Ignore.Timer, 1, function(v)
 	EtherealBounty.Hunter.Ignore.Timer = v
+end)
+
+local espTab = registerTab("ESP", "ESP")
+local espCard = createCard(espTab, "PvP Visuals")
+addToggle(espCard, "PvP ESP", "Player boxes, stats & health", EtherealBounty.ESP["Enabled"], function(v)
+	ESPController.SetEnabled(v)
+end)
+addChoice(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, 1, function(v)
+	EtherealBounty.ESP["Style"] = v
+end)
+addToggle(espCard, "Boxes", nil, EtherealBounty.ESP["Boxes"], function(v)
+	EtherealBounty.ESP["Boxes"] = v
+end)
+addToggle(espCard, "Health Bar", nil, EtherealBounty.ESP["Health"], function(v)
+	EtherealBounty.ESP["Health"] = v
+end)
+addToggle(espCard, "Names & Level", nil, EtherealBounty.ESP["Names"], function(v)
+	EtherealBounty.ESP["Names"] = v
+end)
+addToggle(espCard, "Distance & Info", nil, EtherealBounty.ESP["Distance"], function(v)
+	EtherealBounty.ESP["Distance"] = v
+end)
+addToggle(espCard, "Chams", nil, EtherealBounty.ESP["Chams"], function(v)
+	EtherealBounty.ESP["Chams"] = v
+end)
+addToggle(espCard, "Tracers", nil, EtherealBounty.ESP["Tracers"], function(v)
+	EtherealBounty.ESP["Tracers"] = v
 end)
 
 local setupTab = registerTab("Setup", "Setup")
@@ -1992,6 +2571,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 end)
 
 loadConfig()
+if EtherealBounty.ESP["Enabled"] then
+	ESPController.SetEnabled(true)
+end
 if EtherealBounty.Hunter["Auto Load AFK"] then
 	Engine.QueueAfkReload()
 end
