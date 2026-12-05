@@ -15,7 +15,7 @@ local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v1.0"
+local APP_VERSION = "v1.1"
 local APP_AUTHOR = "Firekiller"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -337,15 +337,230 @@ local function RequireModule(relPath)
     return nil
 end
 
+-- ============================================================
+-- SILENT AIM ENGINE (NO CAMLOCK + SPECIFIC MOVE 100% ACCURACY)
+-- ============================================================
+local AimbotState = {
+    Enabled = false,
+    TargetType = "Both", -- "Players", "NPCs", "Both"
+    TargetPart = "HumanoidRootPart",
+    MaxRange = 500,
+    SpecificMoveEnabled = false,
+    SpecificMoveName = "",
+}
+
+local function getCharacterRoot(model)
+    if not model or not model:IsA("Model") then return nil end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    if humanoid and humanoid.Health <= 0 then
+        return nil
+    end
+    local preferred = model:FindFirstChild(AimbotState.TargetPart)
+    if preferred and preferred:IsA("BasePart") then
+        return preferred
+    end
+    local fallback = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
+    if fallback and fallback:IsA("BasePart") then
+        return fallback
+    end
+    return nil
+end
+
+local function isPlayerCharacter(model)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character == model then
+            return true, plr
+        end
+    end
+    return false, nil
+end
+
+local function getOriginPosition()
+    local char = lp and lp.Character
+    local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head") or char.PrimaryPart)
+    if root and root:IsA("BasePart") then
+        return root.Position
+    end
+    local cam = Workspace.CurrentCamera
+    return cam and cam.CFrame.Position or Vector3.zero
+end
+
+local function getActiveMoveName()
+    if AimbotState.SpecificMoveName ~= "" then
+        return AimbotState.SpecificMoveName
+    end
+    local char = lp and lp.Character
+    if char then
+        local tool = char:FindFirstChildOfClass("Tool")
+        if tool then
+            return tool.Name
+        end
+    end
+    return ""
+end
+
+local function shouldApplySilentAim()
+    if not IsScriptRunning or not AimbotState.Enabled then
+        return false
+    end
+    if AimbotState.SpecificMoveEnabled then
+        local targetMove = AimbotState.SpecificMoveName:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if targetMove == "" then
+            return false
+        end
+        local activeMove = getActiveMoveName():lower()
+        if activeMove == "" or not activeMove:find(targetMove, 1, true) then
+            return false
+        end
+    end
+    return true
+end
+
+local function getBestSilentTarget()
+    local origin = getOriginPosition()
+    local myChar = lp and lp.Character
+    local bestPart = nil
+    local bestDist = AimbotState.MaxRange
+
+    local function considerModel(model)
+        if not model or model == myChar then return end
+        local isPlr = isPlayerCharacter(model)
+        if isPlr and AimbotState.TargetType == "NPCs" then return end
+        if (not isPlr) and AimbotState.TargetType == "Players" then return end
+
+        local part = getCharacterRoot(model)
+        if not part then return end
+
+        local dist = (part.Position - origin).Magnitude
+        if dist <= bestDist then
+            bestDist = dist
+            bestPart = part
+        end
+    end
+
+    if AimbotState.TargetType == "Players" or AimbotState.TargetType == "Both" then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= lp and plr.Character then
+                considerModel(plr.Character)
+            end
+        end
+    end
+
+    if AimbotState.TargetType == "NPCs" or AimbotState.TargetType == "Both" then
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") and obj ~= myChar and obj:FindFirstChildOfClass("Humanoid") then
+                if not isPlayerCharacter(obj) then
+                    considerModel(obj)
+                end
+            end
+        end
+    end
+
+    return bestPart
+end
+
+local function redirectVectorArgs(args, targetPos, originPos)
+    for i = 1, #args do
+        local v = args[i]
+        if typeof(v) == "Vector3" then
+            if i == 1 and originPos and (v - originPos).Magnitude < 25 then
+                -- Keep ray start near origin when argument 1 is origin
+            else
+                local mag = v.Magnitude
+                if mag > 0.001 then
+                    local dir = (targetPos - (originPos or getOriginPosition())).Unit
+                    args[i] = (originPos and i > 1) and (dir * mag) or targetPos
+                end
+            end
+        elseif typeof(v) == "CFrame" then
+            args[i] = CFrame.lookAt(v.Position, targetPos)
+        end
+    end
+end
+
+local hookInstalled = false
+local function installSilentAimHook()
+    if hookInstalled then return end
+    if not hookmetamethod then return end
+    hookInstalled = true
+
+    local oldNamecall
+    local ok = pcall(function()
+        oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if IsScriptRunning and shouldApplySilentAim() and not checkcaller() then
+                local method = getnamecallmethod()
+                local targetPart = getBestSilentTarget()
+                if targetPart then
+                    local targetPos = targetPart.Position
+                    local args = { ... }
+
+                    if self == Workspace and method == "Raycast" and typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
+                        local origin = args[1]
+                        local len = args[2].Magnitude
+                        local dir = (targetPos - origin)
+                        if dir.Magnitude > 0.001 then
+                            args[2] = dir.Unit * math.max(len, dir.Magnitude + 4)
+                            return oldNamecall(self, unpack(args))
+                        end
+                    elseif self == Workspace and (method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay") and typeof(args[1]) == "Ray" then
+                        local ray = args[1]
+                        local len = ray.Direction.Magnitude
+                        local dir = (targetPos - ray.Origin)
+                        if dir.Magnitude > 0.001 then
+                            args[1] = Ray.new(ray.Origin, dir.Unit * math.max(len, dir.Magnitude + 4))
+                            return oldNamecall(self, unpack(args))
+                        end
+                    elseif method == "FireServer" or method == "InvokeServer" then
+                        if self:IsA("RemoteEvent") or self:IsA("UnreliableRemoteEvent") or self:IsA("RemoteFunction") then
+                            redirectVectorArgs(args, targetPos, getOriginPosition())
+                            return oldNamecall(self, unpack(args))
+                        end
+                    end
+                end
+            end
+            return oldNamecall(self, ...)
+        end))
+    end)
+
+    local oldIndex
+    pcall(function()
+        oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+            if IsScriptRunning and shouldApplySilentAim() and not checkcaller() then
+                local targetPart = getBestSilentTarget()
+                if targetPart then
+                    local targetPos = targetPart.Position
+                    if tostring(key) == "Hit" then
+                        return CFrame.new(targetPos)
+                    elseif tostring(key) == "Target" then
+                        return targetPart
+                    elseif tostring(key) == "UnitRay" then
+                        local origin = getOriginPosition()
+                        local diff = targetPos - origin
+                        if diff.Magnitude > 0.001 then
+                            return Ray.new(origin, diff.Unit)
+                        end
+                    end
+                end
+            end
+            return oldIndex(self, key)
+        end))
+    end)
+
+    if not ok then
+        warn("[ETHEREAL HUB] hookmetamethod unavailable in this executor.")
+    end
+end
+
 _G.EtherealHub = {
     Title = APP_TITLE,
     Version = APP_VERSION,
     Author = APP_AUTHOR,
+    Aimbot = AimbotState,
     Settings = {
         Aim = {
             Priority = "Nearest",
-            Mode = "360",
-            MaxRange = 1000,
+            Mode = "Silent",
+            MaxRange = 500,
             TargetPart = "HumanoidRootPart",
         },
         FOV = {
@@ -1475,6 +1690,7 @@ local function AddToggle(parentCard, titleText, descText, defaultState, callback
     return row
 end
 
+-- Click-to-type numeric box (no dragging)
 local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, stepVal, callback)
     local currentVal = defaultVal or minVal
     stepVal = stepVal or 1
@@ -1482,9 +1698,9 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     CardElementCounters[parentCard] = eCount
 
     local container = Instance.new("Frame", parentCard)
-    container.Name = "Slider_" .. (titleText and titleText:sub(1, 16):gsub("[^%w_]+", "_") or "Slider")
+    container.Name = "NumInput_" .. (titleText and titleText:sub(1, 16):gsub("[^%w_]+", "_") or "Number")
     container.LayoutOrder = eCount
-    container.Size = UDim2.new(1, 0, 0, 44)
+    container.Size = UDim2.new(1, 0, 0, 28)
     container.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
     container.BackgroundTransparency = 0.6
     container.Active = false
@@ -1496,86 +1712,67 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     pad.PaddingRight = UDim.new(0, 8)
 
     local tLbl = Instance.new("TextLabel", container)
-    tLbl.Size = UDim2.new(1, -56, 0, 16)
-    tLbl.Position = UDim2.new(0, 0, 0, 4)
+    tLbl.Size = UDim2.new(0.62, 0, 1, 0)
+    tLbl.Position = UDim2.new(0, 0, 0, 0)
     tLbl.BackgroundTransparency = 1
     tLbl.Text = titleText
     tLbl.Font = Enum.Font.GothamBold
     tLbl.TextSize = 9.5
     tLbl.TextColor3 = Color3.fromRGB(240, 235, 255)
     tLbl.TextXAlignment = Enum.TextXAlignment.Left
+    tLbl.TextTruncate = Enum.TextTruncate.AtEnd
     tLbl.Active = false
     tLbl.ZIndex = 13
 
-    local vLbl = Instance.new("TextLabel", container)
-    vLbl.Size = UDim2.new(0, 46, 0, 16)
-    vLbl.Position = UDim2.new(1, -46, 0, 4)
-    vLbl.BackgroundTransparency = 1
-    vLbl.Text = tostring(currentVal)
-    vLbl.Font = Enum.Font.GothamBold
-    vLbl.TextSize = 9
-    vLbl.TextColor3 = CurrentAccent
-    vLbl.TextXAlignment = Enum.TextXAlignment.Right
-    vLbl.Active = false
-    vLbl.ZIndex = 13
-    RegisterThemeText(vLbl)
+    local numBox = Instance.new("TextBox", container)
+    numBox.Size = UDim2.new(0.36, 0, 0, 20)
+    numBox.Position = UDim2.new(0.64, 0, 0.5, -10)
+    numBox.BackgroundColor3 = Color3.fromRGB(26, 22, 38)
+    numBox.BackgroundTransparency = 0.25
+    numBox.Font = Enum.Font.GothamBold
+    numBox.TextSize = 9.5
+    numBox.TextColor3 = CurrentAccent
+    numBox.PlaceholderText = string.format("%s-%s", tostring(minVal), tostring(maxVal))
+    numBox.PlaceholderColor3 = Color3.fromRGB(130, 125, 150)
+    numBox.Text = tostring(currentVal)
+    numBox.ClearTextOnFocus = false
+    numBox.TextXAlignment = Enum.TextXAlignment.Center
+    numBox.Active = true
+    numBox.ZIndex = 14
+    Instance.new("UICorner", numBox).CornerRadius = UDim.new(0, 6)
+    RegisterThemeText(numBox)
 
-    local track = Instance.new("TextButton", container)
-    track.Size = UDim2.new(1, 0, 0, 8)
-    track.Position = UDim2.new(0, 0, 0, 26)
-    track.BackgroundColor3 = Color3.fromRGB(28, 24, 40)
-    track.AutoButtonColor = false
-    track.Text = ""
-    track.Active = true
-    track.ZIndex = 13
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+    local boxStroke = Instance.new("UIStroke", numBox)
+    boxStroke.Color = CurrentAccent
+    boxStroke.Thickness = 0.9
+    boxStroke.Transparency = 0.55
+    RegisterThemeStroke(boxStroke)
 
-    local fill = Instance.new("Frame", track)
-    local initialFrac = math.clamp((currentVal - minVal) / (maxVal - minVal), 0, 1)
-    fill.Size = UDim2.new(initialFrac, 0, 1, 0)
-    fill.BackgroundColor3 = CurrentAccent
-    fill.Active = false
-    fill.ZIndex = 13
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-    RegisterThemeFill(fill)
+    local function formatVal(v)
+        if stepVal >= 1 and math.floor(stepVal) == stepVal then
+            return tostring(math.floor(v + 0.5))
+        end
+        return tostring(tonumber(string.format("%.2f", v)))
+    end
 
     local function setValue(newVal, runCallback)
-        local rawVal = math.clamp(newVal, minVal, maxVal)
-        local stepped = math.floor((rawVal / stepVal) + 0.5) * stepVal
+        local parsed = tonumber(newVal)
+        if not parsed then
+            numBox.Text = formatVal(currentVal)
+            return
+        end
+        local clamped = math.clamp(parsed, minVal, maxVal)
+        local stepped = math.floor((clamped / stepVal) + 0.5) * stepVal
         currentVal = math.clamp(stepped, minVal, maxVal)
-        local visualFrac = (currentVal - minVal) / (maxVal - minVal)
-        fill.Size = UDim2.new(visualFrac, 0, 1, 0)
-        vLbl.Text = tostring(currentVal)
+        numBox.Text = formatVal(currentVal)
         if runCallback and callback then pcall(callback, currentVal) end
         if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end
 
-    local sliding = false
-    track.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sliding = true
-            local absPos = track.AbsolutePosition.X
-            local absSize = track.AbsoluteSize.X
-            if absSize > 0 then
-                local frac = math.clamp((input.Position.X - absPos) / absSize, 0, 1)
-                setValue(minVal + (maxVal - minVal) * frac, true)
-            end
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sliding = false
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local absPos = track.AbsolutePosition.X
-            local absSize = track.AbsoluteSize.X
-            if absSize > 0 then
-                local frac = math.clamp((input.Position.X - absPos) / absSize, 0, 1)
-                setValue(minVal + (maxVal - minVal) * frac, true)
-            end
-        end
+    pcall(function()
+        numBox.FocusLost:Connect(function()
+            setValue(numBox.Text, true)
+        end)
     end)
 
     UI_SLIDERS[titleText] = {
@@ -1586,53 +1783,104 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     return container
 end
 
+-- Dropdown menu UI for picking options
 local function AddChoice(parentCard, label, values, defaultIndex, callback)
-    local index = defaultIndex or 1
+    local index = math.clamp(defaultIndex or 1, 1, #values)
+    local expanded = false
+    local itemHeight = 22
+    local maxListHeight = math.min(#values * itemHeight + 4, 112)
+
     local eCount = (CardElementCounters[parentCard] or 0) + 1
     CardElementCounters[parentCard] = eCount
 
-    local container = Instance.new("TextButton", parentCard)
-    container.Name = "Choice_" .. (label and label:sub(1, 16):gsub("[^%w_]+", "_") or "Choice")
-    container.LayoutOrder = eCount
-    container.Size = UDim2.new(1, 0, 0, 28)
-    container.BackgroundColor3 = Color3.fromRGB(20, 16, 28)
-    container.BackgroundTransparency = 0.5
-    container.Text = ""
-    container.AutoButtonColor = false
-    container.Active = true
-    container.Selectable = true
-    container.ZIndex = 12
-    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 8)
+    local wrapper = Instance.new("Frame", parentCard)
+    wrapper.Name = "Dropdown_" .. (label and label:sub(1, 16):gsub("[^%w_]+", "_") or "Choice")
+    wrapper.LayoutOrder = eCount
+    wrapper.Size = UDim2.new(1, 0, 0, 28)
+    wrapper.BackgroundTransparency = 1
+    wrapper.ClipsDescendants = false
+    wrapper.ZIndex = 14
 
-    local pad = Instance.new("UIPadding", container)
-    pad.PaddingLeft = UDim.new(0, 8)
-    pad.PaddingRight = UDim.new(0, 6)
+    local headerBtn = Instance.new("TextButton", wrapper)
+    headerBtn.Size = UDim2.new(1, 0, 0, 28)
+    headerBtn.Position = UDim2.new(0, 0, 0, 0)
+    headerBtn.BackgroundColor3 = Color3.fromRGB(20, 16, 28)
+    headerBtn.BackgroundTransparency = 0.5
+    headerBtn.Text = ""
+    headerBtn.AutoButtonColor = false
+    headerBtn.Active = true
+    headerBtn.Selectable = true
+    headerBtn.ZIndex = 15
+    Instance.new("UICorner", headerBtn).CornerRadius = UDim.new(0, 8)
 
-    local lbl = Instance.new("TextLabel", container)
-    lbl.Size = UDim2.new(0.5, 0, 1, 0)
+    local hPad = Instance.new("UIPadding", headerBtn)
+    hPad.PaddingLeft = UDim.new(0, 8)
+    hPad.PaddingRight = UDim.new(0, 8)
+
+    local lbl = Instance.new("TextLabel", headerBtn)
+    lbl.Size = UDim2.new(0.45, 0, 1, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = label
     lbl.Font = Enum.Font.GothamBold
     lbl.TextSize = 9.5
     lbl.TextColor3 = Color3.fromRGB(240, 235, 255)
     lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
     lbl.Active = false
-    lbl.ZIndex = 13
+    lbl.ZIndex = 16
 
-    local valLbl = Instance.new("TextLabel", container)
-    valLbl.Size = UDim2.new(0.5, -4, 1, 0)
-    valLbl.Position = UDim2.new(0.5, 4, 0, 0)
+    local valLbl = Instance.new("TextLabel", headerBtn)
+    valLbl.Size = UDim2.new(0.55, 0, 1, 0)
+    valLbl.Position = UDim2.new(0.45, 0, 0, 0)
     valLbl.BackgroundTransparency = 1
     valLbl.Font = Enum.Font.GothamBold
     valLbl.TextSize = 8.5
     valLbl.TextColor3 = CurrentAccent
     valLbl.TextXAlignment = Enum.TextXAlignment.Right
+    valLbl.TextTruncate = Enum.TextTruncate.AtEnd
     valLbl.Active = false
-    valLbl.ZIndex = 13
+    valLbl.ZIndex = 16
     RegisterThemeText(valLbl)
 
+    local menuFrame = Instance.new("ScrollingFrame", wrapper)
+    menuFrame.Name = "DropdownMenu"
+    menuFrame.Size = UDim2.new(1, 0, 0, maxListHeight)
+    menuFrame.Position = UDim2.new(0, 0, 0, 30)
+    menuFrame.BackgroundColor3 = Color3.fromRGB(16, 13, 24)
+    menuFrame.BackgroundTransparency = 0.08
+    menuFrame.BorderSizePixel = 0
+    menuFrame.ScrollBarThickness = 3
+    menuFrame.ScrollBarImageColor3 = CurrentAccent
+    menuFrame.CanvasSize = UDim2.new(0, 0, 0, #values * itemHeight + 4)
+    menuFrame.Visible = false
+    menuFrame.ZIndex = 45
+    Instance.new("UICorner", menuFrame).CornerRadius = UDim.new(0, 8)
+
+    local mStroke = Instance.new("UIStroke", menuFrame)
+    mStroke.Color = CurrentAccent
+    mStroke.Thickness = 1
+    mStroke.Transparency = 0.45
+    RegisterThemeStroke(mStroke)
+
+    local mPad = Instance.new("UIPadding", menuFrame)
+    mPad.PaddingTop = UDim.new(0, 2)
+    mPad.PaddingBottom = UDim.new(0, 2)
+    mPad.PaddingLeft = UDim.new(0, 3)
+    mPad.PaddingRight = UDim.new(0, 3)
+
+    local mList = Instance.new("UIListLayout", menuFrame)
+    mList.SortOrder = Enum.SortOrder.LayoutOrder
+    mList.Padding = UDim.new(0, 2)
+
+    local function setExpanded(nextOpen)
+        expanded = nextOpen == true
+        menuFrame.Visible = expanded
+        wrapper.Size = UDim2.new(1, 0, 0, expanded and (32 + maxListHeight) or 28)
+        UpdateCardGeometry(parentCard)
+    end
+
     local function refresh()
-        valLbl.Text = tostring(values[index]) .. "  >"
+        valLbl.Text = tostring(values[index]) .. (expanded and "  ▲" or "  ▼")
     end
     refresh()
 
@@ -1649,19 +1897,43 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
         if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end
 
+    for i, optionVal in ipairs(values) do
+        local optBtn = Instance.new("TextButton", menuFrame)
+        optBtn.Name = "Option_" .. tostring(i)
+        optBtn.LayoutOrder = i
+        optBtn.Size = UDim2.new(1, 0, 0, itemHeight - 2)
+        optBtn.BackgroundColor3 = (i == index) and Color3.fromRGB(36, 28, 52) or Color3.fromRGB(22, 18, 34)
+        optBtn.BackgroundTransparency = 0.25
+        optBtn.Font = Enum.Font.GothamBold
+        optBtn.TextSize = 8.5
+        optBtn.TextColor3 = (i == index) and CurrentAccent or Color3.fromRGB(235, 230, 255)
+        optBtn.Text = tostring(optionVal)
+        optBtn.TextXAlignment = Enum.TextXAlignment.Left
+        optBtn.AutoButtonColor = false
+        optBtn.Active = true
+        optBtn.ZIndex = 46
+        Instance.new("UICorner", optBtn).CornerRadius = UDim.new(0, 6)
+        local oPad = Instance.new("UIPadding", optBtn)
+        oPad.PaddingLeft = UDim.new(0, 6)
+
+        ConnectButton(optBtn, function()
+            setIndex(i, true)
+            setExpanded(false)
+        end)
+    end
+
     UI_CHOICES[label] = {
         get = function() return values[index], index end,
         set = setIndex,
     }
 
-    ConnectButton(container, function()
-        index = (index % #values) + 1
+    ConnectButton(headerBtn, function()
+        setExpanded(not expanded)
         refresh()
-        if callback then pcall(callback, values[index], index) end
-        if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end)
+
     UpdateCardGeometry(parentCard)
-    return container
+    return wrapper
 end
 
 local function AddInput(parentCard, titleText, placeholderText, defaultVal, callback)
@@ -1748,7 +2020,7 @@ SetWallpaper = function(index)
 end
 
 -- ============================================================
--- STARTER TABS
+-- STARTER TABS & SILENT AIM TAB
 -- ============================================================
 local HomePage = Pages["Home"]
 do
@@ -1777,9 +2049,39 @@ end
 
 local MainPage = Pages["Main"]
 do
-    local starterCard = CreateCard(MainPage, "Modules")
-    AddToggle(starterCard, "Sample Module Toggle", "Wire your feature logic here", false, function(state)
-        Notify(APP_TITLE, "Sample Module Toggle: " .. (state and "ON" or "OFF"))
+    local aimCard = CreateCard(MainPage, "Silent Aim (No Camlock)")
+    AddToggle(aimCard, "Silent Aim", "Redirects moves toward chosen target without moving camera", false, function(state)
+        AimbotState.Enabled = state
+        if state then
+            installSilentAimHook()
+        end
+        Notify(APP_TITLE, "Silent Aim: " .. (state and "ON" or "OFF"))
+    end)
+
+    AddChoice(aimCard, "Target", { "Both", "Players", "NPCs" }, 1, function(val)
+        AimbotState.TargetType = val
+        Notify("Silent Aim", "Target mode: " .. tostring(val))
+    end)
+
+    AddChoice(aimCard, "Target Part", { "HumanoidRootPart", "Head" }, 1, function(val)
+        AimbotState.TargetPart = val
+    end)
+
+    AddSlider(aimCard, "Max Range", 10, 5000, AimbotState.MaxRange, 10, function(val)
+        AimbotState.MaxRange = val
+    end)
+
+    local moveCard = CreateCard(MainPage, "Specific Move 100% Accuracy")
+    AddToggle(moveCard, "100% Specific Move", "Only apply silent aim to the specific move entered below", false, function(state)
+        AimbotState.SpecificMoveEnabled = state
+        if state then
+            installSilentAimHook()
+        end
+        Notify("Specific Move", "100% Move Accuracy: " .. (state and "ON" or "OFF"))
+    end)
+
+    AddInput(moveCard, "Specific Move Name", "Enter move or tool name...", "", function(text)
+        AimbotState.SpecificMoveName = tostring(text or "")
     end)
 end
 
