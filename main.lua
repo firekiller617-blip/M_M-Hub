@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY v3.3.0 :: Silent Aimbot + Weapon Cycling + Fixed UI & Void (by firekiller)
+-- ETHEREAL BOUNTY v3.4.0 :: No Mouse Cursor + Fixed UI + Working Aimbot (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -17,7 +17,7 @@ export type AimPriority = "Nearest" | "Lowest HP" | "Selected"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "3.3.0",
+	Version = "3.4.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -44,7 +44,6 @@ local EtherealBounty = {
 		["Aimbot"] = true,
 		["Aim Priority"] = ("Nearest" :: AimPriority), -- "Nearest" | "Lowest HP" | "Selected"
 		["Selected Target"] = "",
-		["Silent Aim"] = true, -- Aims toward target without forcing Camlock
 		["Move Mode"] = "Instant TP", -- "Instant TP" | "Fly"
 		["Use Blade F On TP"] = true,
 		["Fly Speed"] = 260,
@@ -152,7 +151,7 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE: SILENT AIMBOT, WEAPON CYCLING, INSTANT TP & VOID MOVE
+-- 1. RUNTIME ENGINE: WORKING AIMBOT, NO VIRTUAL CURSOR, WEAPON CYCLING & VOID
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
@@ -166,6 +165,7 @@ Engine.LastBladeFCast = 0
 Engine.LastVoidMove = 0
 Engine.LastAttack = 0
 Engine.LastWeaponSwap = 0
+Engine.LastRemoteFire = 0
 Engine.LastV3 = 0
 Engine.LastV4 = 0
 Engine.LastHaki = 0
@@ -190,19 +190,6 @@ local KEY_MAP: { [string]: Enum.KeyCode } = {
 	F = Enum.KeyCode.F,
 }
 
-local function getAimScreenCoords(worldPos: Vector3?): (number, number)
-	local cam = Workspace.CurrentCamera
-	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
-	if cam and worldPos then
-		local screenPt, onScreen = cam:WorldToViewportPoint(worldPos)
-		if onScreen and screenPt.Z > 0 then
-			return math.clamp(math.floor(screenPt.X), 1, math.max(1, math.floor(vp.X - 1))),
-				math.clamp(math.floor(screenPt.Y), 1, math.max(1, math.floor(vp.Y - 1)))
-		end
-	end
-	return math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
-end
-
 local function sendKey(keyCode: Enum.KeyCode)
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
@@ -214,17 +201,47 @@ local function sendKey(keyCode: Enum.KeyCode)
 	end)
 end
 
-local function sendM1At(worldPos: Vector3?)
-	local x, y = getAimScreenCoords(worldPos)
-	pcall(function()
-		VirtualInputManager:SendMouseMoveEvent(x, y, game)
-		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-		task.delay(0.03, function()
-			pcall(function()
-				VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-			end)
+local function fireToolAttack(tool: Tool?, aimPos: Vector3?)
+	if tool then
+		pcall(function()
+			tool:Activate()
 		end)
-	end)
+		-- Trigger any RemoteEvent / RemoteFunction inside the equipped tool with aim position
+		for _, desc in ipairs(tool:GetDescendants()) do
+			if desc:IsA("RemoteEvent") then
+				pcall(function()
+					if aimPos then
+						desc:FireServer(aimPos)
+					else
+						desc:FireServer()
+					end
+				end)
+			elseif desc:IsA("RemoteFunction") then
+				pcall(function()
+					if aimPos then
+						desc:InvokeServer(aimPos)
+					else
+						desc:InvokeServer()
+					end
+				end)
+			end
+		end
+	end
+
+	-- Fire common combat remotes in ReplicatedStorage toward aimPos if present
+	if aimPos and (os.clock() - Engine.LastRemoteFire) >= 0.14 then
+		Engine.LastRemoteFire = os.clock()
+		pcall(function()
+			for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+				if obj:IsA("RemoteEvent") then
+					local lower = string.lower(obj.Name)
+					if lower == "hit" or lower == "attack" or lower == "skill" or string.find(lower, "combat", 1, true) then
+						obj:FireServer(aimPos)
+					end
+				end
+			end
+		end)
+	end
 end
 
 function Engine.QueueAfkReload()
@@ -365,7 +382,7 @@ function Engine.IsValidTarget(plr: Player, myLevel: number, range: number): bool
 	end
 	local char = plr.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hrp = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	if not hum or hum.Health <= 0 or not hrp then
 		return false
 	end
@@ -455,7 +472,6 @@ local function matchesCategory(toolName: string, category: string): boolean
 		return string.find(n, "sword", 1, true) ~= nil
 			or string.find(n, "katana", 1, true) ~= nil
 			or string.find(n, "cutlass", 1, true) ~= nil
-			or string.find(n, " saber", 1, true) ~= nil
 			or string.find(n, "saber", 1, true) ~= nil
 			or string.find(n, "bisento", 1, true) ~= nil
 			or string.find(n, "trident", 1, true) ~= nil
@@ -520,7 +536,6 @@ function Engine.EquipToolByCategory(category: string?): Tool?
 		end
 	end
 
-	-- Fallback: if a category has no named match, pick an unused tool when cycling
 	for _, item in ipairs(backpack:GetChildren()) do
 		if item:IsA("Tool") then
 			pcall(function()
@@ -546,7 +561,7 @@ function Engine.TriggerBladeFruitF()
 	sendKey(Enum.KeyCode.F)
 end
 
--- Computes target aim point & aims silently toward target without forcing Camlock
+-- Aimbot computes target aim coordinates and faces character toward target
 function Engine.ComputeAndApplyAim()
 	if not EtherealBounty.Hunter["Aimbot"] then
 		return
@@ -560,32 +575,22 @@ function Engine.ComputeAndApplyAim()
 		return
 	end
 
-	local basePos = if head then head.Position:Lerp(targetRoot.Position, 0.35) else targetRoot.Position
+	local aimPos = if head then head.Position:Lerp(targetRoot.Position, 0.4) else targetRoot.Position
 	if EtherealBounty.Hunter["Predict Move"] then
 		local lp = Players.LocalPlayer
 		local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
 		local dist = if myRoot then (targetRoot.Position - myRoot.Position).Magnitude else 20
-		local lead = math.clamp(dist / 240, 0.03, 0.20)
-		basePos += targetRoot.AssemblyLinearVelocity * lead
+		local lead = math.clamp(dist / 220, 0.04, 0.22)
+		aimPos += targetRoot.AssemblyLinearVelocity * lead
 	end
-	Engine.AimPoint = basePos
+	Engine.AimPoint = aimPos
 
 	local lp = Players.LocalPlayer
 	local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	if myRoot then
-		local lookGoal = Vector3.new(basePos.X, myRoot.Position.Y, basePos.Z)
-		if (lookGoal - myRoot.Position).Magnitude > 0.2 then
-			myRoot.CFrame = CFrame.lookAt(myRoot.Position, lookGoal)
-		end
-	end
-
-	-- Optional Lock Cam only if user explicitly enables Setup["Lock Cam"]
-	if EtherealBounty.Setup["Lock Cam"] then
-		local cam = Workspace.CurrentCamera
-		if cam then
-			cam.CameraType = Enum.CameraType.Custom
-			local goalCf = CFrame.lookAt(cam.CFrame.Position, basePos)
-			cam.CFrame = cam.CFrame:Lerp(goalCf, 0.22)
+		local flatGoal = Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z)
+		if (flatGoal - myRoot.Position).Magnitude > 0.15 then
+			myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatGoal)
 		end
 	end
 end
@@ -674,14 +679,7 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 						if kc then
 							sendKey(kc)
 						end
-						if equipped then
-							pcall(function()
-								equipped:Activate()
-							end)
-						end
-						task.delay(0.05, function()
-							sendM1At(Engine.AimPoint or aimPos)
-						end)
+						fireToolAttack(equipped, Engine.AimPoint or aimPos)
 						firedSkill = true
 						Engine.Log(string.format("[%s] %s + M1", catName, keyName))
 						break
@@ -694,7 +692,6 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 		end
 	end
 
-	-- Cycle weapons & M1 continuously between skill cooldowns
 	local clickDelay = math.max(0.06, EtherealBounty.Setup["Click Delay"])
 	if (os.clock() - Engine.LastAttack) >= clickDelay then
 		Engine.LastAttack = os.clock()
@@ -711,12 +708,7 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 			Engine.EquipToolByCategory(nextCat)
 		end
 		local tool = Engine.EquipToolByCategory(nil)
-		if tool then
-			pcall(function()
-				tool:Activate()
-			end)
-		end
-		sendM1At(aimPos)
+		fireToolAttack(tool, aimPos)
 	end
 end
 
@@ -735,11 +727,12 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 
 	local cat = EtherealBounty.Hunter["Void Skill Category"]
 	local keyName = EtherealBounty.Hunter["Void Skill Key"]
-	Engine.EquipToolByCategory(cat)
+	local equipped = Engine.EquipToolByCategory(cat)
 	local kc = KEY_MAP[keyName]
 	if kc then
 		sendKey(kc)
 	end
+	fireToolAttack(equipped, targetRoot.Position)
 
 	local fallLimit = Workspace.FallenPartsDestroyHeight
 	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 250 else -6000
@@ -1680,61 +1673,6 @@ TriggerAutoSave = function()
 	if not suspendSave then
 		task.defer(saveConfig)
 	end
-end
-
-local function loadConfig()
-	local iFn = (isfile :: any)
-	local rFn = (readfile :: any)
-	if typeof(iFn) ~= "function" or typeof(rFn) ~= "function" then
-		return
-	end
-	local okExists, exists = pcall(iFn, CONFIG_FILE)
-	if not okExists or not exists then
-		return
-	end
-	suspendSave = true
-	pcall(function()
-		local cfg = HttpService:JSONDecode(rFn(CONFIG_FILE))
-		if typeof(cfg) ~= "table" then
-			return
-		end
-		if typeof(cfg.Theme) == "string" and THEMES[cfg.Theme] then
-			ApplyTheme(cfg.Theme)
-		end
-		if typeof(cfg.Toggles) == "table" then
-			for k, val in pairs(cfg.Toggles) do
-				if UI_TOGGLES[k] then
-					UI_TOGGLES[k].set(val == true, true)
-				end
-			end
-		end
-		if typeof(cfg.Sliders) == "table" then
-			for k, val in pairs(cfg.Sliders) do
-				local num = tonumber(val)
-				if UI_SLIDERS[k] and num then
-					UI_SLIDERS[k].set(num, true)
-				end
-			end
-		end
-		if typeof(cfg.Choices) == "table" then
-			for k, entry in pairs(cfg.Choices) do
-				if UI_CHOICES[k] then
-					local target = if typeof(entry) == "table" then (entry.index or entry.value) else entry
-					if target ~= nil then
-						UI_CHOICES[k].set(target, true)
-					end
-				end
-			end
-		end
-		if typeof(cfg.Inputs) == "table" then
-			for k, val in pairs(cfg.Inputs) do
-				if UI_INPUTS[k] then
-					UI_INPUTS[k].set(tostring(val))
-				end
-			end
-		end
-	end)
-	suspendSave = false
 end
 
 type DockItem = { btn: TextButton, pill: Frame, lbl: TextLabel }
@@ -2880,7 +2818,7 @@ addButton(macroCard, "Fire Next Skill + M1", function()
 	if Engine.TargetPlayer and Engine.TargetPlayer.Character then
 		Engine.PerformAttackAndSkills(Engine.TargetPlayer.Character)
 	else
-		sendM1At(Engine.AimPoint)
+		fireToolAttack(Engine.EquipToolByCategory(nil), Engine.AimPoint)
 	end
 	Notify("Combo", "Fired skill + M1")
 end)
@@ -2974,7 +2912,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 end)
 
-loadConfig()
 if EtherealBounty.ESP["Enabled"] then
 	ESPController.SetEnabled(true)
 end
