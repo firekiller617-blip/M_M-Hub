@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY v3.5.0 :: Continuous Skills + Smooth Move + Public Hop + Void Pull (by firekiller)
+-- ETHEREAL BOUNTY v3.6.0 :: Darling Combat Core + FOV + Tracers + Blacklist Integrated (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -11,13 +11,14 @@ local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local VirtualInputManager = game:GetService("VirtualInputManager")
+local Stats = game:GetService("Stats")
 
 export type RuntimeState = "Idle" | "Hunting" | "Panic" | "Hopping"
-export type AimPriority = "Nearest" | "Lowest HP" | "Selected"
+export type AimPriority = "Nearest" | "Low HP" | "Looking At Me"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "3.5.0",
+	Version = "3.6.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -42,7 +43,10 @@ local EtherealBounty = {
 		["Auto Bounty"] = true,
 		["Auto Attack"] = true,
 		["Aimbot"] = true,
+		["NPC Aimbot"] = false,
+		["Aim Mode"] = "360", -- "360" | "FOV" | "180"
 		["Aim Priority"] = ("Nearest" :: AimPriority),
+		["Target Part"] = "HumanoidRootPart", -- "Head" | "HumanoidRootPart"
 		["Selected Target"] = "",
 		["Move Mode"] = "Instant TP", -- "Instant TP" | "Fly"
 		["Use Blade F On TP"] = true,
@@ -55,6 +59,7 @@ local EtherealBounty = {
 		["Auto Haki"] = true,
 		["Auto Observation"] = true,
 		["Level Range"] = 500,
+		["Max Range"] = 1000,
 		["Auto Hop"] = true,
 		["Hop On Empty"] = true,
 		["Hop Minutes"] = 5,
@@ -66,8 +71,16 @@ local EtherealBounty = {
 		},
 		["Gun Mode"] = false,
 		["Predict Move"] = true,
+		["Prediction Amount"] = 0.12,
 		["Hit And Run"] = false,
 		["Random Position"] = false,
+	},
+	FOV = {
+		["Enabled"] = false,
+		["Radius"] = 150,
+		["Thickness"] = 2,
+		["Mode"] = "Center", -- "Center" | "Mouse"
+		["Rainbow"] = true,
 	},
 	ESP = {
 		["Enabled"] = true,
@@ -150,14 +163,1231 @@ local EtherealBounty = {
 	},
 }
 
+local lp = Players.LocalPlayer
+local parentGui: Instance = CoreGui
+pcall(function()
+	local g = (gethui :: any)()
+	if g then
+		parentGui = g
+	end
+end)
+if parentGui == CoreGui and lp then
+	local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 3)
+	if pg and not pcall(function() return CoreGui:GetChildren() end) then
+		parentGui = pg
+	end
+end
+
+local function safeParentScreenGui(sg: ScreenGui): boolean
+	if not sg then
+		return false
+	end
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h and typeof(h) == "Instance" then
+			local okP = pcall(function() sg.Parent = h end)
+			if okP and sg.Parent == h then
+				return true
+			end
+		end
+	end
+	if lp then
+		local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")
+		if pg then
+			local okP = pcall(function() sg.Parent = pg end)
+			if okP and sg.Parent == pg then
+				return true
+			end
+		end
+	end
+	if CoreGui then
+		local okP = pcall(function() sg.Parent = CoreGui end)
+		if okP and sg.Parent == CoreGui then
+			return true
+		end
+	end
+	return sg.Parent ~= nil
+end
+
 -- ============================================================================
--- 1. RUNTIME ENGINE
+-- 1. DARLING COMBAT CORE + BLACKLIST + PLAYER/NPC AIMBOT
+-- ============================================================================
+local SKILL_KEYS = { "Z", "X", "C", "V", "F", "TAP" }
+local WEAPON_CYCLE = { "Melee", "Sword", "Blox Fruit", "Gun" }
+local KEY_MAP: { [string]: Enum.KeyCode } = {
+	Z = Enum.KeyCode.Z,
+	X = Enum.KeyCode.X,
+	C = Enum.KeyCode.C,
+	V = Enum.KeyCode.V,
+	F = Enum.KeyCode.F,
+}
+
+local Core: { [string]: any } = {
+	PlayerAimEnabled = true,
+	NPCAimEnabled = false,
+	TeamCheck = false,
+
+	AimMode = "360",
+	TargetPriority = "Nearest",
+	TargetPart = "HumanoidRootPart",
+	TargetHitbox = "HumanoidRootPart",
+	SelectedPlayer = nil,
+	MaxRange = 1000,
+	PredictionEnabled = true,
+	PredictionAmount = 0.12,
+
+	FOV = {
+		Visible = false,
+		Radius = 150,
+		Mode = "Center",
+		Color = Color3.fromRGB(255, 255, 255),
+		Thickness = 2,
+	},
+
+	Tracers = {
+		Visible = false,
+		Color = Color3.fromRGB(255, 255, 255),
+		Thickness = 2,
+	},
+
+	CurrentTargetPart = nil,
+	CurrentTargetRawPosition = nil,
+	CurrentTargetPosition = nil,
+	CurrentTargetCharacter = nil,
+	CurrentTargetIsPlayer = false,
+	LockPlayer = false,
+	LockedTargetPlayer = nil,
+
+	CurrentTool = nil,
+	CurrentToolCategory = "Melee",
+	CurrentSkillKey = nil,
+	LastSkillTime = 0,
+
+	BlacklistedKeys = {
+		Melee = { Z = false, X = false, C = false },
+		Sword = { Z = false, X = false },
+		Fruit = { Z = false, X = false, C = false, V = false, F = false, TAP = false },
+		Gun   = { Z = false, X = false },
+	},
+
+	IsHooked = false,
+	RenderConnection = nil,
+	CharConnections = {},
+	LastVelocity = nil,
+	LastDirection = nil,
+}
+
+local Blacklist = {}
+function Blacklist.set(category: string, key: string, state: boolean)
+	local bState = (state == true)
+	if Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key] ~= nil then
+		Core.BlacklistedKeys[category][key] = bState
+	end
+end
+function Blacklist.add(category: string, key: string)
+	Blacklist.set(category, key, true)
+end
+function Blacklist.remove(category: string, key: string)
+	Blacklist.set(category, key, false)
+end
+function Blacklist.get(category: string, key: string): boolean
+	return (Core.BlacklistedKeys[category] and Core.BlacklistedKeys[category][key]) == true
+end
+function Blacklist.reset()
+	for _, keys in pairs(Core.BlacklistedKeys) do
+		for k in pairs(keys) do
+			keys[k] = false
+		end
+	end
+end
+function Blacklist.getTable()
+	return Core.BlacklistedKeys
+end
+
+function Core.getToolCategory(tool: Instance?): string
+	if not tool or not tool:IsA("Tool") then
+		return "Melee"
+	end
+	local tip = string.lower(tool.ToolTip or "")
+	if string.find(tip, "melee", 1, true) then return "Melee" end
+	if string.find(tip, "sword", 1, true) then return "Sword" end
+	if string.find(tip, "fruit", 1, true) then return "Fruit" end
+	if string.find(tip, "gun", 1, true) then return "Gun" end
+
+	local name = string.lower(tool.Name)
+	local gunNames = { "guitar", "rifle", "cannon", "gun", "slingshot", "kabucha", "bow", "pistol", "musket", "flintlock" }
+	for _, g in ipairs(gunNames) do
+		if string.find(name, g, 1, true) then
+			return "Gun"
+		end
+	end
+
+	local meleeNames = { "claw", "godhuman", "superhuman", "talon", "step", "karate", "breath", "kung fu", "combat", "fist", "sanguine", "melee", "fighting" }
+	for _, m in ipairs(meleeNames) do
+		if string.find(name, m, 1, true) then
+			return "Melee"
+		end
+	end
+
+	if tool.ToolTip == "Blox Fruit" or string.find(name, "fruit", 1, true) or string.find(name, "blade", 1, true) or string.find(name, "-", 1, true) then
+		return "Fruit"
+	end
+
+	return "Sword"
+end
+
+function Core.isKeyBlacklisted(category: string?, key: string?): boolean
+	if not key then
+		return false
+	end
+	local cat = category or Core.CurrentToolCategory or "Melee"
+	if cat == "Blox Fruit" then
+		cat = "Fruit"
+	end
+	if Core.BlacklistedKeys[cat] and Core.BlacklistedKeys[cat][key] == true then
+		return true
+	end
+	if (key == "V" or key == "F" or key == "TAP") and Core.BlacklistedKeys.Fruit and Core.BlacklistedKeys.Fruit[key] == true then
+		return true
+	end
+	return false
+end
+
+function Core.isPlayerBlacklisted(player: Player?): boolean
+	if not player then
+		return false
+	end
+	local bl = rawget(_G, "DarlingBlacklistedPlayers")
+	if typeof(bl) == "table" then
+		return bl[player.UserId] == true or bl[player.Name] == true
+	end
+	return false
+end
+
+local function isAlive(char: Model?): boolean
+	if not char then
+		return false
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and hum.Health > 0
+end
+
+local function getHRP(char: Model?): BasePart?
+	if not char then
+		return nil
+	end
+	return (char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("Head")) :: BasePart?
+end
+
+local function getEntityPart(char: Model?): BasePart?
+	if not char then
+		return nil
+	end
+	local prefPart = Core.TargetHitbox or Core.TargetPart or "HumanoidRootPart"
+	return (char:FindFirstChild(prefPart)
+		or char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("Head")
+		or char:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+end
+
+local function isSilentAimAlly(player: Player?): boolean
+	if not player or not lp then
+		return false
+	end
+	local pg = lp:FindFirstChild("PlayerGui")
+	local main = pg and pg:FindFirstChild("Main")
+	local allies = main and main:FindFirstChild("Allies")
+	local container = allies and allies:FindFirstChild("Container")
+	local innerAllies = container and container:FindFirstChild("Allies")
+	local sf = innerAllies and innerAllies:FindFirstChild("ScrollingFrame")
+	local frame = sf and sf:FindFirstChild("Frame")
+	return frame ~= nil and frame:FindFirstChild(player.Name) ~= nil
+end
+
+local function isEnemy(targetPlayer: Player?): boolean
+	if not targetPlayer or targetPlayer == lp then
+		return false
+	end
+	if Core.isPlayerBlacklisted(targetPlayer) or isSilentAimAlly(targetPlayer) then
+		return false
+	end
+	local myTeam = lp and lp.Team
+	local targetTeam = targetPlayer.Team
+	if Core.TeamCheck and myTeam and targetTeam and myTeam == targetTeam then
+		return false
+	end
+	if myTeam and targetTeam and myTeam.Name == "Marines" and targetTeam.Name == "Marines" then
+		return false
+	end
+	return true
+end
+
+function Core.getFOVCenter(): Vector2
+	local cam = Workspace.CurrentCamera
+	if Core.FOV.Mode == "Mouse" and not UserInputService.TouchEnabled then
+		local p = UserInputService:GetMouseLocation()
+		if p.X > 0 and p.Y > 0 then
+			return p
+		end
+	end
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	return Vector2.new(vp.X / 2, vp.Y / 2)
+end
+
+function Core.getFOVRadius(): number
+	return tonumber(Core.FOV.Radius) or 150
+end
+
+function Core.predictPosition(targetPart: BasePart?): Vector3?
+	if not targetPart then
+		return nil
+	end
+	local char = targetPart.Parent :: Model?
+	if not isAlive(char) then
+		return targetPart.Position
+	end
+
+	local isSword = (Core.CurrentToolCategory == "Sword")
+		or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword", 1, true) or string.find(Core.CurrentTool.Name, "Buddy", 1, true)))
+	if isSword or Core.PredictionEnabled == false then
+		return targetPart.Position
+	end
+
+	local hrp = ((char and char:FindFirstChild("HumanoidRootPart")) or targetPart) :: BasePart
+	local vel = hrp.AssemblyLinearVelocity
+	if vel.Magnitude < 1 then
+		vel = hrp.Velocity
+	end
+	local speed = vel.Magnitude
+	if speed < 4 then
+		Core.LastVelocity = nil
+		Core.LastDirection = nil
+		return targetPart.Position
+	end
+
+	local currentDir = vel.Unit
+	if Core.LastDirection and Core.LastDirection:Dot(currentDir) < 0.65 then
+		Core.LastVelocity = nil
+		Core.LastDirection = nil
+		return targetPart.Position
+	end
+
+	Core.LastDirection = currentDir
+	Core.LastVelocity = vel
+
+	local ping = 0
+	pcall(function()
+		local serverStats = Stats.Network:FindFirstChild("ServerStatsItem")
+		local pingItem = serverStats and serverStats:FindFirstChild("Data Ping")
+		if pingItem and (pingItem :: any).GetValue then
+			ping = (pingItem :: any):GetValue() / 1000
+		end
+	end)
+	ping = math.clamp(ping, 0, 0.25)
+
+	local factor = (tonumber(Core.PredictionAmount) or 0.12) + ping
+	if speed > 100 then
+		factor = math.min(factor, 0.14)
+	end
+
+	return targetPart.Position + (vel * factor)
+end
+
+local function resolvePlayerTarget(lpHRP: BasePart): (BasePart?, Vector3?, Model?, Player?)
+	local cam = Workspace.CurrentCamera
+	local maxRange = tonumber(Core.MaxRange) or 1000
+	local aimMode = tostring(Core.AimMode or "360")
+	local fovCenter = Core.getFOVCenter()
+	local fovRadius = Core.getFOVRadius()
+	local priority = tostring(Core.TargetPriority or "Nearest")
+	local myPos = lpHRP.Position
+
+	if Core.SelectedPlayer and Core.SelectedPlayer ~= lp and Core.SelectedPlayer.Character and isAlive(Core.SelectedPlayer.Character) then
+		local part = getEntityPart(Core.SelectedPlayer.Character)
+		if part and (part.Position - myPos).Magnitude <= maxRange then
+			return part, Core.predictPosition(part), Core.SelectedPlayer.Character, Core.SelectedPlayer
+		end
+	end
+
+	if Core.LockPlayer and Core.LockedTargetPlayer and Core.LockedTargetPlayer ~= lp and Core.LockedTargetPlayer.Character and isAlive(Core.LockedTargetPlayer.Character) and not Core.isPlayerBlacklisted(Core.LockedTargetPlayer) then
+		local part = getEntityPart(Core.LockedTargetPlayer.Character)
+		if part and (part.Position - myPos).Magnitude <= maxRange then
+			return part, Core.predictPosition(part), Core.LockedTargetPlayer.Character, Core.LockedTargetPlayer
+		else
+			Core.LockedTargetPlayer = nil
+		end
+	end
+
+	local bestPart: BasePart? = nil
+	local bestScore = math.huge
+	local bestChar: Model? = nil
+	local bestPlayer: Player? = nil
+
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= lp and isEnemy(pl) and not Core.isPlayerBlacklisted(pl) and pl.Character and isAlive(pl.Character) then
+			local part = getEntityPart(pl.Character)
+			if part then
+				local worldDist = (part.Position - myPos).Magnitude
+				if worldDist <= maxRange then
+					local allowed = false
+					local distScore = worldDist
+
+					if aimMode == "FOV" and cam then
+						local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
+						if onScreen and screenPos.Z > 0 then
+							local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+							if screenDist <= fovRadius then
+								allowed = true
+								distScore = screenDist
+							end
+						end
+					elseif aimMode == "180" then
+						local dir = (part.Position - myPos).Unit
+						if lpHRP.CFrame.LookVector:Dot(dir) >= 0 then
+							allowed = true
+							distScore = worldDist
+						end
+					else
+						allowed = true
+						distScore = worldDist
+					end
+
+					if allowed then
+						local score = distScore
+						if priority == "Low HP" then
+							local hum = pl.Character:FindFirstChildOfClass("Humanoid")
+							score = if hum then hum.Health else distScore
+						elseif priority == "Looking At Me" then
+							local plHRP = getHRP(pl.Character)
+							if plHRP then
+								local toMe = (myPos - plHRP.Position).Unit
+								score = 1 - plHRP.CFrame.LookVector:Dot(toMe)
+							end
+						end
+
+						if score < bestScore then
+							bestScore = score
+							bestPart = part
+							bestChar = pl.Character
+							bestPlayer = pl
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if bestPart then
+		if Core.LockPlayer and not Core.LockedTargetPlayer then
+			Core.LockedTargetPlayer = bestPlayer
+		end
+		return bestPart, Core.predictPosition(bestPart), bestChar, bestPlayer
+	end
+	return nil, nil, nil, nil
+end
+
+local function resolveNPCTarget(lpHRP: BasePart): (BasePart?, Vector3?, Model?)
+	local cam = Workspace.CurrentCamera
+	local maxRange = tonumber(Core.MaxRange) or 1000
+	local aimMode = tostring(Core.AimMode or "360")
+	local fovCenter = Core.getFOVCenter()
+	local fovRadius = Core.getFOVRadius()
+	local myPos = lpHRP.Position
+
+	local closestPart: BasePart? = nil
+	local shortestDist = math.huge
+	local targetChar: Model? = nil
+
+	local nonCombat = { "quest", "dealer", "shop", "spawn", "trainer", "boat", "blacksmith", "recruiter", "hunter", "luxury", "garrick" }
+	local function isAttackableEnemy(entity: Instance): boolean
+		if not entity or not entity:IsA("Model") then
+			return false
+		end
+		if Players:GetPlayerFromCharacter(entity) then
+			return false
+		end
+		if not isAlive(entity) then
+			return false
+		end
+		if entity:FindFirstChildWhichIsA("Dialog") or entity:FindFirstChildWhichIsA("ClickDetector") then
+			return false
+		end
+		local lowerName = string.lower(entity.Name)
+		for _, kw in ipairs(nonCombat) do
+			if string.find(lowerName, kw, 1, true) then
+				return false
+			end
+		end
+		return true
+	end
+
+	local folders = {
+		Workspace:FindFirstChild("Enemies"),
+		Workspace:FindFirstChild("Characters"),
+	}
+	for _, f in ipairs(folders) do
+		if f then
+			for _, entity in ipairs(f:GetChildren()) do
+				if isAttackableEnemy(entity) then
+					local part = getEntityPart(entity :: Model)
+					if part then
+						local worldDist = (part.Position - myPos).Magnitude
+						if worldDist <= maxRange then
+							if aimMode == "FOV" and cam then
+								local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
+								if onScreen and screenPos.Z > 0 then
+									local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - fovCenter).Magnitude
+									if screenDist <= fovRadius and screenDist < shortestDist then
+										shortestDist = screenDist
+										closestPart = part
+										targetChar = entity :: Model
+									end
+								end
+							elseif aimMode == "180" then
+								local dir = (part.Position - myPos).Unit
+								if lpHRP.CFrame.LookVector:Dot(dir) >= 0 and worldDist < shortestDist then
+									shortestDist = worldDist
+									closestPart = part
+									targetChar = entity :: Model
+								end
+							else
+								if worldDist < shortestDist then
+									shortestDist = worldDist
+									closestPart = part
+									targetChar = entity :: Model
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if closestPart then
+		return closestPart, Core.predictPosition(closestPart), targetChar
+	end
+	return nil, nil, nil
+end
+
+local lastFaceTargetTick = 0
+function Core.faceTarget(targetPos: Vector3?)
+	if not targetPos then
+		return
+	end
+	local now = os.clock()
+	if (now - lastFaceTargetTick) < 0.08 then
+		return
+	end
+	lastFaceTargetTick = now
+	pcall(function()
+		local char = lp and lp.Character
+		local hrp = char and getHRP(char)
+		if not hrp or not hrp.Parent then
+			return
+		end
+		local currentPos = hrp.Position
+		local diff = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z) - currentPos
+		if diff.Magnitude < 0.4 then
+			return
+		end
+		local look = diff.Unit
+		if look.X == look.X and look.Z == look.Z then
+			hrp.CFrame = hrp.CFrame:Lerp(CFrame.lookAt(currentPos, currentPos + look, Vector3.new(0, 1, 0)), 0.7)
+		end
+	end)
+end
+
+function Core.setCurrentSkillKey(key: string?)
+	Core.CurrentSkillKey = key
+	Core.LastSkillTime = os.clock()
+
+	if (Core.PlayerAimEnabled or Core.NPCAimEnabled) and Core.CurrentTargetPart and not Core.isKeyBlacklisted(Core.CurrentToolCategory, key) then
+		local pos = Core.CurrentTargetPosition or Core.CurrentTargetPart.Position
+		task.spawn(function()
+			Core.faceTarget(pos)
+		end)
+	end
+
+	task.spawn(function()
+		local captured = Core.LastSkillTime
+		task.wait(1.2)
+		if Core.LastSkillTime == captured and Core.CurrentSkillKey == key then
+			Core.CurrentSkillKey = nil
+		end
+	end)
+end
+
+local function getSkillKeyFromArgs(args: { any }): string?
+	for _, arg in ipairs(args) do
+		if typeof(arg) == "string" and table.find(SKILL_KEYS, arg) then
+			return arg
+		end
+	end
+	return nil
+end
+
+function Core.installHooks()
+	if Core.IsHooked then
+		return
+	end
+	Core.IsHooked = true
+
+	local mouse = lp and lp:GetMouse()
+	local function getRedirectPos(): Vector3?
+		local target = Core.CurrentTargetPart or rawget(_G, "currentSilentAimTarget") or rawget(_G, "DarlingSilentAimTarget")
+		if not target or not (Core.LockPlayer or Core.PlayerAimEnabled or Core.NPCAimEnabled) then
+			return nil
+		end
+		local activeKey = Core.CurrentSkillKey
+		if activeKey and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey) then
+			return nil
+		end
+		local isSword = (Core.CurrentToolCategory == "Sword")
+			or (Core.CurrentTool and (string.find(Core.CurrentTool.Name, "Sword", 1, true) or string.find(Core.CurrentTool.Name, "Buddy", 1, true)))
+		local tp = if isSword then Core.CurrentTargetRawPosition else (Core.CurrentTargetPosition or (target and target.Position) or Core.CurrentTargetRawPosition)
+		if typeof(tp) == "Vector3" and tp.X == tp.X then
+			return tp
+		end
+		return nil
+	end
+
+	if mouse and hookmetamethod then
+		pcall(function()
+			local oldIndex: any
+			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self: any, key: any)
+				if self ~= mouse or (checkcaller and checkcaller()) then
+					return oldIndex(self, key)
+				end
+				if key ~= "Hit" and key ~= "Target" and key ~= "UnitRay" and key ~= "Origin" and key ~= "Direction" then
+					return oldIndex(self, key)
+				end
+				local tp = getRedirectPos()
+				local target = Core.CurrentTargetPart
+				if tp and target then
+					local cam = Workspace.CurrentCamera
+					local cp = if cam then cam.CFrame.Position else Vector3.zero
+					if key == "Hit" then
+						return CFrame.new(tp)
+					elseif key == "Target" then
+						return target
+					elseif key == "UnitRay" then
+						local diff = tp - cp
+						if diff.Magnitude > 0.01 then
+							return Ray.new(cp, diff.Unit)
+						end
+					elseif key == "Origin" then
+						return CFrame.new(cp, tp)
+					elseif key == "Direction" then
+						local diff = tp - cp
+						if diff.Magnitude > 0.01 then
+							return diff.Unit
+						end
+					end
+				end
+				return oldIndex(self, key)
+			end))
+		end)
+	end
+
+	local function hookMouseModule()
+		local mouseModInstance = ReplicatedStorage:FindFirstChild("Mouse")
+		if not mouseModInstance then
+			return
+		end
+		pcall(function()
+			local mouseMod = require(mouseModInstance)
+			if typeof(mouseMod) == "table" then
+				local realStore: { [string]: any } = {
+					Hit = rawget(mouseMod, "Hit"),
+					Target = rawget(mouseMod, "Target"),
+				}
+				local mmt = getrawmetatable(mouseMod) or {}
+				pcall(setreadonly, mmt, false)
+				rawset(mouseMod, "Hit", nil)
+				rawset(mouseMod, "Target", nil)
+				mmt.__index = function(self: any, key: any)
+					local tp = getRedirectPos()
+					if tp then
+						if key == "Hit" then return CFrame.new(tp) end
+						if key == "Target" then return Core.CurrentTargetPart end
+					end
+					return realStore[key] or rawget(self, key)
+				end
+				mmt.__newindex = function(self: any, key: any, value: any)
+					if key == "Hit" or key == "Target" then
+						realStore[key] = value
+					else
+						rawset(self, key, value)
+					end
+				end
+				setmetatable(mouseMod, mmt)
+				pcall(setreadonly, mmt, true)
+			end
+		end)
+	end
+	hookMouseModule()
+
+	if hookmetamethod then
+		pcall(function()
+			local oldNamecall: any
+			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self: any, ...)
+				local method = getnamecallmethod()
+				local args = { ... }
+
+				if args[1] == "TAP" then
+					return oldNamecall(self, ...)
+				end
+
+				local skillKey = getSkillKeyFromArgs(args)
+				if skillKey then
+					Core.setCurrentSkillKey(skillKey)
+				end
+
+				local activeKey = skillKey or Core.CurrentSkillKey
+				local blocked = activeKey ~= nil and Core.isKeyBlacklisted(Core.CurrentToolCategory, activeKey)
+				local tp = if not blocked then getRedirectPos() else nil
+
+				if tp and (method == "FireServer" or method == "InvokeServer") then
+					local sName = tostring(self)
+					if sName == "RemoteEvent" or sName == "CommE" or sName == "RemoteFunction" or sName == "CommF_" then
+						for i, v in ipairs(args) do
+							if typeof(v) == "Vector3" then
+								args[i] = tp
+							end
+						end
+						if method == "InvokeServer" and typeof(args[1]) == "string" and table.find(SKILL_KEYS, args[1]) then
+							args[2] = tp
+						end
+					end
+				end
+
+				return oldNamecall(self, unpack(args))
+			end))
+		end)
+	end
+end
+
+local lastTargetScanTick = 0
+local TARGET_SCAN_INTERVAL = 0.08
+
+function Core.updateTargetCycle()
+	pcall(function()
+		local char = lp and lp.Character
+		local lpHRP = char and getHRP(char)
+
+		if not lpHRP or (not Core.LockPlayer and not Core.PlayerAimEnabled and not Core.NPCAimEnabled) then
+			Core.CurrentTargetPart = nil
+			Core.CurrentTargetRawPosition = nil
+			Core.CurrentTargetPosition = nil
+			Core.CurrentTargetCharacter = nil
+			rawset(_G, "DarlingSilentAimTarget", nil)
+			rawset(_G, "currentSilentAimTarget", nil)
+			return
+		end
+
+		local maxRange = tonumber(Core.MaxRange) or 1000
+		local now = os.clock()
+
+		if Core.LockPlayer then
+			if not Core.LockedTargetPlayer or not isAlive(Core.LockedTargetPlayer.Character) then
+				local myPos = lpHRP.Position
+				local closestPlayer: Player? = nil
+				local closestDist = maxRange
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= lp and isEnemy(p) and not Core.isPlayerBlacklisted(p) and p.Character and isAlive(p.Character) then
+						local pHRP = getHRP(p.Character)
+						if pHRP then
+							local d = (pHRP.Position - myPos).Magnitude
+							if d < closestDist then
+								closestDist = d
+								closestPlayer = p
+							end
+						end
+					end
+				end
+				Core.LockedTargetPlayer = closestPlayer
+			end
+
+			if Core.LockedTargetPlayer and isAlive(Core.LockedTargetPlayer.Character) then
+				local tPart = getEntityPart(Core.LockedTargetPlayer.Character)
+				if tPart then
+					Core.CurrentTargetPart = tPart
+					Core.CurrentTargetRawPosition = tPart.Position
+					Core.CurrentTargetPosition = Core.predictPosition(tPart)
+					Core.CurrentTargetCharacter = Core.LockedTargetPlayer.Character
+					Core.CurrentTargetIsPlayer = true
+					rawset(_G, "DarlingSilentAimTarget", tPart)
+					rawset(_G, "currentSilentAimTarget", tPart)
+
+					if EtherealBounty.Setup["Lock Cam"] then
+						local cam = Workspace.CurrentCamera
+						if cam then
+							local camPos = cam.CFrame.Position
+							local aimPos = tPart.Position + Vector3.new(0, 1.5, 0)
+							if (aimPos - camPos).Magnitude > 0.5 then
+								cam.CFrame = CFrame.lookAt(camPos, aimPos)
+							end
+						end
+					end
+					return
+				end
+			else
+				Core.LockedTargetPlayer = nil
+			end
+		end
+
+		local curPart: BasePart? = Core.CurrentTargetPart
+		local curChar: Model? = Core.CurrentTargetCharacter
+		if curPart and curPart.Parent and curChar and curChar.Parent and isAlive(curChar) and (curPart.Position - lpHRP.Position).Magnitude <= (maxRange + 50) then
+			if not (Core.PlayerAimEnabled and not Core.CurrentTargetIsPlayer) and (now - lastTargetScanTick) < TARGET_SCAN_INTERVAL then
+				Core.CurrentTargetRawPosition = curPart.Position
+				Core.CurrentTargetPosition = Core.predictPosition(curPart)
+				return
+			end
+		end
+
+		lastTargetScanTick = now
+		local targetPart: BasePart? = nil
+		local predictedPos: Vector3? = nil
+		local targetChar: Model? = nil
+
+		if Core.PlayerAimEnabled then
+			targetPart, predictedPos, targetChar = resolvePlayerTarget(lpHRP)
+			if targetPart then
+				Core.CurrentTargetIsPlayer = true
+			end
+		end
+
+		if not targetPart and Core.NPCAimEnabled then
+			targetPart, predictedPos, targetChar = resolveNPCTarget(lpHRP)
+			if targetPart then
+				Core.CurrentTargetIsPlayer = false
+			end
+		end
+
+		Core.CurrentTargetPart = targetPart
+		Core.CurrentTargetRawPosition = if targetPart then targetPart.Position else nil
+		Core.CurrentTargetPosition = predictedPos
+		Core.CurrentTargetCharacter = targetChar
+		rawset(_G, "DarlingSilentAimTarget", targetPart)
+		rawset(_G, "currentSilentAimTarget", targetPart)
+	end)
+end
+
+local function setupCharacter(char: Model)
+	for _, c in ipairs(Core.CharConnections) do
+		pcall(function() (c :: RBXScriptConnection):Disconnect() end)
+	end
+	Core.CharConnections = {}
+
+	local function checkTool(child: Instance)
+		if child:IsA("Tool") then
+			Core.CurrentTool = child
+			Core.CurrentToolCategory = Core.getToolCategory(child)
+			Core.CurrentSkillKey = nil
+			table.insert(Core.CharConnections, child.AncestryChanged:Connect(function(_, parent)
+				if not parent and Core.CurrentTool == child then
+					Core.CurrentTool = nil
+				end
+			end))
+		end
+	end
+
+	for _, child in ipairs(char:GetChildren()) do
+		checkTool(child)
+	end
+	table.insert(Core.CharConnections, char.ChildAdded:Connect(checkTool))
+	table.insert(Core.CharConnections, char.ChildRemoved:Connect(function(child)
+		if child == Core.CurrentTool then
+			Core.CurrentTool = nil
+		end
+	end))
+end
+
+if lp then
+	lp.CharacterAdded:Connect(setupCharacter)
+	if lp.Character then
+		setupCharacter(lp.Character)
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+	if processed then
+		return
+	end
+	local kMap: { [Enum.KeyCode]: string } = {
+		[Enum.KeyCode.Z] = "Z",
+		[Enum.KeyCode.X] = "X",
+		[Enum.KeyCode.C] = "C",
+		[Enum.KeyCode.V] = "V",
+		[Enum.KeyCode.F] = "F",
+	}
+	if input and input.KeyCode and kMap[input.KeyCode] then
+		Core.setCurrentSkillKey(kMap[input.KeyCode])
+	end
+end)
+
+rawset(_G, "DarlingCombatCore", Core)
+pcall(function()
+	Core.installHooks()
+end)
+
+-- ============================================================================
+-- 2. FOV CIRCLE MODULE (ScreenGui + Drawing Fallback)
+-- ============================================================================
+local FOVModule = {}
+local fovEnabled = false
+local fovOverlayGui: ScreenGui? = nil
+local fovRingFrame: Frame? = nil
+local fovRingStroke: UIStroke? = nil
+local fovRingGradient: UIGradient? = nil
+local drawingCircle: any = nil
+local hasDrawing = (typeof(Drawing) == "table" or typeof(Drawing) == "userdata") and (typeof((Drawing :: any).new) == "function")
+
+local function makeRainbowSequence(): ColorSequence
+	local kps: { ColorSequenceKeypoint } = {}
+	for i = 0, 6 do
+		table.insert(kps, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6, 0.85, 1)))
+	end
+	return ColorSequence.new(kps)
+end
+
+local function makeSolidSequence(color: Color3): ColorSequence
+	return ColorSequence.new({
+		ColorSequenceKeypoint.new(0, color),
+		ColorSequenceKeypoint.new(1, color),
+	})
+end
+
+local function cleanupFovGui()
+	if fovOverlayGui then
+		pcall(function() fovOverlayGui:Destroy() end)
+		fovOverlayGui = nil
+	end
+	fovRingFrame = nil
+	fovRingStroke = nil
+	fovRingGradient = nil
+end
+
+local function buildFovGui(): boolean
+	if fovOverlayGui and fovOverlayGui.Parent and fovRingFrame and fovRingFrame.Parent then
+		return true
+	end
+	cleanupFovGui()
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "EtherealBounty_FOV"
+	sg.ResetOnSpawn = false
+	sg.IgnoreGuiInset = true
+	sg.DisplayOrder = 100000
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+	local frame = Instance.new("Frame")
+	frame.Name = "Ring"
+	frame.AnchorPoint = Vector2.new(0.5, 0.5)
+	frame.BackgroundTransparency = 1
+	frame.BorderSizePixel = 0
+	frame.Active = false
+	frame.Size = UDim2.fromOffset(Core.FOV.Radius * 2, Core.FOV.Radius * 2)
+	frame.Position = UDim2.fromScale(0.5, 0.5)
+	frame.Parent = sg
+
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(1, 0)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = Core.FOV.Thickness
+	stroke.Color = if EtherealBounty.FOV.Rainbow then Color3.fromRGB(255, 255, 255) else Core.FOV.Color
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = frame
+
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = if EtherealBounty.FOV.Rainbow then makeRainbowSequence() else makeSolidSequence(Core.FOV.Color)
+	gradient.Parent = stroke
+
+	if not safeParentScreenGui(sg) then
+		return false
+	end
+	fovOverlayGui = sg
+	fovRingFrame = frame
+	fovRingStroke = stroke
+	fovRingGradient = gradient
+	return true
+end
+
+function FOVModule.enable()
+	fovEnabled = true
+	Core.FOV.Visible = true
+	buildFovGui()
+end
+
+function FOVModule.disable()
+	fovEnabled = false
+	Core.FOV.Visible = false
+	if drawingCircle then
+		pcall(function() drawingCircle.Visible = false end)
+	end
+	cleanupFovGui()
+end
+
+function FOVModule.stepRender()
+	if not fovEnabled then
+		return
+	end
+	local showRing = string.upper(tostring(Core.AimMode)) == "FOV"
+	if not showRing then
+		if fovRingFrame then fovRingFrame.Visible = false end
+		if drawingCircle then pcall(function() drawingCircle.Visible = false end) end
+		return
+	end
+
+	local activeColor = Core.FOV.Color
+	if EtherealBounty.FOV.Rainbow then
+		activeColor = Color3.fromHSV((os.clock() * 0.25) % 1, 0.85, 1)
+		if fovRingGradient then
+			fovRingGradient.Rotation = (os.clock() * 90) % 360
+		end
+	end
+	if fovRingStroke then
+		fovRingStroke.Color = activeColor
+		fovRingStroke.Thickness = Core.FOV.Thickness
+	end
+	if fovRingFrame then
+		fovRingFrame.Size = UDim2.fromOffset(Core.FOV.Radius * 2, Core.FOV.Radius * 2)
+		fovRingFrame.Visible = true
+	end
+
+	local cam = Workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	local screenPos = Vector2.new(vp.X / 2, vp.Y / 2)
+	if not UserInputService.TouchEnabled and Core.FOV.Mode == "Mouse" then
+		local m = UserInputService:GetMouseLocation()
+		if m.X > 0 and m.Y > 0 then
+			screenPos = m
+			if fovRingFrame then
+				fovRingFrame.Position = UDim2.fromOffset(m.X, m.Y)
+			end
+		end
+	elseif fovRingFrame then
+		fovRingFrame.Position = UDim2.fromScale(0.5, 0.5)
+	end
+
+	if hasDrawing then
+		if not drawingCircle then
+			pcall(function()
+				drawingCircle = (Drawing :: any).new("Circle")
+				drawingCircle.Filled = false
+				drawingCircle.Transparency = 1
+			end)
+		end
+		if drawingCircle then
+			pcall(function()
+				drawingCircle.Visible = true
+				drawingCircle.Radius = Core.FOV.Radius
+				drawingCircle.Thickness = Core.FOV.Thickness
+				drawingCircle.Position = screenPos
+				drawingCircle.Color = activeColor
+			end)
+		end
+	end
+end
+
+-- ============================================================================
+-- 3. TRACERS MODULE (3D Beam + 2D Line with Fixed Overlay Reference)
+-- ============================================================================
+local TracersModule = {}
+local tracersEnabled = false
+local tracerHolder: Part? = nil
+local tracerAtt0: Attachment? = nil
+local tracerAtt1: Attachment? = nil
+local tracerBeam: Beam? = nil
+local tracerOverlayGui: ScreenGui? = nil
+local tracerGuiLine: Frame? = nil
+local tracerDrawingLine: any = nil
+
+local function ensureTracerBeam()
+	if tracerBeam and tracerBeam.Parent then
+		return
+	end
+	pcall(function()
+		local folder = Workspace:FindFirstChild("EtherealVisuals")
+		if not folder then
+			folder = Instance.new("Folder")
+			folder.Name = "EtherealVisuals"
+			folder.Parent = Workspace
+		end
+		local holder = Instance.new("Part")
+		holder.Name = "TracerHolder"
+		holder.Transparency = 1
+		holder.Anchored = true
+		holder.CanCollide = false
+		holder.CanTouch = false
+		holder.CanQuery = false
+		holder.Size = Vector3.new(1, 1, 1)
+		holder.Parent = folder
+
+		local a0 = Instance.new("Attachment")
+		a0.Parent = holder
+		local a1 = Instance.new("Attachment")
+		a1.Parent = holder
+
+		local beam = Instance.new("Beam")
+		beam.Attachment0 = a0
+		beam.Attachment1 = a1
+		beam.Width0 = math.clamp(Core.Tracers.Thickness * 0.08, 0.1, 0.6)
+		beam.Width1 = math.clamp(Core.Tracers.Thickness * 0.08, 0.1, 0.6)
+		beam.FaceCamera = true
+		beam.LightEmission = 1
+		beam.LightInfluence = 0
+		beam.Enabled = false
+		beam.Parent = holder
+
+		tracerHolder = holder
+		tracerAtt0 = a0
+		tracerAtt1 = a1
+		tracerBeam = beam
+	end)
+end
+
+local function ensureTracerOverlay(): ScreenGui?
+	if tracerOverlayGui and tracerOverlayGui.Parent then
+		return tracerOverlayGui
+	end
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "EtherealBounty_Tracers"
+	sg.ResetOnSpawn = false
+	sg.IgnoreGuiInset = true
+	sg.DisplayOrder = 99998
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	if safeParentScreenGui(sg) then
+		tracerOverlayGui = sg
+		return sg
+	end
+	return nil
+end
+
+local function ensureTracerGuiLine(): Frame?
+	if tracerGuiLine and tracerGuiLine.Parent then
+		return tracerGuiLine
+	end
+	local ov = ensureTracerOverlay()
+	if not ov then
+		return nil
+	end
+	local line = Instance.new("Frame")
+	line.Name = "TracerLine"
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.BorderSizePixel = 0
+	line.BackgroundColor3 = Core.Tracers.Color
+	line.ZIndex = 100
+	line.Visible = false
+	line.Parent = ov
+	tracerGuiLine = line
+	return line
+end
+
+function TracersModule.enable()
+	tracersEnabled = true
+	Core.Tracers.Visible = true
+	ensureTracerBeam()
+	ensureTracerGuiLine()
+end
+
+function TracersModule.disable()
+	tracersEnabled = false
+	Core.Tracers.Visible = false
+	if tracerBeam then tracerBeam.Enabled = false end
+	if tracerGuiLine then tracerGuiLine.Visible = false end
+	if tracerDrawingLine then pcall(function() tracerDrawingLine.Visible = false end) end
+end
+
+function TracersModule.stepRender()
+	if not tracersEnabled then
+		return
+	end
+	local myChar = lp and lp.Character
+	local myHRP = myChar and getHRP(myChar)
+	local tPart: BasePart? = Core.CurrentTargetPart
+	if not myHRP or not tPart or not tPart.Parent then
+		if tracerBeam then tracerBeam.Enabled = false end
+		if tracerGuiLine then tracerGuiLine.Visible = false end
+		if tracerDrawingLine then pcall(function() tracerDrawingLine.Visible = false end) end
+		return
+	end
+
+	ensureTracerBeam()
+	if tracerBeam and tracerAtt0 and tracerAtt1 then
+		tracerAtt0.WorldPosition = myHRP.Position
+		tracerAtt1.WorldPosition = tPart.Position
+		tracerBeam.Color = ColorSequence.new(Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1))
+		tracerBeam.Enabled = true
+	end
+
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local sPos, onScreen = cam:WorldToViewportPoint(tPart.Position)
+		if onScreen and sPos.Z > 0 then
+			local fromPos = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y - 10)
+			local toPos = Vector2.new(sPos.X, sPos.Y)
+			local dynColor = Color3.fromHSV((os.clock() * 0.5) % 1, 0.85, 1)
+
+			if hasDrawing then
+				if not tracerDrawingLine then
+					pcall(function()
+						tracerDrawingLine = (Drawing :: any).new("Line")
+						tracerDrawingLine.Thickness = Core.Tracers.Thickness
+						tracerDrawingLine.Transparency = 1
+					end)
+				end
+				if tracerDrawingLine then
+					pcall(function()
+						tracerDrawingLine.From = fromPos
+						tracerDrawingLine.To = toPos
+						tracerDrawingLine.Color = dynColor
+						tracerDrawingLine.Visible = true
+					end)
+					return
+				end
+			end
+
+			local gLine = ensureTracerGuiLine()
+			local ov = ensureTracerOverlay()
+			if gLine and ov then
+				local delta = toPos - fromPos
+				local ox = ov.AbsolutePosition.X
+				local oy = ov.AbsolutePosition.Y
+				gLine.Size = UDim2.fromOffset(delta.Magnitude, Core.Tracers.Thickness)
+				gLine.Position = UDim2.fromOffset((fromPos.X + toPos.X) / 2 - ox, (fromPos.Y + toPos.Y) / 2 - oy)
+				gLine.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+				gLine.BackgroundColor3 = dynColor
+				gLine.Visible = true
+			end
+		elseif tracerGuiLine then
+			tracerGuiLine.Visible = false
+		end
+	end
+end
+
+function TracersModule.cleanup()
+	TracersModule.disable()
+	if tracerHolder then pcall(function() tracerHolder:Destroy() end) tracerHolder = nil end
+	if tracerGuiLine then pcall(function() tracerGuiLine:Destroy() end) tracerGuiLine = nil end
+	if tracerOverlayGui then pcall(function() tracerOverlayGui:Destroy() end) tracerOverlayGui = nil end
+	if tracerDrawingLine then pcall(function() tracerDrawingLine:Remove() end) tracerDrawingLine = nil end
+end
+
+-- ============================================================================
+-- 4. BOUNTY ENGINE, CONTINUOUS SKILLS, PUBLIC HOP & VOID PULL
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
 Engine.Cooldowns = {} :: { [string]: number }
 Engine.TargetPlayer = nil :: Player?
-Engine.AimPoint = nil :: Vector3?
 Engine.ActiveCategory = "Melee"
 Engine.LastTpTarget = nil :: Player?
 Engine.LastTpPos = nil :: Vector3?
@@ -180,16 +1410,6 @@ Engine.OnTargetChange = nil :: ((string) -> ())?
 local saveConfigRef: (() -> ())? = nil
 local queueTeleportOnce = false
 
-local SKILL_ORDER = { "Z", "X", "C", "V", "F" }
-local WEAPON_CYCLE = { "Melee", "Sword", "Blox Fruit", "Gun" }
-local KEY_MAP: { [string]: Enum.KeyCode } = {
-	Z = Enum.KeyCode.Z,
-	X = Enum.KeyCode.X,
-	C = Enum.KeyCode.C,
-	V = Enum.KeyCode.V,
-	F = Enum.KeyCode.F,
-}
-
 local function sendKey(keyCode: Enum.KeyCode)
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
@@ -209,19 +1429,11 @@ local function fireToolAttack(tool: Tool?, aimPos: Vector3?)
 		for _, desc in ipairs(tool:GetDescendants()) do
 			if desc:IsA("RemoteEvent") then
 				pcall(function()
-					if aimPos then
-						desc:FireServer(aimPos)
-					else
-						desc:FireServer()
-					end
+					if aimPos then desc:FireServer(aimPos) else desc:FireServer() end
 				end)
 			elseif desc:IsA("RemoteFunction") then
 				pcall(function()
-					if aimPos then
-						desc:InvokeServer(aimPos)
-					else
-						desc:InvokeServer()
-					end
+					if aimPos then desc:InvokeServer(aimPos) else desc:InvokeServer() end
 				end)
 			end
 		end
@@ -268,8 +1480,7 @@ function Engine.QueueAfkReload()
 end
 
 function Engine.Log(message: string)
-	local stamp = os.date("!%H:%M:%S")
-	local entry = string.format("[%s] %s", tostring(stamp), message)
+	local entry = string.format("[%s] %s", tostring(os.date("!%H:%M:%S")), message)
 	table.insert(Engine.Logs, 1, entry)
 	if #Engine.Logs > 80 then
 		table.remove(Engine.Logs)
@@ -303,10 +1514,6 @@ function Engine.GetPlayerLevel(plr: Player): number
 			return lvl.Value
 		end
 	end
-	local attrLvl = plr:GetAttribute("Level")
-	if typeof(attrLvl) == "number" then
-		return attrLvl
-	end
 	return 1
 end
 
@@ -338,53 +1545,32 @@ function Engine.IsInSafeZone(char: Model?): boolean
 	if not char then
 		return false
 	end
-	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hrp = getHRP(char)
 	if not hrp then
 		return false
 	end
-	if char:FindFirstChildOfClass("ForceField") then
+	if char:FindFirstChildOfClass("ForceField") or char:GetAttribute("SafeZone") == true or char:GetAttribute("InSafeZone") == true then
 		return true
 	end
-	if char:GetAttribute("SafeZone") == true or char:GetAttribute("InSafeZone") == true then
-		return true
-	end
-
 	local overlap = OverlapParams.new()
 	overlap.FilterType = Enum.RaycastFilterType.Exclude
 	overlap.FilterDescendantsInstances = { char }
-
-	local parts = Workspace:GetPartBoundsInRadius(hrp.Position, 16, overlap)
-	for _, part in ipairs(parts) do
+	for _, part in ipairs(Workspace:GetPartBoundsInRadius(hrp.Position, 16, overlap)) do
 		local n = string.lower(part.Name)
 		if string.find(n, "safe", 1, true) or string.find(n, "sanctuary", 1, true) or string.find(n, "protected", 1, true) then
 			return true
-		end
-		local parentModel = part.Parent
-		if parentModel then
-			local pn = string.lower(parentModel.Name)
-			if string.find(pn, "safezone", 1, true) or string.find(pn, "safe zone", 1, true) then
-				return true
-			end
 		end
 	end
 	return false
 end
 
 function Engine.IsValidTarget(plr: Player, myLevel: number, range: number): boolean
-	local lp = Players.LocalPlayer
-	if not lp or plr == lp then
-		return false
-	end
-	if EtherealBounty.Setup["Auto Team"].Enabled and plr.Team and lp.Team and plr.Team == lp.Team then
+	if not lp or plr == lp or not isEnemy(plr) or Core.isPlayerBlacklisted(plr) then
 		return false
 	end
 	local char = plr.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
-	if not hum or hum.Health <= 0 or not hrp then
-		return false
-	end
-	if Engine.IsInSafeZone(char) then
+	local hrp = getHRP(char)
+	if not isAlive(char) or not hrp or Engine.IsInSafeZone(char) then
 		return false
 	end
 	local targetLevel = Engine.GetPlayerLevel(plr)
@@ -395,24 +1581,25 @@ function Engine.IsValidTarget(plr: Player, myLevel: number, range: number): bool
 end
 
 function Engine.FindTarget(): Player?
-	local lp = Players.LocalPlayer
 	if not lp then
 		return nil
 	end
 	local myChar = lp.Character
-	local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") :: BasePart?)
+	local myRoot = getHRP(myChar)
 	local myLevel = Engine.GetPlayerLevel(lp)
 	local range = EtherealBounty.Hunter["Level Range"]
 	local priority = EtherealBounty.Hunter["Aim Priority"]
 
-	if priority == "Selected" then
-		local wanted = string.lower(EtherealBounty.Hunter["Selected Target"])
-		if #wanted > 0 then
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if Engine.IsValidTarget(plr, myLevel, range) then
-					if string.find(string.lower(plr.Name), wanted, 1, true) or string.find(string.lower(plr.DisplayName), wanted, 1, true) then
-						return plr
-					end
+	if Core.SelectedPlayer and Core.SelectedPlayer:IsA("Player") and Engine.IsValidTarget(Core.SelectedPlayer, myLevel, range) then
+		return Core.SelectedPlayer
+	end
+
+	local wanted = string.lower(EtherealBounty.Hunter["Selected Target"])
+	if #wanted > 0 then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if Engine.IsValidTarget(plr, myLevel, range) then
+				if string.find(string.lower(plr.Name), wanted, 1, true) or string.find(string.lower(plr.DisplayName), wanted, 1, true) then
+					return plr
 				end
 			end
 		end
@@ -420,14 +1607,16 @@ function Engine.FindTarget(): Player?
 
 	local bestPlr: Player? = nil
 	local bestScore = math.huge
-
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if Engine.IsValidTarget(plr, myLevel, range) then
-			local root = plr.Character and (plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
+			local root = getHRP(plr.Character)
 			local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
 			local score = math.huge
-			if priority == "Lowest HP" and hum then
+			if priority == "Low HP" and hum then
 				score = hum.Health
+			elseif priority == "Looking At Me" and root and myRoot then
+				local toMe = (myRoot.Position - root.Position).Unit
+				score = 1 - root.CFrame.LookVector:Dot(toMe)
 			elseif myRoot and root then
 				score = (root.Position - myRoot.Position).Magnitude
 			else
@@ -442,71 +1631,7 @@ function Engine.FindTarget(): Player?
 	return bestPlr
 end
 
-local function matchesCategory(toolName: string, category: string): boolean
-	local n = string.lower(toolName)
-	local cat = string.lower(category)
-	if cat == "blox fruit" then
-		return string.find(n, "fruit", 1, true) ~= nil
-			or string.find(n, "blade", 1, true) ~= nil
-			or string.find(n, "dough", 1, true) ~= nil
-			or string.find(n, "leopard", 1, true) ~= nil
-			or string.find(n, "kitsune", 1, true) ~= nil
-			or string.find(n, "portal", 1, true) ~= nil
-			or string.find(n, "buddha", 1, true) ~= nil
-			or string.find(n, "magma", 1, true) ~= nil
-			or string.find(n, "light", 1, true) ~= nil
-			or string.find(n, "ice", 1, true) ~= nil
-			or string.find(n, "flame", 1, true) ~= nil
-			or string.find(n, "dark", 1, true) ~= nil
-			or string.find(n, "venom", 1, true) ~= nil
-			or string.find(n, "shadow", 1, true) ~= nil
-			or string.find(n, "mammoth", 1, true) ~= nil
-			or string.find(n, "dragon", 1, true) ~= nil
-			or string.find(n, "phoenix", 1, true) ~= nil
-			or string.find(n, "rumble", 1, true) ~= nil
-			or string.find(n, "spirit", 1, true) ~= nil
-			or string.find(n, "control", 1, true) ~= nil
-	elseif cat == "sword" then
-		return string.find(n, "sword", 1, true) ~= nil
-			or string.find(n, "katana", 1, true) ~= nil
-			or string.find(n, "cutlass", 1, true) ~= nil
-			or string.find(n, "saber", 1, true) ~= nil
-			or string.find(n, "bisento", 1, true) ~= nil
-			or string.find(n, "trident", 1, true) ~= nil
-			or string.find(n, "yami", 1, true) ~= nil
-			or string.find(n, "ttk", 1, true) ~= nil
-			or string.find(n, "cdk", 1, true) ~= nil
-			or string.find(n, "anchor", 1, true) ~= nil
-	elseif cat == "gun" then
-		return string.find(n, "gun", 1, true) ~= nil
-			or string.find(n, "pistol", 1, true) ~= nil
-			or string.find(n, "rifle", 1, true) ~= nil
-			or string.find(n, "bow", 1, true) ~= nil
-			or string.find(n, "musket", 1, true) ~= nil
-			or string.find(n, "flintlock", 1, true) ~= nil
-			or string.find(n, "slingshot", 1, true) ~= nil
-			or string.find(n, "guitar", 1, true) ~= nil
-			or string.find(n, "kabucha", 1, true) ~= nil
-			or string.find(n, "bazaar", 1, true) ~= nil
-	elseif cat == "melee" then
-		return string.find(n, "combat", 1, true) ~= nil
-			or string.find(n, "melee", 1, true) ~= nil
-			or string.find(n, "style", 1, true) ~= nil
-			or string.find(n, "fighting", 1, true) ~= nil
-			or string.find(n, "step", 1, true) ~= nil
-			or string.find(n, "claw", 1, true) ~= nil
-			or string.find(n, "talon", 1, true) ~= nil
-			or string.find(n, "karate", 1, true) ~= nil
-			or string.find(n, "sanguine", 1, true) ~= nil
-			or string.find(n, "godhuman", 1, true) ~= nil
-			or string.find(n, "superhuman", 1, true) ~= nil
-			or string.find(n, "dragon breath", 1, true) ~= nil
-	end
-	return false
-end
-
 function Engine.EquipToolByCategory(category: string?): Tool?
-	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
 	local backpack = lp and lp:FindFirstChildOfClass("Backpack")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -519,27 +1644,30 @@ function Engine.EquipToolByCategory(category: string?): Tool?
 		return equipped
 	end
 
-	if equipped and matchesCategory(equipped.Name, category) then
+	if equipped and Core.getToolCategory(equipped) == (if category == "Blox Fruit" then "Fruit" else category) then
 		Engine.ActiveCategory = category
+		Core.CurrentTool = equipped
+		Core.CurrentToolCategory = Core.getToolCategory(equipped)
 		return equipped
 	end
 
+	local targetCat = if category == "Blox Fruit" then "Fruit" else category
 	for _, item in ipairs(backpack:GetChildren()) do
-		if item:IsA("Tool") and matchesCategory(item.Name, category) then
-			pcall(function()
-				hum:EquipTool(item)
-			end)
+		if item:IsA("Tool") and Core.getToolCategory(item) == targetCat then
+			pcall(function() hum:EquipTool(item) end)
 			Engine.ActiveCategory = category
+			Core.CurrentTool = item
+			Core.CurrentToolCategory = targetCat
 			return item
 		end
 	end
 
 	for _, item in ipairs(backpack:GetChildren()) do
 		if item:IsA("Tool") then
-			pcall(function()
-				hum:EquipTool(item)
-			end)
+			pcall(function() hum:EquipTool(item) end)
 			Engine.ActiveCategory = category
+			Core.CurrentTool = item
+			Core.CurrentToolCategory = Core.getToolCategory(item)
 			return item
 		end
 	end
@@ -548,7 +1676,7 @@ function Engine.EquipToolByCategory(category: string?): Tool?
 end
 
 function Engine.TriggerBladeFruitF()
-	if not EtherealBounty.Hunter["Use Blade F On TP"] then
+	if not EtherealBounty.Hunter["Use Blade F On TP"] or Core.isKeyBlacklisted("Fruit", "F") then
 		return
 	end
 	if (os.clock() - Engine.LastBladeFCast) < 0.7 then
@@ -556,53 +1684,18 @@ function Engine.TriggerBladeFruitF()
 	end
 	Engine.LastBladeFCast = os.clock()
 	Engine.EquipToolByCategory("Blox Fruit")
+	Core.setCurrentSkillKey("F")
 	sendKey(Enum.KeyCode.F)
 end
 
-function Engine.ComputeAndApplyAim()
-	if not EtherealBounty.Hunter["Aimbot"] then
-		return
-	end
-	local target = Engine.TargetPlayer
-	local char = target and target.Character
-	local targetRoot = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
-	local head = char and (char:FindFirstChild("Head") :: BasePart?)
-	if not target or not targetRoot then
-		Engine.AimPoint = nil
-		return
-	end
-
-	local aimPos = if head then head.Position:Lerp(targetRoot.Position, 0.4) else targetRoot.Position
-	if EtherealBounty.Hunter["Predict Move"] then
-		local lp = Players.LocalPlayer
-		local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
-		local dist = if myRoot then (targetRoot.Position - myRoot.Position).Magnitude else 20
-		local lead = math.clamp(dist / 220, 0.04, 0.22)
-		aimPos += targetRoot.AssemblyLinearVelocity * lead
-	end
-	Engine.AimPoint = aimPos
-
-	local lp = Players.LocalPlayer
-	local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
-	if myRoot then
-		local flatGoal = Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z)
-		if (flatGoal - myRoot.Position).Magnitude > 0.15 then
-			myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myRoot.Position, flatGoal), 0.55)
-		end
-	end
-end
-
 function Engine.StepAbilities()
-	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
 	if not char then
 		return
 	end
-
 	if EtherealBounty.Hunter["Auto Haki"] and (os.clock() - Engine.LastHaki) >= 6 then
 		Engine.LastHaki = os.clock()
-		local hasBuso = char:FindFirstChild("Buso") ~= nil or char:FindFirstChild("HasBuso") ~= nil
-		if not hasBuso then
+		if not char:FindFirstChild("Buso") and not char:FindFirstChild("HasBuso") then
 			sendKey(Enum.KeyCode.J)
 			pcall(function()
 				local rem = ReplicatedStorage:FindFirstChild("Remotes")
@@ -613,17 +1706,14 @@ function Engine.StepAbilities()
 			end)
 		end
 	end
-
 	if EtherealBounty.Hunter["Auto Observation"] and (os.clock() - Engine.LastKen) >= 8 then
 		Engine.LastKen = os.clock()
 		sendKey(Enum.KeyCode.E)
 	end
-
 	if EtherealBounty.Hunter["Auto V3"] and (os.clock() - Engine.LastV3) >= 12 then
 		Engine.LastV3 = os.clock()
 		sendKey(Enum.KeyCode.T)
 	end
-
 	if EtherealBounty.Hunter["Auto V4"] and (os.clock() - Engine.LastV4) >= 18 then
 		Engine.LastV4 = os.clock()
 		sendKey(Enum.KeyCode.Y)
@@ -634,12 +1724,14 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 	if not EtherealBounty.Hunter["Auto Attack"] then
 		return
 	end
-
-	Engine.ComputeAndApplyAim()
-	local aimPos = Engine.AimPoint
+	Core.updateTargetCycle()
+	local aimPos: Vector3? = Core.CurrentTargetPosition or (Core.CurrentTargetPart and Core.CurrentTargetPart.Position)
 	if not aimPos then
-		local tr = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local tr = getHRP(targetChar)
 		aimPos = tr and tr.Position
+	end
+	if aimPos and EtherealBounty.Hunter["Aimbot"] then
+		Core.faceTarget(aimPos)
 	end
 
 	local categories: { string } = {}
@@ -660,21 +1752,19 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 	for _, catName in ipairs(categories) do
 		local catTable = (EtherealBounty.Skills :: any)[catName]
 		if typeof(catTable) == "table" and (typeof(catTable.Enabled) ~= "table" or catTable.Enabled[1] ~= false) then
-			for _, keyName in ipairs(SKILL_ORDER) do
+			for _, keyName in ipairs({ "Z", "X", "C", "V", "F" }) do
 				local skillTuple = catTable[keyName]
-				if typeof(skillTuple) == "table" and skillTuple[1] == true then
+				if typeof(skillTuple) == "table" and skillTuple[1] == true and not Core.isKeyBlacklisted(catName, keyName) then
 					local cdKey = catName .. ":" .. keyName
-					local readyAt = Engine.Cooldowns[cdKey] or 0
-					if now >= readyAt then
-						-- Short non-blocking cooldown so moves keep cycling continuously
+					if now >= (Engine.Cooldowns[cdKey] or 0) then
 						Engine.Cooldowns[cdKey] = now + 0.55
 						local equipped = Engine.EquipToolByCategory(catName)
-						Engine.ComputeAndApplyAim()
+						Core.setCurrentSkillKey(keyName)
 						local kc = KEY_MAP[keyName]
 						if kc then
 							sendKey(kc)
 						end
-						fireToolAttack(equipped, Engine.AimPoint or aimPos)
+						fireToolAttack(equipped, Core.CurrentTargetPosition or aimPos)
 						Engine.Log(string.format("[%s] %s + M1", catName, keyName))
 					end
 				end
@@ -694,8 +1784,7 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 					break
 				end
 			end
-			local nextCat = WEAPON_CYCLE[(curIdx % #WEAPON_CYCLE) + 1]
-			Engine.EquipToolByCategory(nextCat)
+			Engine.EquipToolByCategory(WEAPON_CYCLE[(curIdx % #WEAPON_CYCLE) + 1])
 		end
 		local tool = Engine.EquipToolByCategory(nil)
 		fireToolAttack(tool, aimPos)
@@ -703,13 +1792,10 @@ function Engine.PerformAttackAndSkills(targetChar: Model)
 end
 
 function Engine.ExecuteVoidMove(targetChar: Model)
-	if not EtherealBounty.Hunter["Void Move"] then
+	if not EtherealBounty.Hunter["Void Move"] or (os.clock() - Engine.LastVoidMove) < 0.35 then
 		return
 	end
-	if (os.clock() - Engine.LastVoidMove) < 0.35 then
-		return
-	end
-	local targetRoot = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local targetRoot = getHRP(targetChar)
 	if not targetRoot then
 		return
 	end
@@ -717,12 +1803,15 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 
 	local cat = EtherealBounty.Hunter["Void Skill Category"]
 	local keyName = EtherealBounty.Hunter["Void Skill Key"]
-	local equipped = Engine.EquipToolByCategory(cat)
-	local kc = KEY_MAP[keyName]
-	if kc then
-		sendKey(kc)
+	if not Core.isKeyBlacklisted(cat, keyName) then
+		local equipped = Engine.EquipToolByCategory(cat)
+		Core.setCurrentSkillKey(keyName)
+		local kc = KEY_MAP[keyName]
+		if kc then
+			sendKey(kc)
+		end
+		fireToolAttack(equipped, targetRoot.Position)
 	end
-	fireToolAttack(equipped, targetRoot.Position)
 
 	local fallLimit = Workspace.FallenPartsDestroyHeight
 	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 350 else -8000
@@ -747,44 +1836,32 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 				end)
 			end
 		end
-		local dropPos = Vector3.new(targetRoot.Position.X, math.max(voidY, targetRoot.Position.Y - 120), targetRoot.Position.Z)
-		targetChar:PivotTo(CFrame.new(dropPos))
+		targetChar:PivotTo(CFrame.new(targetRoot.Position.X, math.max(voidY, targetRoot.Position.Y - 120), targetRoot.Position.Z))
 	end)
 	Engine.Log(string.format("Void pull -> %s (%s %s)", targetChar.Name, cat, keyName))
 end
 
-function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3, forceSnap: boolean)
-	local lp = Players.LocalPlayer
-	local char = lp and lp.Character
-	local myRoot = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not myRoot then
-		return
-	end
-
-	local movedEnough = (not Engine.LastTpPos) or ((goalPos - Engine.LastTpPos).Magnitude > 1.2) or ((myRoot.Position - goalPos).Magnitude > 2.5)
-	if not forceSnap and not movedEnough then
-		return
-	end
-
-	Engine.LastTpPos = goalPos
-	local targetCf = CFrame.lookAt(goalPos, lookAtPos)
-	pcall(function()
-		if hum then
-			hum.Sit = false
-			hum.PlatformStand = false
-		end
-		myRoot.AssemblyLinearVelocity = Vector3.zero
-		myRoot.AssemblyAngularVelocity = Vector3.zero
-		local smoothCf = if forceSnap then targetCf else myRoot.CFrame:Lerp(targetCf, 0.75)
-		char:PivotTo(smoothCf)
-	end)
-end
-
 function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number, forceSnap: boolean)
-	local mode = EtherealBounty.Hunter["Move Mode"]
-	if mode == "Instant TP" then
-		Engine.InstantTeleportTo(goalPos, lookAtPos, forceSnap)
+	local char = myRoot.Parent :: Model?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if EtherealBounty.Hunter["Move Mode"] == "Instant TP" then
+		local movedEnough = (not Engine.LastTpPos) or ((goalPos - Engine.LastTpPos).Magnitude > 1.2) or ((myRoot.Position - goalPos).Magnitude > 2.5)
+		if not forceSnap and not movedEnough then
+			return
+		end
+		Engine.LastTpPos = goalPos
+		local targetCf = CFrame.lookAt(goalPos, lookAtPos)
+		pcall(function()
+			if hum then
+				hum.Sit = false
+				hum.PlatformStand = false
+			end
+			myRoot.AssemblyLinearVelocity = Vector3.zero
+			myRoot.AssemblyAngularVelocity = Vector3.zero
+			if char then
+				char:PivotTo(if forceSnap then targetCf else myRoot.CFrame:Lerp(targetCf, 0.75))
+			end
+		end)
 		return
 	end
 
@@ -797,11 +1874,25 @@ function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Ve
 end
 
 function Engine.StepBountyHunt(dt: number)
+	Core.PlayerAimEnabled = EtherealBounty.Hunter["Auto Bounty"] and EtherealBounty.Hunter["Aimbot"]
+	Core.NPCAimEnabled = EtherealBounty.Hunter["NPC Aimbot"]
+	Core.AimMode = EtherealBounty.Hunter["Aim Mode"]
+	Core.TargetPriority = EtherealBounty.Hunter["Aim Priority"]
+	Core.TargetPart = EtherealBounty.Hunter["Target Part"]
+	Core.TargetHitbox = EtherealBounty.Hunter["Target Part"]
+	Core.MaxRange = EtherealBounty.Hunter["Max Range"]
+	Core.PredictionEnabled = EtherealBounty.Hunter["Predict Move"]
+	Core.PredictionAmount = EtherealBounty.Hunter["Prediction Amount"]
+	Core.TeamCheck = EtherealBounty.Setup["Auto Team"].Enabled
+	Core.FOV.Radius = EtherealBounty.FOV.Radius
+	Core.FOV.Thickness = EtherealBounty.FOV.Thickness
+	Core.FOV.Mode = EtherealBounty.FOV.Mode
+	Core.Tracers.Visible = EtherealBounty.ESP["Tracers"]
+
 	if not EtherealBounty.Hunter["Auto Bounty"] then
 		Engine.EmptySince = nil
 		Engine.LastTpTarget = nil
 		Engine.LastTpPos = nil
-		Engine.AimPoint = nil
 		if Engine.TargetPlayer then
 			Engine.TargetPlayer = nil
 			if Engine.OnTargetChange then
@@ -818,7 +1909,6 @@ function Engine.StepBountyHunt(dt: number)
 		return
 	end
 
-	local lp = Players.LocalPlayer
 	local myChar = lp and lp.Character
 	if Engine.IsInSafeZone(myChar) then
 		if Engine.OnTargetChange then
@@ -827,7 +1917,7 @@ function Engine.StepBountyHunt(dt: number)
 		return
 	end
 
-	local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") :: BasePart?)
+	local myRoot = getHRP(myChar)
 	local myLevel = if lp then Engine.GetPlayerLevel(lp) else 1
 	local range = EtherealBounty.Hunter["Level Range"]
 
@@ -835,6 +1925,7 @@ function Engine.StepBountyHunt(dt: number)
 	if not current or not current.Parent or not Engine.IsValidTarget(current, myLevel, range) then
 		current = Engine.FindTarget()
 		Engine.TargetPlayer = current
+		Core.SelectedPlayer = current
 		Engine.LastTpPos = nil
 		if current then
 			Engine.EmptySince = nil
@@ -843,8 +1934,8 @@ function Engine.StepBountyHunt(dt: number)
 				Engine.OnTargetChange(string.format("%s (Lv.%d)", current.Name, Engine.GetPlayerLevel(current)))
 			end
 		else
+			Core.SelectedPlayer = nil
 			Engine.LastTpTarget = nil
-			Engine.AimPoint = nil
 			if not Engine.EmptySince then
 				Engine.EmptySince = os.clock()
 			end
@@ -854,20 +1945,18 @@ function Engine.StepBountyHunt(dt: number)
 		end
 	end
 
+	Core.updateTargetCycle()
+
 	if current and current.Character then
 		Engine.SetState("Hunting")
-		local targetRoot = current.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local targetRoot = getHRP(current.Character)
 		if myRoot and targetRoot then
 			local isNewTarget = Engine.LastTpTarget ~= current
 			if isNewTarget then
 				Engine.LastTpTarget = current
 			end
 
-			local aimPoint = targetRoot.Position
-			if EtherealBounty.Hunter["Predict Move"] then
-				aimPoint += targetRoot.AssemblyLinearVelocity * 0.10
-			end
-
+			local aimPoint = Core.CurrentTargetPosition or targetRoot.Position
 			local offset = Vector3.new(0, 2.5, -2.8)
 			if EtherealBounty.Hunter["Random Position"] then
 				offset = Vector3.new(0, 4.0, -3.2)
@@ -875,12 +1964,13 @@ function Engine.StepBountyHunt(dt: number)
 				offset = Vector3.new(0, 7.5, -3.8)
 			end
 
-			local goalPos = aimPoint + offset
-			Engine.MoveToPosition(myRoot, goalPos, aimPoint, dt, isNewTarget)
+			Engine.MoveToPosition(myRoot, aimPoint + offset, aimPoint, dt, isNewTarget)
 			if isNewTarget and EtherealBounty.Hunter["Move Mode"] == "Instant TP" then
 				Engine.TriggerBladeFruitF()
 			end
-			Engine.ComputeAndApplyAim()
+			if EtherealBounty.Hunter["Aimbot"] then
+				Core.faceTarget(aimPoint)
+			end
 			Engine.StepAbilities()
 			Engine.PerformAttackAndSkills(current.Character)
 			Engine.ExecuteVoidMove(current.Character)
@@ -892,7 +1982,6 @@ end
 
 function Engine.TriggerImmediateHunt()
 	task.spawn(function()
-		local lp = Players.LocalPlayer
 		if lp and not lp.Character then
 			lp.CharacterAdded:Wait()
 		end
@@ -901,7 +1990,6 @@ function Engine.TriggerImmediateHunt()
 	end)
 end
 
--- Public server hop only (avoids restricted/reserved server errors)
 function Engine.ServerHop(reason: string?)
 	if Engine.HopInProgress then
 		return
@@ -936,7 +2024,6 @@ function Engine.ServerHop(reason: string?)
 		end
 	end)
 
-	local lp = Players.LocalPlayer
 	local hopped = false
 	if #publicServers > 0 and lp then
 		local picked = publicServers[math.random(1, #publicServers)]
@@ -964,7 +2051,6 @@ function Engine.CheckAutoHop()
 	if not EtherealBounty.Hunter["Auto Hop"] or Engine.HopInProgress then
 		return
 	end
-
 	local minB = EtherealBounty.Setup["Min Bounty"]
 	local maxB = EtherealBounty.Setup["Max Bounty"]
 	local srvBounty = Engine.GetServerBountyTotal()
@@ -972,13 +2058,10 @@ function Engine.CheckAutoHop()
 		Engine.ServerHop("Bounty Filter")
 		return
 	end
-
-	local hopSeconds = math.max(1, EtherealBounty.Hunter["Hop Minutes"]) * 60
-	if (os.clock() - Engine.SessionStart) >= hopSeconds then
+	if (os.clock() - Engine.SessionStart) >= (math.max(1, EtherealBounty.Hunter["Hop Minutes"]) * 60) then
 		Engine.ServerHop("Timer")
 		return
 	end
-
 	if EtherealBounty.Hunter["Hop On Empty"] and EtherealBounty.Hunter["Auto Bounty"] and not Engine.TargetPlayer then
 		if Engine.EmptySince and (os.clock() - Engine.EmptySince) >= 4 then
 			Engine.ServerHop("No PvP Targets")
@@ -987,7 +2070,6 @@ function Engine.CheckAutoHop()
 end
 
 function Engine.GetHealthPercent(): number
-	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.MaxHealth > 0 then
@@ -1000,7 +2082,6 @@ function Engine.EvaluateHealthState()
 	local hpPct = Engine.GetHealthPercent()
 	local lowThreshold = EtherealBounty.Setup["Panic % Health"][1] or 35
 	local recoverThreshold = EtherealBounty.Setup["Panic % Health"][2] or 55
-
 	if hpPct <= lowThreshold then
 		Engine.SetState("Panic")
 	elseif EtherealBounty.State == "Panic" and hpPct >= recoverThreshold then
@@ -1009,63 +2090,16 @@ function Engine.EvaluateHealthState()
 end
 
 -- ============================================================================
--- 2. BOOSTER SUBSYSTEM
+-- 5. BOOSTER & LIQUID GLASS UI (FIXED 440x300, NO VIRTUAL CURSOR)
 -- ============================================================================
 local BoosterSystem = {}
 local screenOverlay: Frame? = nil
 
-function BoosterSystem.Apply(mainFrame: Frame, setOpenFn: ((boolean) -> ())?)
-	local b = EtherealBounty.Booster
-	if setOpenFn then
-		setOpenFn(not b["Hide Gui"])
-	else
-		mainFrame.Visible = not b["Hide Gui"]
-	end
-
-	if b["White Screen"] then
-		if not screenOverlay then
-			local overlay = Instance.new("Frame")
-			overlay.Name = "WhiteScreenBooster"
-			overlay.Size = UDim2.fromScale(1, 1)
-			overlay.BackgroundColor3 = Color3.fromRGB(248, 250, 252)
-			overlay.BorderSizePixel = 0
-			overlay.ZIndex = -1
-			if mainFrame.Parent then
-				overlay.Parent = mainFrame.Parent
-			end
-			screenOverlay = overlay
-		end
-		if screenOverlay then
-			screenOverlay.Visible = true
-		end
-	elseif screenOverlay then
-		screenOverlay.Visible = false
-	end
-end
-
--- ============================================================================
--- 3. DARLING X LIQUID GLASS UI (by firekiller)
--- ============================================================================
 local APP_TITLE = EtherealBounty.Name
 local APP_VERSION = "v" .. EtherealBounty.Version
 local APP_AUTHOR = "firekiller"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local CONFIG_FILE = "EtherealBounty_Config.json"
-
-local lp = Players.LocalPlayer
-local parentGui: Instance = CoreGui
-pcall(function()
-	local g = (gethui :: any)()
-	if g then
-		parentGui = g
-	end
-end)
-if parentGui == CoreGui and lp then
-	local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 3)
-	if pg and not pcall(function() return CoreGui:GetChildren() end) then
-		parentGui = pg
-	end
-end
 
 pcall(function()
 	for _, old in ipairs(parentGui:GetChildren()) do
@@ -1114,8 +2148,6 @@ local THEME_ORDER = { "Purple", "Blue", "Pink", "Green", "Yellow", "Orange", "Re
 local CurrentThemeName = "Purple"
 local CurrentAccent = THEMES.Purple
 local IsRainbowTheme = false
-local RainbowSpeed = 0.4
-
 local ThemeStrokes: { UIStroke } = {}
 local ThemeTexts: { TextLabel } = {}
 local ThemeFills: { Frame } = {}
@@ -1130,24 +2162,16 @@ end
 
 local function UpdateThemeColors()
 	for _, s in ipairs(ThemeStrokes) do
-		if s.Parent then
-			s.Color = CurrentAccent
-		end
+		if s.Parent then s.Color = CurrentAccent end
 	end
 	for _, l in ipairs(ThemeTexts) do
-		if l.Parent then
-			l.TextColor3 = CurrentAccent
-		end
+		if l.Parent then l.TextColor3 = CurrentAccent end
 	end
 	for _, f in ipairs(ThemeFills) do
-		if f.Parent then
-			f.BackgroundColor3 = CurrentAccent
-		end
+		if f.Parent then f.BackgroundColor3 = CurrentAccent end
 	end
 	for t in pairs(ActiveToggles) do
-		if t.Parent then
-			t.BackgroundColor3 = CurrentAccent
-		end
+		if t.Parent then t.BackgroundColor3 = CurrentAccent end
 	end
 end
 
@@ -1167,23 +2191,19 @@ local function RegisterThemeFill(f: Frame)
 end
 
 local function ApplyTheme(name: string)
-	if not THEMES[name] then
-		return
-	end
+	if not THEMES[name] then return end
 	CurrentThemeName = name
 	IsRainbowTheme = (name == "Rainbow")
 	if not IsRainbowTheme then
 		CurrentAccent = THEMES[name]
 		UpdateThemeColors()
 	end
-	if TriggerAutoSave then
-		TriggerAutoSave()
-	end
+	if TriggerAutoSave then TriggerAutoSave() end
 end
 
 RunService.Heartbeat:Connect(function()
 	if IsRainbowTheme then
-		CurrentAccent = Color3.fromHSV((os.clock() * RainbowSpeed) % 1, 0.85, 1)
+		CurrentAccent = Color3.fromHSV((os.clock() * 0.4) % 1, 0.85, 1)
 		UpdateThemeColors()
 	end
 end)
@@ -1194,12 +2214,7 @@ gui.ResetOnSpawn = false
 gui.DisplayOrder = 10000
 gui.IgnoreGuiInset = true
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-pcall(function()
-	if (syn :: any) and (syn :: any).protect_gui then
-		(syn :: any).protect_gui(gui)
-	end
-	gui.Parent = parentGui
-end)
+safeParentScreenGui(gui)
 
 local ToastContainer = Instance.new("Frame")
 ToastContainer.Size = UDim2.new(0, 220, 1, -40)
@@ -1207,28 +2222,16 @@ ToastContainer.Position = UDim2.new(1, -235, 0, 20)
 ToastContainer.BackgroundTransparency = 1
 ToastContainer.ZIndex = 500
 ToastContainer.Parent = gui
-
-local ToastList = Instance.new("UIListLayout")
-ToastList.VerticalAlignment = Enum.VerticalAlignment.Bottom
-ToastList.Padding = UDim.new(0, 8)
-ToastList.Parent = ToastContainer
+Instance.new("UIListLayout", ToastContainer).VerticalAlignment = Enum.VerticalAlignment.Bottom
 
 local activeToast: Frame? = nil
 local activeToastTimer: thread? = nil
 
 local function Notify(titleText: string, msgText: string, duration: number?, force: boolean?)
-	if suspendSave and not force then
-		return
-	end
+	if suspendSave and not force then return end
 	local dur = duration or 2.2
-	if activeToastTimer then
-		pcall(task.cancel, activeToastTimer)
-		activeToastTimer = nil
-	end
-	if activeToast and activeToast.Parent then
-		activeToast:Destroy()
-		activeToast = nil
-	end
+	if activeToastTimer then pcall(task.cancel, activeToastTimer) activeToastTimer = nil end
+	if activeToast and activeToast.Parent then activeToast:Destroy() activeToast = nil end
 
 	local toast = Instance.new("Frame")
 	toast.Size = UDim2.new(1, 0, 0, 46)
@@ -1269,18 +2272,11 @@ local function Notify(titleText: string, msgText: string, duration: number?, for
 	TweenService:Create(toast, TweenInfo.new(0.22, Enum.EasingStyle.Quart), { BackgroundTransparency = 0.22 }):Play()
 	activeToastTimer = task.delay(dur, function()
 		if toast.Parent then
-			local outTw = TweenService:Create(toast, TweenInfo.new(0.22, Enum.EasingStyle.Quart), {
-				BackgroundTransparency = 1,
-				Size = UDim2.new(1, 0, 0, 0),
-			})
+			local outTw = TweenService:Create(toast, TweenInfo.new(0.22, Enum.EasingStyle.Quart), { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0) })
 			outTw:Play()
 			outTw.Completed:Wait()
-			if toast.Parent then
-				toast:Destroy()
-			end
-			if activeToast == toast then
-				activeToast = nil
-			end
+			if toast.Parent then toast:Destroy() end
+			if activeToast == toast then activeToast = nil end
 		end
 	end)
 end
@@ -1321,104 +2317,6 @@ mainStroke.Thickness = 1.2
 mainStroke.Transparency = 0.35
 mainStroke.Parent = main
 RegisterThemeStroke(mainStroke)
-
-local rainContainer = Instance.new("Frame")
-rainContainer.Name = "RainLayer"
-rainContainer.Size = UDim2.fromScale(1, 1)
-rainContainer.BackgroundTransparency = 1
-rainContainer.ClipsDescendants = true
-rainContainer.ZIndex = 2
-rainContainer.Parent = main
-Instance.new("UICorner", rainContainer).CornerRadius = UDim.new(0, 22)
-
-local RainEnabled = true
-local MaxRainDrops = 14
-local rainPool: { Frame } = {}
-local dropTweens: { [number]: Tween } = {}
-local rainActive = false
-
-for i = 1, 30 do
-	local drop = Instance.new("Frame")
-	drop.Size = UDim2.fromOffset(2, 20)
-	drop.BackgroundTransparency = 1
-	drop.BorderSizePixel = 0
-	drop.Visible = false
-	drop.Parent = rainContainer
-	Instance.new("UICorner", drop).CornerRadius = UDim.new(1, 0)
-	table.insert(rainPool, drop)
-end
-
-local function stopRain()
-	rainActive = false
-	for i, drop in ipairs(rainPool) do
-		if dropTweens[i] then
-			pcall(function()
-				dropTweens[i]:Cancel()
-			end)
-			dropTweens[i] = nil
-		end
-		drop.Visible = false
-	end
-end
-
-local function animateDrop(i: number)
-	local drop = rainPool[i]
-	if not rainActive or not main.Visible or not RainEnabled or i > MaxRainDrops or not drop then
-		if drop then
-			drop.Visible = false
-		end
-		return
-	end
-	local startX = math.random(1, 99) / 100
-	drop.Size = UDim2.fromOffset(2, math.random(14, 26))
-	drop.Position = UDim2.fromScale(startX, -0.15)
-	drop.BackgroundColor3 = CurrentAccent
-	drop.BackgroundTransparency = math.random(2, 5) / 10
-	drop.Visible = true
-
-	if dropTweens[i] then
-		pcall(function()
-			dropTweens[i]:Cancel()
-		end)
-	end
-	local tw = TweenService:Create(drop, TweenInfo.new(math.random(4, 9) / 10, Enum.EasingStyle.Linear), {
-		Position = UDim2.fromScale(startX - (math.random(3, 8) / 100), 1.15),
-		BackgroundTransparency = 1,
-	})
-	dropTweens[i] = tw
-	tw.Completed:Connect(function()
-		if rainActive and main.Visible and RainEnabled and i <= MaxRainDrops then
-			task.delay(math.random(1, 5) / 50, function()
-				animateDrop(i)
-			end)
-		else
-			drop.Visible = false
-		end
-	end)
-	tw:Play()
-end
-
-local function startRain()
-	if rainActive or not main.Visible or not RainEnabled then
-		return
-	end
-	rainActive = true
-	for i = 1, math.clamp(MaxRainDrops, 1, 30) do
-		task.delay((i - 1) * 0.06, function()
-			if rainActive and main.Visible and RainEnabled and i <= MaxRainDrops then
-				animateDrop(i)
-			end
-		end)
-	end
-end
-
-main:GetPropertyChangedSignal("Visible"):Connect(function()
-	if main.Visible and RainEnabled then
-		startRain()
-	else
-		stopRain()
-	end
-end)
 
 local header = Instance.new("Frame")
 header.Name = "Header"
@@ -1506,9 +2404,7 @@ end
 
 local isTransitioning = false
 local function setWindowOpen(open: boolean)
-	if isTransitioning then
-		return
-	end
+	if isTransitioning then return end
 	isTransitioning = true
 	if open then
 		FloatingOpen.Visible = false
@@ -1519,9 +2415,7 @@ local function setWindowOpen(open: boolean)
 			Size = UDim2.fromOffset(440, 300),
 			Position = UDim2.new(0.5, -220, 0.5, -150),
 		})
-		tw.Completed:Connect(function()
-			isTransitioning = false
-		end)
+		tw.Completed:Connect(function() isTransitioning = false end)
 		tw:Play()
 	else
 		local tw = TweenService:Create(main, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
@@ -1532,30 +2426,23 @@ local function setWindowOpen(open: boolean)
 			main.Visible = false
 			FloatingOpen.Visible = true
 			isTransitioning = false
-		end)
+		})
 		tw:Play()
 	end
 end
 
-createHeaderBtn("-", -60, Color3.fromRGB(255, 255, 255), function()
-	setWindowOpen(false)
-end)
+createHeaderBtn("-", -60, Color3.fromRGB(255, 255, 255), function() setWindowOpen(false) end)
 
 local espCleanupRef: (() -> ())? = nil
 createHeaderBtn("X", -30, Color3.fromRGB(255, 75, 75), function()
-	stopRain()
-	if espCleanupRef then
-		espCleanupRef()
-	end
-	if screenOverlay then
-		screenOverlay:Destroy()
-	end
+	FOVModule.disable()
+	TracersModule.cleanup()
+	if espCleanupRef then espCleanupRef() end
+	if screenOverlay then screenOverlay:Destroy() end
 	gui:Destroy()
 end)
 
-ConnectButton(FloatingOpen, function()
-	setWindowOpen(true)
-end)
+ConnectButton(FloatingOpen, function() setWindowOpen(true) end)
 
 local dragging = false
 local dragStart = Vector2.zero
@@ -1567,9 +2454,7 @@ header.InputBegan:Connect(function(input: InputObject)
 		dragStart = input.Position
 		startPos = main.Position
 		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-			end
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
 		end)
 	end
 end)
@@ -1577,12 +2462,7 @@ end)
 UserInputService.InputChanged:Connect(function(input: InputObject)
 	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		local delta = input.Position - dragStart
-		main.Position = UDim2.new(
-			startPos.X.Scale,
-			startPos.X.Offset + delta.X,
-			startPos.Y.Scale,
-			startPos.Y.Offset + delta.Y
-		)
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 	end
 end)
 
@@ -1625,60 +2505,6 @@ pageContainer.BackgroundTransparency = 1
 pageContainer.ZIndex = 10
 pageContainer.Parent = main
 
-type ToggleEntry = { set: (boolean, boolean?) -> (), get: () -> boolean }
-type SliderEntry = { set: (number, boolean?) -> (), get: () -> number }
-type ChoiceEntry = { set: (string | number, boolean?) -> (), get: () -> (any, number) }
-type InputEntry = { set: (string) -> (), get: () -> string }
-
-local UI_TOGGLES: { [string]: ToggleEntry } = {}
-local UI_SLIDERS: { [string]: SliderEntry } = {}
-local UI_CHOICES: { [string]: ChoiceEntry } = {}
-local UI_INPUTS: { [string]: InputEntry } = {}
-
-local function saveConfig()
-	if suspendSave then
-		return
-	end
-	local wFn = (writefile :: any)
-	if typeof(wFn) ~= "function" then
-		return
-	end
-	pcall(function()
-		local togglesOut: { [string]: boolean } = {}
-		for k, v in pairs(UI_TOGGLES) do
-			togglesOut[k] = v.get()
-		end
-		local slidersOut: { [string]: number } = {}
-		for k, v in pairs(UI_SLIDERS) do
-			slidersOut[k] = v.get()
-		end
-		local choicesOut: { [string]: { value: any, index: number } } = {}
-		for k, v in pairs(UI_CHOICES) do
-			local val, idx = v.get()
-			choicesOut[k] = { value = val, index = idx }
-		end
-		local inputsOut: { [string]: string } = {}
-		for k, v in pairs(UI_INPUTS) do
-			inputsOut[k] = v.get()
-		end
-		wFn(CONFIG_FILE, HttpService:JSONEncode({
-			Theme = CurrentThemeName,
-			Toggles = togglesOut,
-			Sliders = slidersOut,
-			Choices = choicesOut,
-			Inputs = inputsOut,
-		}))
-	end)
-end
-
-saveConfigRef = saveConfig
-
-TriggerAutoSave = function()
-	if not suspendSave then
-		task.defer(saveConfig)
-	end
-end
-
 type DockItem = { btn: TextButton, pill: Frame, lbl: TextLabel }
 local Pages: { [string]: ScrollingFrame } = {}
 local DockItems: { [string]: DockItem } = {}
@@ -1718,20 +2544,15 @@ local function selectTab(id: string)
 				BackgroundColor3 = if active then CurrentAccent else Color3.fromRGB(20, 16, 32),
 				BackgroundTransparency = if active then 0.72 else 0.55,
 			}):Play()
-			TweenService:Create(d.pill, TweenInfo.new(0.16), {
-				BackgroundTransparency = if active then 0 else 1,
-			}):Play()
+			TweenService:Create(d.pill, TweenInfo.new(0.16), { BackgroundTransparency = if active then 0 else 1 }):Play()
 			d.lbl.TextColor3 = if active then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(210, 205, 230)
 		end
 	end
 end
 
 local function registerTab(id: string, labelText: string): ScrollingFrame
-	if Pages[id] then
-		return Pages[id]
-	end
+	if Pages[id] then return Pages[id] end
 	tabCounter += 1
-
 	local page = Instance.new("ScrollingFrame")
 	page.Name = id .. "Page"
 	page.Size = UDim2.fromScale(1, 1)
@@ -1747,9 +2568,7 @@ local function registerTab(id: string, labelText: string): ScrollingFrame
 	pList.SortOrder = Enum.SortOrder.LayoutOrder
 	pList.Padding = UDim.new(0, 6)
 	pList.Parent = page
-	pList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		updatePageCanvas(page)
-	end)
+	pList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() updatePageCanvas(page) end)
 
 	local btn = Instance.new("TextButton")
 	btn.LayoutOrder = tabCounter
@@ -1783,15 +2602,10 @@ local function registerTab(id: string, labelText: string): ScrollingFrame
 	lbl.ZIndex = 17
 	lbl.Parent = btn
 
-	ConnectButton(btn, function()
-		selectTab(id)
-	end)
-
+	ConnectButton(btn, function() selectTab(id) end)
 	Pages[id] = page
 	DockItems[id] = { btn = btn, pill = pill, lbl = lbl }
-	if tabCounter == 1 then
-		selectTab(id)
-	end
+	if tabCounter == 1 then selectTab(id) end
 	return page
 end
 
@@ -1824,9 +2638,7 @@ local function createCard(parentPage: ScrollingFrame, title: string?): Frame
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	list.Padding = UDim.new(0, 5)
 	list.Parent = card
-	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		updateCardGeometry(card)
-	end)
+	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() updateCardGeometry(card) end)
 
 	if title then
 		local hdr = Instance.new("TextLabel")
@@ -1860,20 +2672,12 @@ local function addButton(card: Frame, text: string, callback: () -> ()): TextBut
 	btn.ZIndex = 12
 	btn.Parent = card
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
 	local s = Instance.new("UIStroke")
 	s.Thickness = 1
 	s.Transparency = 0.5
 	s.Parent = btn
 	RegisterThemeStroke(s)
-
-	ConnectButton(btn, function()
-		TweenService:Create(btn, TweenInfo.new(0.1), { BackgroundTransparency = 0.15 }):Play()
-		task.delay(0.12, function()
-			TweenService:Create(btn, TweenInfo.new(0.16), { BackgroundTransparency = 0.45 }):Play()
-		end)
-		callback()
-	end)
+	ConnectButton(btn, callback)
 	updateCardGeometry(card)
 	return btn
 end
@@ -1938,23 +2742,13 @@ local function addToggle(card: Frame, title: string, desc: string?, defaultState
 	knob.Parent = switch
 	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-	local function setState(nextVal: boolean, runCb: boolean?)
-		state = nextVal
+	ConnectButton(row, function()
+		state = not state
 		SetActiveToggle(switch, state)
 		TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 			Position = if state then UDim2.new(1, -15, 0.5, -6) else UDim2.new(0, 3, 0.5, -6),
 		}):Play()
-		if runCb then
-			callback(state)
-		end
-		if TriggerAutoSave then
-			TriggerAutoSave()
-		end
-	end
-
-	UI_TOGGLES[title] = { set = setState, get = function() return state end }
-	ConnectButton(row, function()
-		setState(not state, true)
+		callback(state)
 		Engine.Log(string.format("%s -> %s", title, tostring(state)))
 	end)
 	updateCardGeometry(card)
@@ -2016,17 +2810,12 @@ local function addSlider(card: Frame, title: string, minVal: number, maxVal: num
 	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 	RegisterThemeFill(fill)
 
-	local function setValue(newVal: number, runCb: boolean?)
+	local function setValue(newVal: number)
 		local stepped = math.floor((math.clamp(newVal, minVal, maxVal) / stepVal) + 0.5) * stepVal
 		currentVal = math.clamp(stepped, minVal, maxVal)
 		fill.Size = UDim2.new((currentVal - minVal) / (maxVal - minVal), 0, 1, 0)
 		vLbl.Text = tostring(currentVal)
-		if runCb then
-			callback(currentVal)
-		end
-		if TriggerAutoSave then
-			TriggerAutoSave()
-		end
+		callback(currentVal)
 	end
 
 	local sliding = false
@@ -2034,22 +2823,18 @@ local function addSlider(card: Frame, title: string, minVal: number, maxVal: num
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			sliding = true
 			if track.AbsoluteSize.X > 0 then
-				setValue(minVal + (maxVal - minVal) * math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1), true)
+				setValue(minVal + (maxVal - minVal) * math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1))
 			end
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input: InputObject)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			sliding = false
-		end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sliding = false end
 	end)
 	UserInputService.InputChanged:Connect(function(input: InputObject)
 		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and track.AbsoluteSize.X > 0 then
-			setValue(minVal + (maxVal - minVal) * math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1), true)
+			setValue(minVal + (maxVal - minVal) * math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1))
 		end
 	end)
-
-	UI_SLIDERS[title] = { set = setValue, get = function() return currentVal end }
 	updateCardGeometry(card)
 end
 
@@ -2092,34 +2877,13 @@ local function addChoice(card: Frame, label: string, values: { string }, default
 	valLbl.Parent = row
 	RegisterThemeText(valLbl)
 
-	local function refresh()
-		valLbl.Text = tostring(values[index]) .. "  ›"
-	end
+	local function refresh() valLbl.Text = tostring(values[index]) .. "  ›" end
 	refresh()
 
-	local function setIndex(target: string | number, runCb: boolean?)
-		if typeof(target) == "string" then
-			for i, v in ipairs(values) do
-				if v == target then
-					index = i
-					break
-				end
-			end
-		elseif typeof(target) == "number" then
-			index = math.clamp(math.floor(target), 1, #values)
-		end
-		refresh()
-		if runCb then
-			callback(values[index], index)
-		end
-		if TriggerAutoSave then
-			TriggerAutoSave()
-		end
-	end
-
-	UI_CHOICES[label] = { set = setIndex, get = function() return values[index], index end }
 	ConnectButton(row, function()
-		setIndex((index % #values) + 1, true)
+		index = (index % #values) + 1
+		refresh()
+		callback(values[index], index)
 	end)
 	updateCardGeometry(card)
 end
@@ -2165,14 +2929,7 @@ local function addInput(card: Frame, title: string, placeholder: string, default
 	tb.Parent = container
 	Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 6)
 
-	tb.FocusLost:Connect(function()
-		callback(tb.Text)
-		if TriggerAutoSave then
-			TriggerAutoSave()
-		end
-	end)
-
-	UI_INPUTS[title] = { set = function(v: string) tb.Text = v end, get = function() return tb.Text end }
+	tb.FocusLost:Connect(function() callback(tb.Text) end)
 	updateCardGeometry(card)
 end
 
@@ -2195,497 +2952,72 @@ local function addReadout(card: Frame, text: string): TextLabel
 	return lbl
 end
 
--- ============================================================================
--- 4. PVP ESP SUBSYSTEM
--- ============================================================================
-type ESPEntry = {
-	Player: Player,
-	Container: Frame,
-	BoxOutline: Frame,
-	Box: Frame,
-	HealthBarBg: Frame,
-	HealthBar: Frame,
-	NameLabel: TextLabel,
-	InfoLabel: TextLabel,
-	Billboard: BillboardGui,
-	BillLabel: TextLabel,
-	Highlight: Highlight?,
-	TracerLine: Frame,
-}
-
-local ESPController = {}
-local espOverlay: ScreenGui? = nil
-local espCache: { [Player]: ESPEntry } = {}
-local espConn: RBXScriptConnection? = nil
-
-local function getEspOverlay(): ScreenGui?
-	if espOverlay and espOverlay.Parent then
-		return espOverlay
-	end
-	local sg = Instance.new("ScreenGui")
-	sg.Name = "EtherealPvPESPOverlay"
-	sg.ResetOnSpawn = false
-	sg.IgnoreGuiInset = true
-	sg.DisplayOrder = 9999
-	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	pcall(function()
-		if (syn :: any) and (syn :: any).protect_gui then
-			(syn :: any).protect_gui(sg)
+function BoosterSystem.Apply(mainFrame: Frame, setOpenFn: ((boolean) -> ())?)
+	local b = EtherealBounty.Booster
+	if setOpenFn then setOpenFn(not b["Hide Gui"]) else mainFrame.Visible = not b["Hide Gui"] end
+	if b["White Screen"] then
+		if not screenOverlay then
+			local ov = Instance.new("Frame")
+			ov.Name = "WhiteScreenBooster"
+			ov.Size = UDim2.fromScale(1, 1)
+			ov.BackgroundColor3 = Color3.fromRGB(248, 250, 252)
+			ov.BorderSizePixel = 0
+			ov.ZIndex = -1
+			if mainFrame.Parent then ov.Parent = mainFrame.Parent end
+			screenOverlay = ov
 		end
-		sg.Parent = parentGui
-	end)
-	espOverlay = sg
-	return sg
-end
-
-local function getTeamInfo(player: Player): (string, Color3)
-	local teamName = if player.Team then player.Team.Name else "Neutral"
-	if string.find(teamName, "Pirate", 1, true) then
-		return teamName, Color3.fromRGB(245, 60, 60)
-	elseif string.find(teamName, "Marine", 1, true) then
-		return teamName, Color3.fromRGB(60, 140, 255)
-	end
-	return teamName, Color3.fromRGB(255, 255, 255)
-end
-
-local function getPlayerStats(player: Player): (string, string, number)
-	local level = tostring(Engine.GetPlayerLevel(player))
-	local fruit = "None"
-	local bounty = Engine.GetPlayerBounty(player)
-	pcall(function()
-		local data = player:FindFirstChild("Data")
-		if data then
-			local df = data:FindFirstChild("DevilFruit")
-			if df and df:IsA("StringValue") and #df.Value > 0 then
-				fruit = string.gsub(df.Value, "%-%w+", "")
-			end
-		end
-	end)
-	return level, fruit, bounty
-end
-
-local function cleanupEspEntry(entry: ESPEntry)
-	if entry.Highlight then
-		pcall(function() entry.Highlight:Destroy() end)
-	end
-	pcall(function() entry.Container:Destroy() end)
-	pcall(function() entry.Billboard:Destroy() end)
-	pcall(function() entry.TracerLine:Destroy() end)
-end
-
-local function createEspEntry(player: Player): ESPEntry?
-	local overlay = getEspOverlay()
-	if not overlay then
-		return nil
-	end
-
-	local container = Instance.new("Frame")
-	container.Name = "PlayerESPContainer"
-	container.BackgroundTransparency = 1
-	container.BorderSizePixel = 0
-	container.Visible = false
-	container.Parent = overlay
-
-	local boxOutline = Instance.new("Frame")
-	boxOutline.Name = "BoxOutline"
-	boxOutline.BackgroundTransparency = 1
-	boxOutline.BorderSizePixel = 0
-	boxOutline.Size = UDim2.fromScale(1, 1)
-	boxOutline.Visible = false
-	boxOutline.Parent = container
-
-	local strokeOut = Instance.new("UIStroke")
-	strokeOut.Color = Color3.fromRGB(0, 0, 0)
-	strokeOut.Thickness = 2
-	strokeOut.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	strokeOut.Parent = boxOutline
-
-	local box = Instance.new("Frame")
-	box.Name = "Box"
-	box.BackgroundTransparency = 1
-	box.BorderSizePixel = 0
-	box.Size = UDim2.fromScale(1, 1)
-	box.Parent = boxOutline
-
-	local strokeIn = Instance.new("UIStroke")
-	strokeIn.Color = Color3.fromRGB(255, 255, 255)
-	strokeIn.Thickness = 1
-	strokeIn.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	strokeIn.Parent = box
-
-	local hpBg = Instance.new("Frame")
-	hpBg.Name = "HPBg"
-	hpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	hpBg.BorderSizePixel = 0
-	hpBg.Size = UDim2.new(0, 3, 1, 0)
-	hpBg.Position = UDim2.fromOffset(-6, 0)
-	hpBg.Parent = container
-
-	local hpFill = Instance.new("Frame")
-	hpFill.Name = "HPFill"
-	hpFill.BackgroundColor3 = Color3.fromRGB(16, 215, 135)
-	hpFill.BorderSizePixel = 0
-	hpFill.Size = UDim2.fromScale(1, 1)
-	hpFill.AnchorPoint = Vector2.new(0, 1)
-	hpFill.Position = UDim2.fromScale(0, 1)
-	hpFill.Parent = hpBg
-
-	local nameLbl = Instance.new("TextLabel")
-	nameLbl.Name = "NameLabel"
-	nameLbl.BackgroundTransparency = 1
-	nameLbl.Size = UDim2.new(1, 0, 0, 14)
-	nameLbl.Position = UDim2.fromOffset(0, -16)
-	nameLbl.Font = Enum.Font.GothamBold
-	nameLbl.TextSize = 12
-	nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	nameLbl.TextStrokeTransparency = 0
-	nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	nameLbl.Text = player.DisplayName
-	nameLbl.Parent = container
-
-	local infoLbl = Instance.new("TextLabel")
-	infoLbl.Name = "InfoLabel"
-	infoLbl.BackgroundTransparency = 1
-	infoLbl.Size = UDim2.new(1, 0, 0, 13)
-	infoLbl.Position = UDim2.new(0, 0, 1, 2)
-	infoLbl.Font = Enum.Font.Gotham
-	infoLbl.TextSize = 10
-	infoLbl.TextColor3 = Color3.fromRGB(220, 220, 220)
-	infoLbl.TextStrokeTransparency = 0
-	infoLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	infoLbl.Parent = container
-
-	local bbg = Instance.new("BillboardGui")
-	bbg.Name = "EtherealOverheadESP"
-	bbg.Size = UDim2.fromOffset(240, 70)
-	bbg.StudsOffset = Vector3.new(0, 3.2, 0)
-	bbg.AlwaysOnTop = true
-	bbg.MaxDistance = math.huge
-	bbg.LightInfluence = 0
-	bbg.Enabled = false
-
-	local bLbl = Instance.new("TextLabel")
-	bLbl.Size = UDim2.fromScale(1, 1)
-	bLbl.BackgroundTransparency = 1
-	bLbl.Font = Enum.Font.GothamBold
-	bLbl.TextSize = 12
-	bLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	bLbl.TextStrokeTransparency = 0
-	bLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	bLbl.TextYAlignment = Enum.TextYAlignment.Bottom
-	bLbl.Parent = bbg
-
-	local tracer = Instance.new("Frame")
-	tracer.Name = "Tracer"
-	tracer.BorderSizePixel = 0
-	tracer.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	tracer.BackgroundTransparency = 0.25
-	tracer.AnchorPoint = Vector2.new(0.5, 0.5)
-	tracer.Visible = false
-	tracer.Parent = overlay
-
-	return {
-		Player = player,
-		Container = container,
-		BoxOutline = boxOutline,
-		Box = box,
-		HealthBarBg = hpBg,
-		HealthBar = hpFill,
-		NameLabel = nameLbl,
-		InfoLabel = infoLbl,
-		Billboard = bbg,
-		BillLabel = bLbl,
-		Highlight = nil,
-		TracerLine = tracer,
-	}
-end
-
-local function updateEspEntry(entry: ESPEntry)
-	local espCfg = EtherealBounty.ESP
-	local player = entry.Player
-	if not player.Parent then
-		cleanupEspEntry(entry)
-		espCache[player] = nil
-		return
-	end
-
-	local char = player.Character
-	local hrp = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local head = char and char:FindFirstChild("Head")
-
-	if not char or not hrp or not hum or hum.Health <= 0 then
-		entry.Container.Visible = false
-		entry.BoxOutline.Visible = false
-		entry.Billboard.Enabled = false
-		entry.TracerLine.Visible = false
-		return
-	end
-
-	local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
-	local dist = if myRoot then math.floor((hrp.Position - myRoot.Position).Magnitude) else 0
-	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-	local level, fruit, bounty = getPlayerStats(player)
-	local team, teamCol = getTeamInfo(player)
-	local bountyStr = if bounty >= 1000000
-		then tostring(math.floor(bounty / 1000000)) .. "M"
-		else tostring(math.floor(bounty / 1000)) .. "K"
-
-	if espCfg["Chams"] then
-		if not entry.Highlight or entry.Highlight.Parent ~= char then
-			if entry.Highlight then
-				pcall(function() entry.Highlight:Destroy() end)
-			end
-			local hl = Instance.new("Highlight")
-			hl.Name = "EtherealChams"
-			hl.FillColor = Color3.fromRGB(244, 63, 94)
-			hl.FillTransparency = 0.4
-			hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-			hl.OutlineTransparency = 0.1
-			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-			hl.Adornee = char
-			hl.Parent = char
-			entry.Highlight = hl
-		else
-			entry.Highlight.Enabled = true
-		end
-	elseif entry.Highlight then
-		entry.Highlight.Enabled = false
-	end
-
-	if espCfg["Style"] == "Overhead Billboard" then
-		entry.Container.Visible = false
-		entry.BoxOutline.Visible = false
-		local adornee = head or hrp
-		if entry.Billboard.Adornee ~= adornee then
-			entry.Billboard.Adornee = adornee
-			entry.Billboard.Parent = adornee
-		end
-
-		local parts: { string } = {}
-		if espCfg["Names"] then
-			local nStr = string.format("[%s] %s", team, player.DisplayName)
-			if espCfg["Level"] then
-				nStr ..= string.format(" [Lv.%s]", level)
-			end
-			table.insert(parts, nStr)
-		end
-		if espCfg["PvPStatus"] then
-			table.insert(parts, if player:GetAttribute("PvpDisabled") == true then "[PVP OFF]" else "[PVP ON]")
-		end
-		if espCfg["Tool"] then
-			local held = char:FindFirstChildOfClass("Tool")
-			if held then
-				table.insert(parts, "Tool: " .. held.Name)
-			end
-		end
-		if espCfg["Fruit"] and fruit ~= "None" then
-			table.insert(parts, "Fruit: " .. fruit)
-		end
-		if espCfg["Bounty"] and bounty > 0 then
-			table.insert(parts, "Bounty: " .. bountyStr)
-		end
-		if espCfg["Distance"] or espCfg["Health"] then
-			local sub = ""
-			if espCfg["Distance"] then
-				sub ..= tostring(dist) .. "m"
-			end
-			if espCfg["Distance"] and espCfg["Health"] then
-				sub ..= " | "
-			end
-			if espCfg["Health"] then
-				sub ..= "HP " .. tostring(math.floor(hpPct * 100)) .. "%"
-			end
-			table.insert(parts, sub)
-		end
-
-		entry.BillLabel.Text = table.concat(parts, "\n")
-		entry.BillLabel.TextColor3 = teamCol
-		entry.Billboard.Enabled = true
-	else
-		entry.Billboard.Enabled = false
-		local cam = Workspace.CurrentCamera
-		if not cam then
-			return
-		end
-
-		local hrpPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
-		if not onScreen or hrpPos.Z <= 0 then
-			entry.Container.Visible = false
-			entry.BoxOutline.Visible = false
-			entry.TracerLine.Visible = false
-			return
-		end
-
-		local headPos = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.8, 0))
-		local footPos = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
-		local height = math.clamp(math.abs(headPos.Y - footPos.Y), 14, 2000)
-		local width = math.clamp(height * 0.65, 10, 1400)
-
-		entry.Container.Position = UDim2.fromOffset(hrpPos.X - width / 2, hrpPos.Y - height / 2)
-		entry.Container.Size = UDim2.fromOffset(width, height)
-		entry.Container.Visible = espCfg["Boxes"] or espCfg["Health"] or espCfg["Names"] or espCfg["Distance"] or espCfg["Fruit"] or espCfg["Tool"] or espCfg["Bounty"]
-		entry.BoxOutline.Visible = espCfg["Boxes"]
-
-		entry.HealthBarBg.Visible = espCfg["Health"]
-		if espCfg["Health"] then
-			entry.HealthBar.Size = UDim2.new(1, 0, hpPct, 0)
-			entry.HealthBar.BackgroundColor3 = if hpPct > 0.5
-				then Color3.fromRGB(16, 215, 135)
-				elseif hpPct > 0.25 then Color3.fromRGB(245, 180, 20)
-				else Color3.fromRGB(245, 60, 60)
-		end
-
-		entry.NameLabel.Visible = espCfg["Names"]
-		if espCfg["Names"] then
-			local nStr = player.DisplayName
-			if espCfg["Level"] then
-				nStr ..= string.format(" [Lv.%s]", level)
-			end
-			entry.NameLabel.Text = nStr
-		end
-
-		local hasInfo = espCfg["Distance"] or espCfg["Fruit"] or espCfg["Tool"] or espCfg["Bounty"]
-		entry.InfoLabel.Visible = hasInfo
-		if hasInfo then
-			local infoParts: { string } = {}
-			if espCfg["Distance"] then
-				table.insert(infoParts, tostring(dist) .. " studs")
-			end
-			if espCfg["Tool"] then
-				local held = char:FindFirstChildOfClass("Tool")
-				if held then
-					table.insert(infoParts, held.Name)
-				end
-			end
-			if espCfg["Fruit"] and fruit ~= "None" then
-				table.insert(infoParts, fruit)
-			end
-			if espCfg["Bounty"] and bounty > 0 then
-				table.insert(infoParts, bountyStr)
-			end
-			entry.InfoLabel.Text = table.concat(infoParts, " | ")
-		end
-	end
-
-	if espCfg["Tracers"] then
-		local cam = Workspace.CurrentCamera
-		if cam then
-			local hrpPos, onScreen = cam:WorldToViewportPoint(hrp.Position)
-			if onScreen then
-				local origin = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
-				local target = Vector2.new(hrpPos.X, hrpPos.Y)
-				local delta = target - origin
-				entry.TracerLine.Position = UDim2.fromOffset(origin.X + delta.X / 2, origin.Y + delta.Y / 2)
-				entry.TracerLine.Size = UDim2.fromOffset(delta.Magnitude, 1.5)
-				entry.TracerLine.Rotation = math.deg(math.atan2(delta.Y, delta.X))
-				entry.TracerLine.Visible = true
-			else
-				entry.TracerLine.Visible = false
-			end
-		end
-	else
-		entry.TracerLine.Visible = false
+		if screenOverlay then screenOverlay.Visible = true end
+	elseif screenOverlay then
+		screenOverlay.Visible = false
 	end
 end
-
-local function onEspRender()
-	if not EtherealBounty.ESP["Enabled"] then
-		return
-	end
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= lp then
-			local entry = espCache[p]
-			if not entry then
-				entry = createEspEntry(p)
-				if entry then
-					espCache[p] = entry
-				end
-			end
-			if entry then
-				updateEspEntry(entry)
-			end
-		end
-	end
-end
-
-function ESPController.SetEnabled(enabled: boolean)
-	EtherealBounty.ESP["Enabled"] = enabled
-	if enabled then
-		if not espConn then
-			espConn = RunService.RenderStepped:Connect(onEspRender)
-		end
-	else
-		if espConn then
-			espConn:Disconnect()
-			espConn = nil
-		end
-		for _, entry in pairs(espCache) do
-			cleanupEspEntry(entry)
-		end
-		table.clear(espCache)
-		if espOverlay then
-			pcall(function() espOverlay:Destroy() end)
-			espOverlay = nil
-		end
-	end
-end
-
-espCleanupRef = function()
-	ESPController.SetEnabled(false)
-end
-
-Players.PlayerRemoving:Connect(function(p)
-	local entry = espCache[p]
-	if entry then
-		cleanupEspEntry(entry)
-		espCache[p] = nil
-	end
-end)
 
 -- ============================================================================
--- 5. POPULATE TABS & WIRE ETHEREAL BOUNTY
+-- 6. TABS & MAIN RENDER LOOP
 -- ============================================================================
 local hunterTab = registerTab("Hunter", "Hunter")
-local hunterCard = createCard(hunterTab, "Auto Bounty & Aimbot")
+local hunterCard = createCard(hunterTab, "Darling Combat Core & Bounty")
 addToggle(hunterCard, "Auto Bounty", "Hunts targets outside safezone", EtherealBounty.Hunter["Auto Bounty"], function(v)
 	EtherealBounty.Hunter["Auto Bounty"] = v
-	if v then
-		Engine.TriggerImmediateHunt()
-	end
+	Core.PlayerAimEnabled = v and EtherealBounty.Hunter["Aimbot"]
+	if v then Engine.TriggerImmediateHunt() end
+end)
+addToggle(hunterCard, "Aimbot", "Player silent/combat aim via Core", EtherealBounty.Hunter["Aimbot"], function(v)
+	EtherealBounty.Hunter["Aimbot"] = v
+	Core.PlayerAimEnabled = v and EtherealBounty.Hunter["Auto Bounty"]
+end)
+addToggle(hunterCard, "NPC Aimbot", "Targets NPCs/enemies when enabled", EtherealBounty.Hunter["NPC Aimbot"], function(v)
+	EtherealBounty.Hunter["NPC Aimbot"] = v
+	Core.NPCAimEnabled = v
 end)
 addToggle(hunterCard, "Auto Attack", "Cycles Sword/Melee/Fruit/Gun + Skills + M1", EtherealBounty.Hunter["Auto Attack"], function(v)
 	EtherealBounty.Hunter["Auto Attack"] = v
 end)
-addToggle(hunterCard, "Aimbot", "Aims toward target without Camlock", EtherealBounty.Hunter["Aimbot"], function(v)
-	EtherealBounty.Hunter["Aimbot"] = v
+addChoice(hunterCard, "Aim Mode", { "360", "FOV", "180" }, 1, function(v)
+	EtherealBounty.Hunter["Aim Mode"] = v
+	Core.AimMode = v
 end)
-addChoice(hunterCard, "Aim Priority", { "Nearest", "Lowest HP", "Selected" }, 1, function(v)
+addChoice(hunterCard, "Aim Priority", { "Nearest", "Low HP", "Looking At Me" }, 1, function(v)
 	EtherealBounty.Hunter["Aim Priority"] = v :: AimPriority
+	Core.TargetPriority = v
 	Engine.TargetPlayer = nil
 	Engine.TriggerImmediateHunt()
 end)
+addChoice(hunterCard, "Target Hitbox", { "HumanoidRootPart", "Head" }, 1, function(v)
+	EtherealBounty.Hunter["Target Part"] = v
+	Core.TargetPart = v
+	Core.TargetHitbox = v
+end)
 addInput(hunterCard, "Selected Player", "Username or display name...", EtherealBounty.Hunter["Selected Target"], function(v)
 	EtherealBounty.Hunter["Selected Target"] = v
-	if EtherealBounty.Hunter["Aim Priority"] == "Selected" then
-		Engine.TargetPlayer = nil
-		Engine.TriggerImmediateHunt()
-	end
+	Engine.TargetPlayer = nil
+	Engine.TriggerImmediateHunt()
 end)
 addChoice(hunterCard, "Move Mode", { "Instant TP", "Fly" }, 1, function(v)
 	EtherealBounty.Hunter["Move Mode"] = v
 	Engine.LastTpPos = nil
-	if v == "Instant TP" and EtherealBounty.Hunter["Auto Bounty"] then
-		Engine.TriggerImmediateHunt()
-	end
 end)
-addToggle(hunterCard, "Use Blade F On TP", "Casts Blade Fruit F on target TP", EtherealBounty.Hunter["Use Blade F On TP"], function(v)
-	EtherealBounty.Hunter["Use Blade F On TP"] = v
-end)
-addSlider(hunterCard, "Fly Speed", 60, 600, EtherealBounty.Hunter["Fly Speed"], 20, function(v)
-	EtherealBounty.Hunter["Fly Speed"] = v
-end)
-addToggle(hunterCard, "Void Move", "Uses void skill + pulls target into void", EtherealBounty.Hunter["Void Move"], function(v)
+addToggle(hunterCard, "Void Move", "Uses void skill + pulls target down", EtherealBounty.Hunter["Void Move"], function(v)
 	EtherealBounty.Hunter["Void Move"] = v
 end)
 addChoice(hunterCard, "Void Skill Cat", { "Blox Fruit", "Sword", "Melee", "Gun" }, 1, function(v)
@@ -2697,202 +3029,91 @@ end)
 addSlider(hunterCard, "Level Range (±)", 50, 2500, EtherealBounty.Hunter["Level Range"], 50, function(v)
 	EtherealBounty.Hunter["Level Range"] = v
 end)
+addSlider(hunterCard, "Max Aim Range", 100, 2000, EtherealBounty.Hunter["Max Range"], 50, function(v)
+	EtherealBounty.Hunter["Max Range"] = v
+	Core.MaxRange = v
+end)
 local targetLbl = addReadout(hunterCard, "Target: None")
 
-local buffCard = createCard(hunterTab, "Auto V3, V4, Haki & Observation")
-addToggle(buffCard, "Auto V3", nil, EtherealBounty.Hunter["Auto V3"], function(v)
-	EtherealBounty.Hunter["Auto V3"] = v
-end)
-addToggle(buffCard, "Auto V4", nil, EtherealBounty.Hunter["Auto V4"], function(v)
-	EtherealBounty.Hunter["Auto V4"] = v
-end)
-addToggle(buffCard, "Auto Haki", "Buso / Armament Haki", EtherealBounty.Hunter["Auto Haki"], function(v)
-	EtherealBounty.Hunter["Auto Haki"] = v
-end)
-addToggle(buffCard, "Auto Observation", "Ken / Observation Haki", EtherealBounty.Hunter["Auto Observation"], function(v)
-	EtherealBounty.Hunter["Auto Observation"] = v
-end)
-addToggle(buffCard, "Gun Mode", nil, EtherealBounty.Hunter["Gun Mode"], function(v)
-	EtherealBounty.Hunter["Gun Mode"] = v
-end)
-addToggle(buffCard, "Predict Move", nil, EtherealBounty.Hunter["Predict Move"], function(v)
+local buffCard = createCard(hunterTab, "Prediction, Buffs & Server Hop")
+addToggle(buffCard, "Predict Move", "Leads target velocity (skips swords)", EtherealBounty.Hunter["Predict Move"], function(v)
 	EtherealBounty.Hunter["Predict Move"] = v
+	Core.PredictionEnabled = v
 end)
-addToggle(buffCard, "Hit And Run", nil, EtherealBounty.Hunter["Hit And Run"], function(v)
-	EtherealBounty.Hunter["Hit And Run"] = v
+addSlider(buffCard, "Pred Factor (x0.01)", 1, 30, math.floor(EtherealBounty.Hunter["Prediction Amount"] * 100), 1, function(v)
+	EtherealBounty.Hunter["Prediction Amount"] = v / 100
+	Core.PredictionAmount = v / 100
 end)
-addToggle(buffCard, "Random Position", nil, EtherealBounty.Hunter["Random Position"], function(v)
-	EtherealBounty.Hunter["Random Position"] = v
-end)
-
-local hopCard = createCard(hunterTab, "Server Hop & Bounty Filter")
-addToggle(hopCard, "Auto Hop", "Hops on timer, empty, or bounty range", EtherealBounty.Hunter["Auto Hop"], function(v)
+addToggle(buffCard, "Auto V3", nil, EtherealBounty.Hunter["Auto V3"], function(v) EtherealBounty.Hunter["Auto V3"] = v end)
+addToggle(buffCard, "Auto V4", nil, EtherealBounty.Hunter["Auto V4"], function(v) EtherealBounty.Hunter["Auto V4"] = v end)
+addToggle(buffCard, "Auto Haki", nil, EtherealBounty.Hunter["Auto Haki"], function(v) EtherealBounty.Hunter["Auto Haki"] = v end)
+addToggle(buffCard, "Auto Observation", nil, EtherealBounty.Hunter["Auto Observation"], function(v) EtherealBounty.Hunter["Auto Observation"] = v end)
+addToggle(buffCard, "Auto Hop", nil, EtherealBounty.Hunter["Auto Hop"], function(v)
 	EtherealBounty.Hunter["Auto Hop"] = v
 	Engine.SessionStart = os.clock()
 end)
-addToggle(hopCard, "Hop On Empty", "Hops when no PvP target found", EtherealBounty.Hunter["Hop On Empty"], function(v)
-	EtherealBounty.Hunter["Hop On Empty"] = v
-end)
-addChoice(hopCard, "Hop Region", { "Singapore", "Japan", "US East", "US West", "Germany" }, 1, function(v)
-	EtherealBounty.Setup["Hop Region"] = v
-end)
-addSlider(hopCard, "Min Bounty (M)", 0, 100, 0, 1, function(v)
-	EtherealBounty.Setup["Min Bounty"] = v * 1000000
-end)
-addSlider(hopCard, "Max Bounty (M)", 1, 100, 100, 1, function(v)
-	EtherealBounty.Setup["Max Bounty"] = v * 1000000
-end)
-addSlider(hopCard, "Hop Minutes", 1, 60, EtherealBounty.Hunter["Hop Minutes"], 1, function(v)
+addSlider(buffCard, "Hop Minutes", 1, 60, EtherealBounty.Hunter["Hop Minutes"], 1, function(v)
 	EtherealBounty.Hunter["Hop Minutes"] = v
 end)
-addToggle(hopCard, "Auto Load AFK", "Queues script across server hops", EtherealBounty.Hunter["Auto Load AFK"], function(v)
-	EtherealBounty.Hunter["Auto Load AFK"] = v
-	if v then
-		Engine.QueueAfkReload()
-	end
-end)
-addButton(hopCard, "Hop Public Server Now", function()
-	Engine.ServerHop("Manual")
-end)
-local hopTimerLbl = addReadout(hopCard, "Hop Timer: --:--")
+addButton(buffCard, "Hop Public Server Now", function() Engine.ServerHop("Manual") end)
+local hopTimerLbl = addReadout(buffCard, "Hop Timer: --:--")
 
-local espTab = registerTab("ESP", "ESP")
-local espCard = createCard(espTab, "PvP Visuals")
-addToggle(espCard, "PvP ESP", "Player boxes, stats & health", EtherealBounty.ESP["Enabled"], function(v)
-	ESPController.SetEnabled(v)
+local espTab = registerTab("Visuals", "Visuals")
+local fovCard = createCard(espTab, "FOV Circle & Tracers")
+addToggle(fovCard, "FOV Circle", "Shows ring when Aim Mode is FOV", EtherealBounty.FOV["Enabled"], function(v)
+	EtherealBounty.FOV["Enabled"] = v
+	if v then FOVModule.enable() else FOVModule.disable() end
 end)
-addChoice(espCard, "ESP Style", { "2D Boxes", "Overhead Billboard" }, 1, function(v)
-	EtherealBounty.ESP["Style"] = v
+addChoice(fovCard, "FOV Anchor", { "Center", "Mouse" }, 1, function(v)
+	EtherealBounty.FOV["Mode"] = v
+	Core.FOV.Mode = v
 end)
-addToggle(espCard, "Boxes", nil, EtherealBounty.ESP["Boxes"], function(v)
-	EtherealBounty.ESP["Boxes"] = v
+addSlider(fovCard, "FOV Radius", 20, 600, EtherealBounty.FOV["Radius"], 10, function(v)
+	EtherealBounty.FOV["Radius"] = v
+	Core.FOV.Radius = v
 end)
-addToggle(espCard, "Health Bar", nil, EtherealBounty.ESP["Health"], function(v)
-	EtherealBounty.ESP["Health"] = v
+addToggle(fovCard, "FOV Rainbow", nil, EtherealBounty.FOV["Rainbow"], function(v)
+	EtherealBounty.FOV["Rainbow"] = v
 end)
-addToggle(espCard, "Names & Level", nil, EtherealBounty.ESP["Names"], function(v)
-	EtherealBounty.ESP["Names"] = v
-end)
-addToggle(espCard, "Distance & Info", nil, EtherealBounty.ESP["Distance"], function(v)
-	EtherealBounty.ESP["Distance"] = v
-end)
-addToggle(espCard, "Chams", nil, EtherealBounty.ESP["Chams"], function(v)
-	EtherealBounty.ESP["Chams"] = v
-end)
-addToggle(espCard, "Tracers", nil, EtherealBounty.ESP["Tracers"], function(v)
+addToggle(fovCard, "Tracers", "3D Beam + 2D line to active target", EtherealBounty.ESP["Tracers"], function(v)
 	EtherealBounty.ESP["Tracers"] = v
+	Core.Tracers.Visible = v
+	if v then TracersModule.enable() else TracersModule.disable() end
+end)
+addToggle(fovCard, "Blacklist Fruit F", "Skip F key on Fruit skills", Blacklist.get("Fruit", "F"), function(v)
+	Blacklist.set("Fruit", "F", v)
 end)
 
 local setupTab = registerTab("Setup", "Setup")
-local setupCard = createCard(setupTab, "Setup & Panic")
-addToggle(setupCard, "PC-er Mode", nil, EtherealBounty.Setup["PC-er"], function(v)
-	EtherealBounty.Setup["PC-er"] = v
-end)
+local setupCard = createCard(setupTab, "Setup & Theme")
 addToggle(setupCard, "Auto Team", nil, EtherealBounty.Setup["Auto Team"].Enabled, function(v)
 	EtherealBounty.Setup["Auto Team"].Enabled = v
+	Core.TeamCheck = v
 end)
-addToggle(setupCard, "Lock Cam", "Optional manual camera lock", EtherealBounty.Setup["Lock Cam"], function(v)
+addToggle(setupCard, "Lock Cam", "Optional camera lock on LockPlayer", EtherealBounty.Setup["Lock Cam"], function(v)
 	EtherealBounty.Setup["Lock Cam"] = v
-end)
-addToggle(setupCard, "Random Y Tween", nil, EtherealBounty.Setup["Random Y Tween"], function(v)
-	EtherealBounty.Setup["Random Y Tween"] = v
 end)
 addSlider(setupCard, "Click Delay (x0.05s)", 1, 40, math.floor((EtherealBounty.Setup["Click Delay"] / 0.05) + 0.5), 1, function(v)
 	EtherealBounty.Setup["Click Delay"] = v * 0.05
 end)
-addSlider(setupCard, "Panic Low %", 5, 80, EtherealBounty.Setup["Panic % Health"][1], 1, function(v)
-	EtherealBounty.Setup["Panic % Health"][1] = v
-end)
-addSlider(setupCard, "Panic High %", 10, 100, EtherealBounty.Setup["Panic % Health"][2], 1, function(v)
-	EtherealBounty.Setup["Panic % Health"][2] = v
-end)
-addChoice(setupCard, "Team", { "Pirates", "Marines" }, if EtherealBounty.Setup.Team == "Marines" then 2 else 1, function(v)
-	EtherealBounty.Setup.Team = v
-end)
-
-local macroTab = registerTab("Macro", "Macro")
-local macroCard = createCard(macroTab, "Combo Sequence")
-addToggle(macroCard, "Macro Enabled", nil, EtherealBounty.Macro.Enabled, function(v)
-	EtherealBounty.Macro.Enabled = v
-end)
-for idx, step in ipairs(EtherealBounty.Macro.Skills) do
-	addReadout(macroCard, string.format("[%d] %s -> %s", idx, tostring(step[1]), table.concat(step[2], ", ")))
-end
-addButton(macroCard, "Fire Next Skill + M1", function()
-	if Engine.TargetPlayer and Engine.TargetPlayer.Character then
-		Engine.PerformAttackAndSkills(Engine.TargetPlayer.Character)
-	else
-		fireToolAttack(Engine.EquipToolByCategory(nil), Engine.AimPoint)
-	end
-	Notify("Combo", "Fired skill + M1")
-end)
-
-local boosterTab = registerTab("Booster", "Booster")
-local boosterCard = createCard(boosterTab, "Performance & Display")
-addToggle(boosterCard, "Hide Gui", nil, EtherealBounty.Booster["Hide Gui"], function(v)
-	EtherealBounty.Booster["Hide Gui"] = v
-	BoosterSystem.Apply(main, setWindowOpen)
-end)
-addToggle(boosterCard, "Showcase Mode", nil, EtherealBounty.Booster["Showcase Mode"], function(v)
-	EtherealBounty.Booster["Showcase Mode"] = v
-	BoosterSystem.Apply(main, setWindowOpen)
-end)
-addToggle(boosterCard, "White Screen", nil, EtherealBounty.Booster["White Screen"], function(v)
-	EtherealBounty.Booster["White Screen"] = v
-	BoosterSystem.Apply(main, setWindowOpen)
-end)
-addToggle(boosterCard, "Hide Map", nil, EtherealBounty.Booster["Hide Map"], function(v)
-	EtherealBounty.Booster["Hide Map"] = v
-end)
-addToggle(boosterCard, "Neon Rain", nil, RainEnabled, function(v)
-	RainEnabled = v
-	if RainEnabled and main.Visible then
-		startRain()
-	else
-		stopRain()
-	end
-end)
-addSlider(boosterCard, "Rain Density", 4, 30, MaxRainDrops, 2, function(v)
-	MaxRainDrops = v
-	if RainEnabled and main.Visible then
-		stopRain()
-		startRain()
-	end
-end)
-
-local counterTab = registerTab("Counter", "Counter")
-local counterCard = createCard(counterTab, "Webhook & Logs")
-addToggle(counterCard, "Counter Enabled", nil, EtherealBounty.Counter.Enabled, function(v)
-	EtherealBounty.Counter.Enabled = v
-end)
-addToggle(counterCard, "Webhook Enabled", nil, EtherealBounty.Counter.Webhook.Enabled, function(v)
-	EtherealBounty.Counter.Webhook.Enabled = v
-end)
-addInput(counterCard, "Webhook URL", "https://...", EtherealBounty.Counter.Webhook.Url, function(v)
-	EtherealBounty.Counter.Webhook.Url = v
-end)
-addChoice(counterCard, "Accent Theme", THEME_ORDER, 1, function(v)
-	ApplyTheme(v)
-end)
-local latestLogLbl = addReadout(counterCard, "Ready.")
+addChoice(setupCard, "Accent Theme", THEME_ORDER, 1, function(v) ApplyTheme(v) end)
+local latestLogLbl = addReadout(setupCard, "Ready.")
 
 Engine.OnStateChange = function(newState: RuntimeState)
 	statusBadge.Text = newState
 	Notify("State", "Changed to " .. newState)
 end
-
 Engine.OnTargetChange = function(targetInfo: string)
 	targetLbl.Text = "  Target: " .. targetInfo
 end
-
 Engine.OnLog = function(entry: string)
 	latestLogLbl.Text = "  " .. entry
 end
 
 RunService.RenderStepped:Connect(function()
-	if EtherealBounty.Hunter["Auto Bounty"] and EtherealBounty.State == "Hunting" then
-		Engine.ComputeAndApplyAim()
-	end
+	Core.updateTargetCycle()
+	FOVModule.stepRender()
+	TracersModule.stepRender()
 end)
 
 local loopTimer = 0
@@ -2907,24 +3128,16 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 		if EtherealBounty.Hunter["Auto Hop"] then
 			local remaining = math.max(0, math.floor((EtherealBounty.Hunter["Hop Minutes"] * 60) - (os.clock() - Engine.SessionStart)))
-			local mins = math.floor(remaining / 60)
-			local secs = remaining % 60
-			hopTimerLbl.Text = string.format("  Hop Timer: %02d:%02d", mins, secs)
+			hopTimerLbl.Text = string.format("  Hop Timer: %02d:%02d", math.floor(remaining / 60), remaining % 60)
 		else
 			hopTimerLbl.Text = "  Hop Timer: Disabled"
 		end
 	end
 end)
 
-if EtherealBounty.ESP["Enabled"] then
-	ESPController.SetEnabled(true)
-end
 if EtherealBounty.Hunter["Auto Load AFK"] then
 	Engine.QueueAfkReload()
 end
 setWindowOpen(true)
-if RainEnabled then
-	startRain()
-end
 Engine.Log(APP_TITLE .. " " .. APP_VERSION .. " by " .. APP_AUTHOR .. " loaded.")
 Engine.TriggerImmediateHunt()
