@@ -6,6 +6,7 @@ local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local TeleportService = game:GetService("TeleportService")
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
 
@@ -33,6 +34,10 @@ local EtherealBounty = {
 		["Click Delay"] = 0.2,
 	},
 	Hunter = {
+		["Auto Bounty"] = true,
+		["Level Range"] = 200,
+		["Auto Hop"] = true,
+		["Hop Minutes"] = 5,
 		["Ignore"] = {
 			["Fruit"] = { "Meme-Meme" },
 			["Timer"] = 72,
@@ -112,14 +117,18 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE & STATE CONTROLLER
+-- 1. RUNTIME ENGINE, AUTO BOUNTY & AUTO HOP CONTROLLER
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
 Engine.Cooldowns = {} :: { [string]: number }
 Engine.MacroIndex = 1
+Engine.TargetPlayer = nil :: Player?
+Engine.SessionStart = os.clock()
+Engine.HopInProgress = false
 Engine.OnLog = nil :: ((string) -> ())?
 Engine.OnStateChange = nil :: ((RuntimeState) -> ())?
+Engine.OnTargetChange = nil :: ((string) -> ())?
 
 function Engine.Log(message: string)
 	local stamp = os.date("!%H:%M:%S")
@@ -144,6 +153,192 @@ function Engine.SetState(newState: RuntimeState)
 	end
 end
 
+function Engine.GetPlayerLevel(plr: Player): number
+	local data = plr:FindFirstChild("Data")
+	local levelVal = data and data:FindFirstChild("Level")
+	if levelVal and (levelVal:IsA("IntValue") or levelVal:IsA("NumberValue")) then
+		return levelVal.Value
+	end
+	local leaderstats = plr:FindFirstChild("leaderstats")
+	if leaderstats then
+		local lvl = leaderstats:FindFirstChild("Level") or leaderstats:FindFirstChild("Lvl")
+		if lvl and (lvl:IsA("IntValue") or lvl:IsA("NumberValue")) then
+			return lvl.Value
+		end
+	end
+	local attrLvl = plr:GetAttribute("Level")
+	if typeof(attrLvl) == "number" then
+		return attrLvl
+	end
+	return 1
+end
+
+function Engine.IsValidTarget(plr: Player, myLevel: number, range: number): boolean
+	local lp = Players.LocalPlayer
+	if not lp or plr == lp then
+		return false
+	end
+	if EtherealBounty.Setup["Auto Team"].Enabled and plr.Team and lp.Team and plr.Team == lp.Team then
+		return false
+	end
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hum or hum.Health <= 0 or not hrp then
+		return false
+	end
+	local targetLevel = Engine.GetPlayerLevel(plr)
+	return math.abs(targetLevel - myLevel) <= range
+end
+
+function Engine.FindTarget(): Player?
+	local lp = Players.LocalPlayer
+	if not lp then
+		return nil
+	end
+	local myChar = lp.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myLevel = Engine.GetPlayerLevel(lp)
+	local range = EtherealBounty.Hunter["Level Range"]
+
+	local bestPlr: Player? = nil
+	local bestDist = math.huge
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if Engine.IsValidTarget(plr, myLevel, range) then
+			local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local dist = if myRoot and root then (root.Position - myRoot.Position).Magnitude else 0
+			if dist < bestDist then
+				bestDist = dist
+				bestPlr = plr
+			end
+		end
+	end
+
+	return bestPlr
+end
+
+function Engine.StepBountyHunt()
+	if not EtherealBounty.Hunter["Auto Bounty"] then
+		if Engine.TargetPlayer then
+			Engine.TargetPlayer = nil
+			if Engine.OnTargetChange then
+				Engine.OnTargetChange("None")
+			end
+		end
+		if EtherealBounty.State == "Hunting" then
+			Engine.SetState("Idle")
+		end
+		return
+	end
+
+	if EtherealBounty.State == "Panic" or EtherealBounty.State == "Hopping" then
+		return
+	end
+
+	local lp = Players.LocalPlayer
+	local myChar = lp and lp.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myLevel = if lp then Engine.GetPlayerLevel(lp) else 1
+	local range = EtherealBounty.Hunter["Level Range"]
+
+	local current = Engine.TargetPlayer
+	if not current or not current.Parent or not Engine.IsValidTarget(current, myLevel, range) then
+		current = Engine.FindTarget()
+		Engine.TargetPlayer = current
+		if current then
+			Engine.Log(string.format("Target locked: %s (Lvl %d)", current.Name, Engine.GetPlayerLevel(current)))
+			if Engine.OnTargetChange then
+				Engine.OnTargetChange(string.format("%s (Lv.%d)", current.Name, Engine.GetPlayerLevel(current)))
+			end
+		elseif Engine.OnTargetChange then
+			Engine.OnTargetChange("Searching (±" .. tostring(range) .. " Lv)")
+		end
+	end
+
+	if current and current.Character then
+		Engine.SetState("Hunting")
+		local targetRoot = current.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if myRoot and targetRoot then
+			local offset = Vector3.new(0, 8, 0)
+			if EtherealBounty.Hunter["Random Position"] then
+				offset = Vector3.new(math.random(-6, 6), math.random(6, 12), math.random(-6, 6))
+			elseif EtherealBounty.Hunter["Hit And Run"] then
+				offset = Vector3.new(0, 14, 0)
+			end
+			local goalPos = targetRoot.Position + offset
+			if EtherealBounty.Hunter["Predict Move"] then
+				goalPos += targetRoot.AssemblyLinearVelocity * 0.15
+			end
+			myRoot.CFrame = CFrame.lookAt(goalPos, targetRoot.Position)
+		end
+		Engine.StepMacro()
+	elseif EtherealBounty.State == "Hunting" then
+		Engine.SetState("Idle")
+	end
+end
+
+function Engine.ServerHop()
+	if Engine.HopInProgress then
+		return
+	end
+	Engine.HopInProgress = true
+	Engine.SetState("Hopping")
+	Engine.Log("Hopping to a new server...")
+
+	local placeId = game.PlaceId
+	local jobId = game.JobId
+	local servers: { string } = {}
+
+	pcall(function()
+		local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", placeId)
+		local raw = game:HttpGet(url)
+		local decoded = HttpService:JSONDecode(raw)
+		if typeof(decoded) == "table" and typeof(decoded.data) == "table" then
+			for _, srv in ipairs(decoded.data) do
+				if typeof(srv) == "table" and typeof(srv.id) == "string" and srv.id ~= jobId then
+					local playing = tonumber(srv.playing) or 0
+					local maxPlayers = tonumber(srv.maxPlayers) or 1
+					if playing < maxPlayers then
+						table.insert(servers, srv.id)
+					end
+				end
+			end
+		end
+	end)
+
+	local ok = false
+	if #servers > 0 then
+		local chosen = servers[math.random(1, #servers)]
+		ok = pcall(function()
+			TeleportService:TeleportToPlaceInstance(placeId, chosen, Players.LocalPlayer)
+		end)
+	end
+	if not ok then
+		pcall(function()
+			TeleportService:Teleport(placeId, Players.LocalPlayer)
+		end)
+	end
+
+	task.delay(8, function()
+		Engine.HopInProgress = false
+		Engine.SessionStart = os.clock()
+		if EtherealBounty.State == "Hopping" then
+			Engine.SetState("Idle")
+		end
+	end)
+end
+
+function Engine.CheckAutoHop()
+	if not EtherealBounty.Hunter["Auto Hop"] or Engine.HopInProgress then
+		return
+	end
+	local hopSeconds = math.max(1, EtherealBounty.Hunter["Hop Minutes"]) * 60
+	if (os.clock() - Engine.SessionStart) >= hopSeconds then
+		Engine.ServerHop()
+	end
+end
+
 function Engine.IsSkillReady(category: string, key: string): boolean
 	local cdKey = category .. ":" .. key
 	local readyAt = Engine.Cooldowns[cdKey] or 0
@@ -153,12 +348,10 @@ end
 function Engine.TriggerSkill(category: string, key: string)
 	local catTable = (EtherealBounty.Skills :: any)[category]
 	if typeof(catTable) ~= "table" then
-		Engine.Log("Skip unknown category: " .. category)
 		return
 	end
 	local skillTuple = catTable[key]
 	if typeof(skillTuple) ~= "table" or skillTuple[1] ~= true then
-		Engine.Log(string.format("Skip disabled skill %s [%s]", category, key))
 		return
 	end
 	if not Engine.IsSkillReady(category, key) then
@@ -168,7 +361,7 @@ function Engine.TriggerSkill(category: string, key: string)
 	local preDelay = tonumber(skillTuple[2]) or 0
 	local postDelay = tonumber(skillTuple[3]) or 0
 	Engine.Cooldowns[category .. ":" .. key] = os.clock() + preDelay + postDelay + 0.1
-	Engine.Log(string.format("Executed %s [%s] (pre %.2fs, post %.2fs)", category, key, preDelay, postDelay))
+	Engine.Log(string.format("Executed %s [%s]", category, key))
 end
 
 function Engine.StepMacro()
@@ -253,7 +446,7 @@ end
 -- ============================================================================
 local APP_TITLE = EtherealBounty.Name
 local APP_VERSION = "v" .. EtherealBounty.Version
-local APP_AUTHOR = "Darling"
+local APP_AUTHOR = "firekiller"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local CONFIG_FILE = "EtherealBounty_Config.json"
 
@@ -1474,6 +1667,47 @@ end
 -- ============================================================================
 -- 4. POPULATE TABS & WIRE ETHEREAL BOUNTY
 -- ============================================================================
+local hunterTab = registerTab("Hunter", "Hunter")
+local hunterCard = createCard(hunterTab, "Auto Bounty & Hop")
+addToggle(hunterCard, "Auto Bounty", "Targets ±Level Range", EtherealBounty.Hunter["Auto Bounty"], function(v)
+	EtherealBounty.Hunter["Auto Bounty"] = v
+end)
+addSlider(hunterCard, "Level Range (±)", 50, 1000, EtherealBounty.Hunter["Level Range"], 25, function(v)
+	EtherealBounty.Hunter["Level Range"] = v
+end)
+addToggle(hunterCard, "Auto Hop", "Hops after Hop Minutes", EtherealBounty.Hunter["Auto Hop"], function(v)
+	EtherealBounty.Hunter["Auto Hop"] = v
+	Engine.SessionStart = os.clock()
+end)
+addSlider(hunterCard, "Hop Minutes", 1, 60, EtherealBounty.Hunter["Hop Minutes"], 1, function(v)
+	EtherealBounty.Hunter["Hop Minutes"] = v
+end)
+addButton(hunterCard, "Hop Server Now", function()
+	Engine.ServerHop()
+end)
+local targetLbl = addReadout(hunterCard, "Target: None")
+local hopTimerLbl = addReadout(hunterCard, "Hop Timer: --:--")
+
+local combatCard = createCard(hunterTab, "Combat & Movement")
+addToggle(combatCard, "Gun Mode", nil, EtherealBounty.Hunter["Gun Mode"], function(v)
+	EtherealBounty.Hunter["Gun Mode"] = v
+end)
+addToggle(combatCard, "Predict Move", nil, EtherealBounty.Hunter["Predict Move"], function(v)
+	EtherealBounty.Hunter["Predict Move"] = v
+end)
+addToggle(combatCard, "Hit And Run", nil, EtherealBounty.Hunter["Hit And Run"], function(v)
+	EtherealBounty.Hunter["Hit And Run"] = v
+end)
+addToggle(combatCard, "Random Position", nil, EtherealBounty.Hunter["Random Position"], function(v)
+	EtherealBounty.Hunter["Random Position"] = v
+end)
+addToggle(combatCard, "Ignore V4", nil, EtherealBounty.Hunter.Ignore.V4, function(v)
+	EtherealBounty.Hunter.Ignore.V4 = v
+end)
+addSlider(combatCard, "Ignore Timer (s)", 10, 300, EtherealBounty.Hunter.Ignore.Timer, 1, function(v)
+	EtherealBounty.Hunter.Ignore.Timer = v
+end)
+
 local setupTab = registerTab("Setup", "Setup")
 local setupCard = createCard(setupTab, "Setup & Panic")
 addToggle(setupCard, "PC-er Mode", nil, EtherealBounty.Setup["PC-er"], function(v)
@@ -1502,27 +1736,6 @@ addChoice(setupCard, "Team", { "Pirates", "Marines" }, if EtherealBounty.Setup.T
 end)
 addChoice(setupCard, "Hop Region", { "Singapore", "Japan", "US East", "Germany" }, 1, function(v)
 	EtherealBounty.Setup["Hop Region"] = v
-end)
-
-local hunterTab = registerTab("Hunter", "Hunter")
-local hunterCard = createCard(hunterTab, "Targeting & Movement")
-addToggle(hunterCard, "Gun Mode", nil, EtherealBounty.Hunter["Gun Mode"], function(v)
-	EtherealBounty.Hunter["Gun Mode"] = v
-end)
-addToggle(hunterCard, "Predict Move", nil, EtherealBounty.Hunter["Predict Move"], function(v)
-	EtherealBounty.Hunter["Predict Move"] = v
-end)
-addToggle(hunterCard, "Hit And Run", nil, EtherealBounty.Hunter["Hit And Run"], function(v)
-	EtherealBounty.Hunter["Hit And Run"] = v
-end)
-addToggle(hunterCard, "Random Position", nil, EtherealBounty.Hunter["Random Position"], function(v)
-	EtherealBounty.Hunter["Random Position"] = v
-end)
-addToggle(hunterCard, "Ignore V4", nil, EtherealBounty.Hunter.Ignore.V4, function(v)
-	EtherealBounty.Hunter.Ignore.V4 = v
-end)
-addSlider(hunterCard, "Ignore Timer (s)", 10, 300, EtherealBounty.Hunter.Ignore.Timer, 1, function(v)
-	EtherealBounty.Hunter.Ignore.Timer = v
 end)
 
 local macroTab = registerTab("Macro", "Macro")
@@ -1592,16 +1805,31 @@ Engine.OnStateChange = function(newState: RuntimeState)
 	Notify("State", "Changed to " .. newState)
 end
 
+Engine.OnTargetChange = function(targetInfo: string)
+	targetLbl.Text = "  Target: " .. targetInfo
+end
+
 Engine.OnLog = function(entry: string)
 	latestLogLbl.Text = "  " .. entry
 end
 
-local healthTimer = 0
+local loopTimer = 0
 RunService.Heartbeat:Connect(function(dt: number)
-	healthTimer += dt
-	if healthTimer >= 0.5 then
-		healthTimer = 0
+	loopTimer += dt
+	if loopTimer >= 0.25 then
+		loopTimer = 0
 		Engine.EvaluateHealthState()
+		Engine.StepBountyHunt()
+		Engine.CheckAutoHop()
+
+		if EtherealBounty.Hunter["Auto Hop"] then
+			local remaining = math.max(0, math.floor((EtherealBounty.Hunter["Hop Minutes"] * 60) - (os.clock() - Engine.SessionStart)))
+			local mins = math.floor(remaining / 60)
+			local secs = remaining % 60
+			hopTimerLbl.Text = string.format("  Hop Timer: %02d:%02d", mins, secs)
+		else
+			hopTimerLbl.Text = "  Hop Timer: Disabled"
+		end
 	end
 end)
 
