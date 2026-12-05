@@ -1,7 +1,7 @@
 --[[
     ETHEREAL HUB | Modular UI Foundation
     Liquid Glass Theme with Dynamic Themes, Static Wallpapers, and Modular Engine
-    Author: Ethereal
+    Author: Firekiller
 ]]
 
 local Players = game:GetService("Players")
@@ -16,7 +16,7 @@ local Stats = game:GetService("Stats")
 
 local APP_TITLE = "ETHEREAL HUB"
 local APP_VERSION = "v1.0"
-local APP_AUTHOR = "Ethereal"
+local APP_AUTHOR = "Firekiller"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
 local MODULE_BASE_URL = "" -- Set to raw base URL if loading remote modules, e.g. "https://raw.githubusercontent.com/<user>/<repo>/main"
@@ -85,6 +85,7 @@ local parentGui = nil
 pcall(function() if gethui then parentGui = gethui() end end)
 if not parentGui then pcall(function() parentGui = CoreGui end) end
 if not parentGui and lp then pcall(function() parentGui = lp:WaitForChild("PlayerGui", 5) end) end
+if not parentGui then parentGui = CoreGui end
 
 pcall(function()
     local target = parentGui or (lp and lp:FindFirstChild("PlayerGui"))
@@ -102,19 +103,6 @@ local ActiveConnections = {}
 local function trackConn(conn)
     if conn then table.insert(ActiveConnections, conn) end
     return conn
-end
-
-local function FormatNumber(n)
-    if not n or type(n) ~= "number" then return tostring(n or "--") end
-    if n >= 1000000000 then
-        return string.format("%.2fB", n / 1000000000)
-    elseif n >= 1000000 then
-        return string.format("%.1fM", n / 1000000)
-    elseif n >= 1000 then
-        return string.format("%.1fK", n / 1000)
-    else
-        return tostring(math.floor(n))
-    end
 end
 
 -- ============================================================
@@ -289,18 +277,6 @@ local function GetLogoAsset()
     return DEFAULT_LOGO_ID
 end
 
-local CachedCreatorAsset = nil
-local function GetCreatorAsset()
-    if CachedCreatorAsset then return CachedCreatorAsset end
-    local localAsset = ResolveCustomAsset("assets/ethereal_creator.png", nil)
-    if localAsset then
-        CachedCreatorAsset = localAsset
-        return localAsset
-    end
-    CachedCreatorAsset = DEFAULT_LOGO_ID
-    return DEFAULT_LOGO_ID
-end
-
 -- ============================================================
 -- MODULE LOADER (Local Disk First, Optional Remote Base URL)
 -- ============================================================
@@ -427,6 +403,27 @@ local function ResolveWallpaperAsset(wp)
 end
 
 local uiReadyToOpen = false
+local Main = nil
+local maximizeUI = nil
+local Notify = nil
+local introCompleted = false
+local uiOpened = false
+
+local function triggerUIOpen()
+    if introCompleted and uiReadyToOpen and not uiOpened then
+        uiOpened = true
+        if maximizeUI then
+            pcall(maximizeUI)
+        elseif Main then
+            Main.Visible = true
+            Main.Size = UDim2.new(0, 440, 0, 300)
+            Main.Position = UDim2.new(0.5, -220, 0.5, -150)
+        end
+        if Notify then
+            Notify(APP_TITLE, "Version " .. APP_VERSION .. " by " .. APP_AUTHOR .. " ready.")
+        end
+    end
+end
 
 -- ============================================================
 -- CINEMATIC INTRO
@@ -505,8 +502,8 @@ local function playCinematicIntro(onFinish)
         TweenService:Create(haloStroke, TweenInfo.new(0.85), { Transparency = 1 }):Play()
 
         local elapsed = 0
-        local minDuration = 1.5
-        local maxWait = 6.0
+        local minDuration = 1.4
+        local maxWait = 4.0
         while elapsed < maxWait do
             if elapsed >= minDuration and uiReadyToOpen then
                 break
@@ -515,37 +512,16 @@ local function playCinematicIntro(onFinish)
             elapsed = elapsed + 0.05
         end
 
-        TweenService:Create(scale, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.In), { Scale = 1.25 }):Play()
-        TweenService:Create(title, TweenInfo.new(0.35), { TextTransparency = 1 }):Play()
-        TweenService:Create(sub, TweenInfo.new(0.35), { TextTransparency = 1 }):Play()
-        TweenService:Create(logoImg, TweenInfo.new(0.35), { ImageTransparency = 1 }):Play()
-        TweenService:Create(bg, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+        TweenService:Create(scale, TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.In), { Scale = 1.25 }):Play()
+        TweenService:Create(title, TweenInfo.new(0.3), { TextTransparency = 1 }):Play()
+        TweenService:Create(sub, TweenInfo.new(0.3), { TextTransparency = 1 }):Play()
+        TweenService:Create(logoImg, TweenInfo.new(0.3), { ImageTransparency = 1 }):Play()
+        TweenService:Create(bg, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
 
-        task.wait(0.4)
+        task.wait(0.35)
         pcall(function() introGui:Destroy() end)
         if onFinish then onFinish() end
     end)
-end
-
-local Main = nil
-local maximizeUI = nil
-local Notify = nil
-local introCompleted = false
-local uiOpened = false
-
-local function triggerUIOpen()
-    if introCompleted and uiReadyToOpen and not uiOpened then
-        uiOpened = true
-        if maximizeUI then
-            maximizeUI()
-        elseif Main then
-            Main.Visible = true
-        end
-        if Notify then
-            Notify(APP_TITLE, "Version " .. APP_VERSION .. " loaded and ready.")
-        end
-        print("[" .. APP_TITLE .. "] " .. APP_VERSION .. " initialized.")
-    end
 end
 
 task.spawn(function()
@@ -555,7 +531,7 @@ task.spawn(function()
     end)
 end)
 
-task.delay(6.5, function()
+task.delay(4.5, function()
     if not introCompleted then
         introCompleted = true
         triggerUIOpen()
@@ -650,8 +626,8 @@ local FloatingOpen = Instance.new("ImageButton", ScreenGui)
 FloatingOpen.Name = "FloatingOpen"
 FloatingOpen.Size = UDim2.new(0, 44, 0, 44)
 FloatingOpen.Position = UDim2.new(0, 15, 0.20, 0)
-FloatingOpen.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-FloatingOpen.BackgroundTransparency = 1
+FloatingOpen.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+FloatingOpen.BackgroundTransparency = 0.2
 FloatingOpen.BorderSizePixel = 0
 FloatingOpen.Image = GetLogoAsset()
 FloatingOpen.ScaleType = Enum.ScaleType.Crop
@@ -665,10 +641,10 @@ Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 8)
 Main = Instance.new("Frame", ScreenGui)
 Main.Name = "EtherealHub_MainWindow"
 Main.Visible = false
-Main.Size = UDim2.new(0, 0, 0, 0)
-Main.Position = UDim2.new(0.5, 0, 0.5, 0)
-Main.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-Main.BackgroundTransparency = 1
+Main.Size = UDim2.new(0, 440, 0, 300)
+Main.Position = UDim2.new(0.5, -220, 0.5, -150)
+Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
+Main.BackgroundTransparency = 0.22
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Active = true
@@ -718,7 +694,6 @@ WallpaperDimOverlay.Active = false
 WallpaperDimOverlay.ZIndex = 1
 Instance.new("UICorner", WallpaperDimOverlay).CornerRadius = UDim.new(0, 22)
 
--- Pooled Rain Layer
 local rainContainer = Instance.new("Frame", Main)
 rainContainer.Name = "RainAnimationLayer"
 rainContainer.Size = UDim2.new(1, 0, 1, 0)
@@ -834,7 +809,6 @@ Main:GetPropertyChangedSignal("Visible"):Connect(function()
     end
 end)
 
--- Header
 local Header = Instance.new("Frame", Main)
 Header.Name = "Header"
 Header.Size = UDim2.new(1, 0, 0, 42)
@@ -924,6 +898,14 @@ maximizeUI = function()
         opening = false
     end)
     openTween:Play()
+    task.delay(0.45, function()
+        opening = false
+        if Main and not Main.Visible then
+            Main.Visible = true
+            Main.Size = UDim2.new(0, 440, 0, 300)
+            Main.Position = UDim2.new(0.5, -220, 0.5, -150)
+        end
+    end)
 end
 
 local function fullCloseUI()
@@ -940,7 +922,6 @@ local function fullCloseUI()
             end
         end
     end)
-    print("[" .. APP_TITLE .. "] Closed completely.")
 end
 
 createHeaderBtn("-", -60, Color3.fromRGB(255, 255, 255), minimizeUI)
@@ -1775,9 +1756,9 @@ SetWallpaper = function(index)
     for _, fn in ipairs(WallpaperListeners) do
         pcall(fn, currentBgIdx, selected)
     end
-    if TriggerAutoSave then TriggerAutoSave() end
+    if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
 
-    if selected.id == "" then
+    if not selected or selected.id == "" then
         WallpaperImage.Image = ""
         WallpaperImage.ImageTransparency = 1
         return
@@ -1785,7 +1766,6 @@ SetWallpaper = function(index)
     local asset = ResolveWallpaperAsset(selected)
     WallpaperImage.Image = asset
     WallpaperImage.ImageTransparency = 0
-    pcall(function() ContentProvider:PreloadAsync({ WallpaperImage }) end)
 end
 
 -- ============================================================
@@ -1906,7 +1886,6 @@ do
     end)
 end
 
--- Expose UI API on _G.EtherealHub for external modules
 _G.EtherealHub.RegisterTab = RegisterTab
 _G.EtherealHub.CreateCard = CreateCard
 _G.EtherealHub.AddButton = AddButton
@@ -1922,7 +1901,8 @@ _G.EtherealHub.LoadConfig = LoadConfigProfile
 -- INITIALIZATION
 -- ============================================================
 SelectTabById("Home")
-LoadConfigProfile()
+SetWallpaper(currentBgIdx)
+pcall(LoadConfigProfile)
 suspendSave = false
 
 uiReadyToOpen = true
