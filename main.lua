@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY :: Liquid Glass UI & Runtime Controller
+-- ETHEREAL BOUNTY :: Liquid Glass UI & Runtime Controller (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -14,7 +14,7 @@ export type RuntimeState = "Idle" | "Hunting" | "Panic" | "Hopping"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "2.1.0",
+	Version = "2.2.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -36,8 +36,13 @@ local EtherealBounty = {
 	Hunter = {
 		["Auto Bounty"] = true,
 		["Level Range"] = 200,
+		["Move Mode"] = "Fly", -- "Fly" | "Instant TP"
+		["Fly Speed"] = 240,
+		["Void TP"] = false,
 		["Auto Hop"] = true,
+		["Hop On Empty"] = true,
 		["Hop Minutes"] = 5,
+		["Auto Load AFK"] = true,
 		["Ignore"] = {
 			["Fruit"] = { "Meme-Meme" },
 			["Timer"] = 72,
@@ -117,7 +122,7 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE, AUTO BOUNTY & AUTO HOP CONTROLLER
+-- 1. RUNTIME ENGINE, SAFEZONE, VOID TP & AFK AUTO-HOP CONTROLLER
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
@@ -125,10 +130,39 @@ Engine.Cooldowns = {} :: { [string]: number }
 Engine.MacroIndex = 1
 Engine.TargetPlayer = nil :: Player?
 Engine.SessionStart = os.clock()
+Engine.EmptySince = nil :: number?
 Engine.HopInProgress = false
 Engine.OnLog = nil :: ((string) -> ())?
 Engine.OnStateChange = nil :: ((RuntimeState) -> ())?
 Engine.OnTargetChange = nil :: ((string) -> ())?
+
+local saveConfigRef: (() -> ())? = nil
+local queueTeleportOnce = false
+
+function Engine.QueueAfkReload()
+	if not EtherealBounty.Hunter["Auto Load AFK"] or queueTeleportOnce then
+		return
+	end
+	local qFn = (queue_on_teleport :: any) or (syn and (syn :: any).queue_on_teleport)
+	if typeof(qFn) ~= "function" then
+		return
+	end
+	queueTeleportOnce = true
+	pcall(function()
+		qFn([[
+			if not _G.ETHEREAL_BOUNTY_LOADED then
+				_G.ETHEREAL_BOUNTY_LOADED = true
+				local ok, src = pcall(function()
+					return isfile and isfile("EtherealBounty_Runner.luau") and readfile("EtherealBounty_Runner.luau") or nil
+				end)
+				if ok and typeof(src) == "string" and #src > 0 then
+					local fn = loadstring(src)
+					if fn then pcall(fn) end
+				end
+			end
+		]])
+	end)
+end
 
 function Engine.Log(message: string)
 	local stamp = os.date("!%H:%M:%S")
@@ -173,6 +207,46 @@ function Engine.GetPlayerLevel(plr: Player): number
 	return 1
 end
 
+function Engine.IsInSafeZone(char: Model?): boolean
+	if not char then
+		return false
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hrp then
+		return false
+	end
+
+	-- Attribute / ForceField / Tag checks common in safe zones
+	if char:FindFirstChildOfClass("ForceField") then
+		return true
+	end
+	if char:GetAttribute("SafeZone") == true or char:GetAttribute("InSafeZone") == true then
+		return true
+	end
+
+	local pos = hrp.Position
+	local overlap = OverlapParams.new()
+	overlap.FilterType = Enum.RaycastFilterType.Exclude
+	overlap.FilterDescendantsInstances = { char }
+
+	local parts = Workspace:GetPartBoundsInRadius(pos, 18, overlap)
+	for _, part in ipairs(parts) do
+		local n = string.lower(part.Name)
+		if string.find(n, "safe", 1, true) or string.find(n, "sanctuary", 1, true) or string.find(n, "protected", 1, true) then
+			return true
+		end
+		local parentModel = part.Parent
+		if parentModel then
+			local pn = string.lower(parentModel.Name)
+			if string.find(pn, "safezone", 1, true) or string.find(pn, "safe zone", 1, true) then
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
 function Engine.IsValidTarget(plr: Player, myLevel: number, range: number): boolean
 	local lp = Players.LocalPlayer
 	if not lp or plr == lp then
@@ -185,6 +259,9 @@ function Engine.IsValidTarget(plr: Player, myLevel: number, range: number): bool
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not hum or hum.Health <= 0 or not hrp then
+		return false
+	end
+	if Engine.IsInSafeZone(char) then
 		return false
 	end
 	local targetLevel = Engine.GetPlayerLevel(plr)
@@ -218,8 +295,42 @@ function Engine.FindTarget(): Player?
 	return bestPlr
 end
 
-function Engine.StepBountyHunt()
+function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number)
+	local mode = EtherealBounty.Hunter["Move Mode"]
+	if mode == "Instant TP" then
+		myRoot.AssemblyLinearVelocity = Vector3.zero
+		myRoot.CFrame = CFrame.lookAt(goalPos, lookAtPos)
+		return
+	end
+
+	-- Smooth Fly toward goalPos
+	local delta = goalPos - myRoot.Position
+	local dist = delta.Magnitude
+	local speed = math.max(30, EtherealBounty.Hunter["Fly Speed"])
+	local nextPos = if dist <= speed * dt then goalPos else myRoot.Position + (delta.Unit * speed * dt)
+	myRoot.AssemblyLinearVelocity = Vector3.zero
+	myRoot.CFrame = CFrame.lookAt(nextPos, lookAtPos)
+end
+
+function Engine.ApplyVoidTP(targetChar: Model)
+	if not EtherealBounty.Hunter["Void TP"] then
+		return
+	end
+	local targetRoot = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not targetRoot then
+		return
+	end
+	local fallLimit = Workspace.FallenPartsDestroyHeight
+	local voidY = if fallLimit < 0 and fallLimit > -10000 then fallLimit - 120 else -5000
+	pcall(function()
+		targetRoot.CFrame = CFrame.new(targetRoot.Position.X, voidY, targetRoot.Position.Z)
+		targetRoot.AssemblyLinearVelocity = Vector3.new(0, -450, 0)
+	end)
+end
+
+function Engine.StepBountyHunt(dt: number)
 	if not EtherealBounty.Hunter["Auto Bounty"] then
+		Engine.EmptySince = nil
 		if Engine.TargetPlayer then
 			Engine.TargetPlayer = nil
 			if Engine.OnTargetChange then
@@ -238,6 +349,13 @@ function Engine.StepBountyHunt()
 
 	local lp = Players.LocalPlayer
 	local myChar = lp and lp.Character
+	if Engine.IsInSafeZone(myChar) then
+		if Engine.OnTargetChange then
+			Engine.OnTargetChange("In Safezone")
+		end
+		return
+	end
+
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local myLevel = if lp then Engine.GetPlayerLevel(lp) else 1
 	local range = EtherealBounty.Hunter["Level Range"]
@@ -247,12 +365,18 @@ function Engine.StepBountyHunt()
 		current = Engine.FindTarget()
 		Engine.TargetPlayer = current
 		if current then
-			Engine.Log(string.format("Target locked: %s (Lvl %d)", current.Name, Engine.GetPlayerLevel(current)))
+			Engine.EmptySince = nil
+			Engine.Log(string.format("Target: %s (Lvl %d)", current.Name, Engine.GetPlayerLevel(current)))
 			if Engine.OnTargetChange then
 				Engine.OnTargetChange(string.format("%s (Lv.%d)", current.Name, Engine.GetPlayerLevel(current)))
 			end
-		elseif Engine.OnTargetChange then
-			Engine.OnTargetChange("Searching (±" .. tostring(range) .. " Lv)")
+		else
+			if not Engine.EmptySince then
+				Engine.EmptySince = os.clock()
+			end
+			if Engine.OnTargetChange then
+				Engine.OnTargetChange("No PvP Target")
+			end
 		end
 	end
 
@@ -270,7 +394,8 @@ function Engine.StepBountyHunt()
 			if EtherealBounty.Hunter["Predict Move"] then
 				goalPos += targetRoot.AssemblyLinearVelocity * 0.15
 			end
-			myRoot.CFrame = CFrame.lookAt(goalPos, targetRoot.Position)
+			Engine.MoveToPosition(myRoot, goalPos, targetRoot.Position, dt)
+			Engine.ApplyVoidTP(current.Character)
 		end
 		Engine.StepMacro()
 	elseif EtherealBounty.State == "Hunting" then
@@ -278,13 +403,18 @@ function Engine.StepBountyHunt()
 	end
 end
 
-function Engine.ServerHop()
+function Engine.ServerHop(reason: string?)
 	if Engine.HopInProgress then
 		return
 	end
 	Engine.HopInProgress = true
 	Engine.SetState("Hopping")
-	Engine.Log("Hopping to a new server...")
+	Engine.Log("Server Hop (" .. (reason or "Manual") .. ")")
+
+	if saveConfigRef then
+		saveConfigRef()
+	end
+	Engine.QueueAfkReload()
 
 	local placeId = game.PlaceId
 	local jobId = game.JobId
@@ -323,6 +453,7 @@ function Engine.ServerHop()
 	task.delay(8, function()
 		Engine.HopInProgress = false
 		Engine.SessionStart = os.clock()
+		Engine.EmptySince = nil
 		if EtherealBounty.State == "Hopping" then
 			Engine.SetState("Idle")
 		end
@@ -335,7 +466,13 @@ function Engine.CheckAutoHop()
 	end
 	local hopSeconds = math.max(1, EtherealBounty.Hunter["Hop Minutes"]) * 60
 	if (os.clock() - Engine.SessionStart) >= hopSeconds then
-		Engine.ServerHop()
+		Engine.ServerHop("Timer")
+		return
+	end
+	if EtherealBounty.Hunter["Hop On Empty"] and EtherealBounty.Hunter["Auto Bounty"] and not Engine.TargetPlayer then
+		if Engine.EmptySince and (os.clock() - Engine.EmptySince) >= 4 then
+			Engine.ServerHop("No PvP Targets")
+		end
 	end
 end
 
@@ -442,7 +579,7 @@ function BoosterSystem.Apply(mainFrame: Frame, setOpenFn: ((boolean) -> ())?)
 end
 
 -- ============================================================================
--- 3. DARLING X LIQUID GLASS UI
+-- 3. DARLING X LIQUID GLASS UI (by firekiller)
 -- ============================================================================
 local APP_TITLE = EtherealBounty.Name
 local APP_VERSION = "v" .. EtherealBounty.Version
@@ -1086,6 +1223,8 @@ local function saveConfig()
 	end)
 end
 
+saveConfigRef = saveConfig
+
 TriggerAutoSave = function()
 	if not suspendSave then
 		task.defer(saveConfig)
@@ -1669,21 +1808,39 @@ end
 -- ============================================================================
 local hunterTab = registerTab("Hunter", "Hunter")
 local hunterCard = createCard(hunterTab, "Auto Bounty & Hop")
-addToggle(hunterCard, "Auto Bounty", "Targets ±Level Range", EtherealBounty.Hunter["Auto Bounty"], function(v)
+addToggle(hunterCard, "Auto Bounty", "Targets ±Level Range outside safezone", EtherealBounty.Hunter["Auto Bounty"], function(v)
 	EtherealBounty.Hunter["Auto Bounty"] = v
 end)
 addSlider(hunterCard, "Level Range (±)", 50, 1000, EtherealBounty.Hunter["Level Range"], 25, function(v)
 	EtherealBounty.Hunter["Level Range"] = v
 end)
-addToggle(hunterCard, "Auto Hop", "Hops after Hop Minutes", EtherealBounty.Hunter["Auto Hop"], function(v)
+addChoice(hunterCard, "Move Mode", { "Fly", "Instant TP" }, 1, function(v)
+	EtherealBounty.Hunter["Move Mode"] = v
+end)
+addSlider(hunterCard, "Fly Speed", 60, 600, EtherealBounty.Hunter["Fly Speed"], 20, function(v)
+	EtherealBounty.Hunter["Fly Speed"] = v
+end)
+addToggle(hunterCard, "Void TP", "Pulls target into void", EtherealBounty.Hunter["Void TP"], function(v)
+	EtherealBounty.Hunter["Void TP"] = v
+end)
+addToggle(hunterCard, "Auto Hop", "Hops after Hop Minutes or empty", EtherealBounty.Hunter["Auto Hop"], function(v)
 	EtherealBounty.Hunter["Auto Hop"] = v
 	Engine.SessionStart = os.clock()
+end)
+addToggle(hunterCard, "Hop On Empty", "Hops when no PvP target found", EtherealBounty.Hunter["Hop On Empty"], function(v)
+	EtherealBounty.Hunter["Hop On Empty"] = v
 end)
 addSlider(hunterCard, "Hop Minutes", 1, 60, EtherealBounty.Hunter["Hop Minutes"], 1, function(v)
 	EtherealBounty.Hunter["Hop Minutes"] = v
 end)
+addToggle(hunterCard, "Auto Load AFK", "Queues script across server hops", EtherealBounty.Hunter["Auto Load AFK"], function(v)
+	EtherealBounty.Hunter["Auto Load AFK"] = v
+	if v then
+		Engine.QueueAfkReload()
+	end
+end)
 addButton(hunterCard, "Hop Server Now", function()
-	Engine.ServerHop()
+	Engine.ServerHop("Manual")
 end)
 local targetLbl = addReadout(hunterCard, "Target: None")
 local hopTimerLbl = addReadout(hunterCard, "Hop Timer: --:--")
@@ -1816,10 +1973,11 @@ end
 local loopTimer = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	loopTimer += dt
-	if loopTimer >= 0.25 then
+	if loopTimer >= 0.1 then
+		local stepDt = loopTimer
 		loopTimer = 0
 		Engine.EvaluateHealthState()
-		Engine.StepBountyHunt()
+		Engine.StepBountyHunt(stepDt)
 		Engine.CheckAutoHop()
 
 		if EtherealBounty.Hunter["Auto Hop"] then
@@ -1834,8 +1992,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 end)
 
 loadConfig()
+if EtherealBounty.Hunter["Auto Load AFK"] then
+	Engine.QueueAfkReload()
+end
 setWindowOpen(true)
 if RainEnabled then
 	startRain()
 end
-Engine.Log(APP_TITLE .. " " .. APP_VERSION .. " loaded.")
+Engine.Log(APP_TITLE .. " " .. APP_VERSION .. " by " .. APP_AUTHOR .. " loaded.")
