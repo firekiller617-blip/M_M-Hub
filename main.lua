@@ -1,5 +1,5 @@
 --!strict
--- ETHEREAL BOUNTY v3.1.0 :: Immediate Auto Bounty + Working Instant TP (by firekiller)
+-- ETHEREAL BOUNTY v3.2.0 :: Smooth Aimbot + Shake-Free Camera + Full Auto Bounty (by firekiller)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ export type RuntimeState = "Idle" | "Hunting" | "Panic" | "Hopping"
 
 local EtherealBounty = {
 	Name = "ETHEREAL BOUNTY",
-	Version = "3.1.0",
+	Version = "3.2.0",
 	State = ("Idle" :: RuntimeState),
 	Setup = {
 		["PC-er"] = false,
@@ -41,6 +41,7 @@ local EtherealBounty = {
 		["Auto Bounty"] = true,
 		["Auto Attack"] = true,
 		["Aimbot"] = true,
+		["Aim Smoothness"] = 0.28, -- 0.08 (very smooth) to 0.85 (snappy)
 		["Move Mode"] = "Instant TP", -- "Instant TP" | "Fly"
 		["Use Blade F On TP"] = true,
 		["Fly Speed"] = 260,
@@ -148,13 +149,15 @@ local EtherealBounty = {
 }
 
 -- ============================================================================
--- 1. RUNTIME ENGINE: IMMEDIATE HUNT, INSTANT TP + BLADE F, FLY, AIMBOT, COMBO & VOID MOVE
+-- 1. RUNTIME ENGINE: SMOOTH AIMBOT, INSTANT TP + BLADE F, FLY, COMBO & VOID MOVE
 -- ============================================================================
 local Engine = {}
 Engine.Logs = {} :: { string }
 Engine.Cooldowns = {} :: { [string]: number }
 Engine.TargetPlayer = nil :: Player?
+Engine.CurrentAimPos = nil :: Vector3?
 Engine.LastTpTarget = nil :: Player?
+Engine.LastTpPos = nil :: Vector3?
 Engine.LastBladeFCast = 0
 Engine.LastVoidMove = 0
 Engine.LastAttack = 0
@@ -438,7 +441,7 @@ function Engine.TriggerBladeFruitF()
 	if not EtherealBounty.Hunter["Use Blade F On TP"] then
 		return
 	end
-	if (os.clock() - Engine.LastBladeFCast) < 0.7 then
+	if (os.clock() - Engine.LastBladeFCast) < 0.8 then
 		return
 	end
 	Engine.LastBladeFCast = os.clock()
@@ -446,19 +449,52 @@ function Engine.TriggerBladeFruitF()
 	sendKey(Enum.KeyCode.F)
 end
 
-function Engine.AimAtPosition(aimPos: Vector3)
+-- Smooth frame-based aimbot (called on RenderStepped to eliminate camera shake)
+function Engine.StepSmoothAim(dt: number)
 	if not EtherealBounty.Hunter["Aimbot"] and not EtherealBounty.Setup["Lock Cam"] then
 		return
 	end
+	local target = Engine.TargetPlayer
+	local char = target and target.Character
+	local targetRoot = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
+	local head = char and (char:FindFirstChild("Head") :: BasePart?)
+	if not target or not targetRoot then
+		return
+	end
+
+	local aimPos = if head then head.Position else (targetRoot.Position + Vector3.new(0, 1.2, 0))
+	if EtherealBounty.Hunter["Predict Move"] then
+		local dist = 0
+		local myRoot = Players.LocalPlayer and Players.LocalPlayer.Character and (Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
+		if myRoot then
+			dist = (targetRoot.Position - myRoot.Position).Magnitude
+		end
+		local leadTime = math.clamp(dist / 260, 0.04, 0.22)
+		aimPos += targetRoot.AssemblyLinearVelocity * leadTime
+	end
+	Engine.CurrentAimPos = aimPos
+
 	local cam = Workspace.CurrentCamera
 	if cam then
-		cam.CameraType = Enum.CameraType.Custom
-		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos)
+		if cam.CameraType ~= Enum.CameraType.Custom then
+			cam.CameraType = Enum.CameraType.Custom
+		end
+		local desiredCamCf = CFrame.lookAt(cam.CFrame.Position, aimPos)
+		local smooth = math.clamp(EtherealBounty.Hunter["Aim Smoothness"], 0.05, 0.9)
+		local alpha = 1 - ((1 - smooth) ^ (dt * 60))
+		cam.CFrame = cam.CFrame:Lerp(desiredCamCf, math.clamp(alpha, 0.05, 0.85))
 	end
+
+	-- Gently align character yaw toward target without micro-jitter
 	local lp = Players.LocalPlayer
-	local myRoot = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myRoot = lp and lp.Character and (lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	if myRoot then
-		myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z))
+		local flatGoal = Vector3.new(aimPos.X, myRoot.Position.Y, aimPos.Z)
+		if (flatGoal - myRoot.Position).Magnitude > 0.25 then
+			local desiredBodyCf = CFrame.lookAt(myRoot.Position, flatGoal)
+			local bodyAlpha = math.clamp(EtherealBounty.Hunter["Aim Smoothness"] * 0.65, 0.08, 0.55)
+			myRoot.CFrame = myRoot.CFrame:Lerp(desiredBodyCf, bodyAlpha)
+		end
 	end
 end
 
@@ -505,7 +541,7 @@ function Engine.PerformAttackAndSkills(_targetChar: Model)
 		return
 	end
 
-	local clickDelay = math.max(0.05, EtherealBounty.Setup["Click Delay"])
+	local clickDelay = math.max(0.06, EtherealBounty.Setup["Click Delay"])
 	local canM1 = (os.clock() - Engine.LastAttack) >= clickDelay
 	if canM1 then
 		Engine.LastAttack = os.clock()
@@ -590,50 +626,39 @@ function Engine.ExecuteVoidMove(targetChar: Model)
 	end)
 end
 
-function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3)
+-- Only snap when target changes or moves noticeably so the character doesn't shake in place
+function Engine.InstantTeleportTo(goalPos: Vector3, lookAtPos: Vector3, forceSnap: boolean)
 	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
-	local myRoot = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myRoot = char and (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not myRoot then
 		return
 	end
 
+	local movedEnough = (not Engine.LastTpPos) or ((goalPos - Engine.LastTpPos).Magnitude > 2.2) or ((myRoot.Position - goalPos).Magnitude > 4.5)
+	if not forceSnap and not movedEnough then
+		return
+	end
+
+	Engine.LastTpPos = goalPos
 	local targetCf = CFrame.lookAt(goalPos, lookAtPos)
 	pcall(function()
 		if hum then
 			hum.Sit = false
 			hum.PlatformStand = false
 		end
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.AssemblyLinearVelocity = Vector3.zero
-				part.AssemblyAngularVelocity = Vector3.zero
-			end
-		end
+		myRoot.AssemblyLinearVelocity = Vector3.zero
+		myRoot.AssemblyAngularVelocity = Vector3.zero
 		char:PivotTo(targetCf)
 		myRoot.CFrame = targetCf
 	end)
-
-	-- Reinforce TP on next render step so physics or character controllers don't snap back
-	task.defer(function()
-		local c = lp and lp.Character
-		local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if c and r then
-			pcall(function()
-				r.AssemblyLinearVelocity = Vector3.zero
-				r.AssemblyAngularVelocity = Vector3.zero
-				c:PivotTo(targetCf)
-				r.CFrame = targetCf
-			end)
-		end
-	end)
 end
 
-function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number)
+function Engine.MoveToPosition(myRoot: BasePart, goalPos: Vector3, lookAtPos: Vector3, dt: number, forceSnap: boolean)
 	local mode = EtherealBounty.Hunter["Move Mode"]
 	if mode == "Instant TP" then
-		Engine.InstantTeleportTo(goalPos, lookAtPos)
+		Engine.InstantTeleportTo(goalPos, lookAtPos, forceSnap)
 		return
 	end
 
@@ -649,6 +674,8 @@ function Engine.StepBountyHunt(dt: number)
 	if not EtherealBounty.Hunter["Auto Bounty"] then
 		Engine.EmptySince = nil
 		Engine.LastTpTarget = nil
+		Engine.LastTpPos = nil
+		Engine.CurrentAimPos = nil
 		if Engine.TargetPlayer then
 			Engine.TargetPlayer = nil
 			if Engine.OnTargetChange then
@@ -674,7 +701,7 @@ function Engine.StepBountyHunt(dt: number)
 		return
 	end
 
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") :: BasePart?)
 	local myLevel = if lp then Engine.GetPlayerLevel(lp) else 1
 	local range = EtherealBounty.Hunter["Level Range"]
 
@@ -682,6 +709,7 @@ function Engine.StepBountyHunt(dt: number)
 	if not current or not current.Parent or not Engine.IsValidTarget(current, myLevel, range) then
 		current = Engine.FindTarget()
 		Engine.TargetPlayer = current
+		Engine.LastTpPos = nil
 		if current then
 			Engine.EmptySince = nil
 			Engine.Log(string.format("Target: %s (Lvl %d)", current.Name, Engine.GetPlayerLevel(current)))
@@ -690,6 +718,7 @@ function Engine.StepBountyHunt(dt: number)
 			end
 		else
 			Engine.LastTpTarget = nil
+			Engine.CurrentAimPos = nil
 			if not Engine.EmptySince then
 				Engine.EmptySince = os.clock()
 			end
@@ -710,22 +739,21 @@ function Engine.StepBountyHunt(dt: number)
 
 			local aimPoint = targetRoot.Position
 			if EtherealBounty.Hunter["Predict Move"] then
-				aimPoint += targetRoot.AssemblyLinearVelocity * 0.12
+				aimPoint += targetRoot.AssemblyLinearVelocity * 0.10
 			end
 
-			local offset = Vector3.new(0, 3.5, -2.5)
+			local offset = Vector3.new(0, 3.2, -3.0)
 			if EtherealBounty.Hunter["Random Position"] then
-				offset = Vector3.new(math.random(-4, 4), math.random(3, 7), math.random(-4, 4))
+				offset = Vector3.new(0, 4.5, -3.5)
 			elseif EtherealBounty.Hunter["Hit And Run"] then
 				offset = Vector3.new(0, 8, -4)
 			end
 
 			local goalPos = aimPoint + offset
-			Engine.MoveToPosition(myRoot, goalPos, aimPoint, dt)
+			Engine.MoveToPosition(myRoot, goalPos, aimPoint, dt, isNewTarget)
 			if isNewTarget and EtherealBounty.Hunter["Move Mode"] == "Instant TP" then
 				Engine.TriggerBladeFruitF()
 			end
-			Engine.AimAtPosition(aimPoint)
 			Engine.StepAbilities()
 			Engine.PerformAttackAndSkills(current.Character)
 			Engine.ExecuteVoidMove(current.Character)
@@ -2567,11 +2595,15 @@ end)
 addToggle(hunterCard, "Auto Attack", "All skills + M1 in-between & CDs", EtherealBounty.Hunter["Auto Attack"], function(v)
 	EtherealBounty.Hunter["Auto Attack"] = v
 end)
-addToggle(hunterCard, "Aimbot", "Auto aims camera & character", EtherealBounty.Hunter["Aimbot"], function(v)
+addToggle(hunterCard, "Aimbot", "Smoothly aims camera & target lock", EtherealBounty.Hunter["Aimbot"], function(v)
 	EtherealBounty.Hunter["Aimbot"] = v
+end)
+addSlider(hunterCard, "Aim Smoothness", 0.05, 0.9, EtherealBounty.Hunter["Aim Smoothness"], 0.05, function(v)
+	EtherealBounty.Hunter["Aim Smoothness"] = v
 end)
 addChoice(hunterCard, "Move Mode", { "Instant TP", "Fly" }, 1, function(v)
 	EtherealBounty.Hunter["Move Mode"] = v
+	Engine.LastTpPos = nil
 	if v == "Instant TP" and EtherealBounty.Hunter["Auto Bounty"] then
 		Engine.TriggerImmediateHunt()
 	end
@@ -2786,10 +2818,14 @@ Engine.OnLog = function(entry: string)
 	latestLogLbl.Text = "  " .. entry
 end
 
+RunService.RenderStepped:Connect(function(dt: number)
+	Engine.StepSmoothAim(dt)
+end)
+
 local loopTimer = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	loopTimer += dt
-	if loopTimer >= 0.04 then
+	if loopTimer >= 0.06 then
 		local stepDt = loopTimer
 		loopTimer = 0
 		Engine.EvaluateHealthState()
