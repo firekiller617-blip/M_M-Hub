@@ -1,5 +1,5 @@
 --[[
-    ETHEREAL HUB | Modular UI Foundation
+    ETHEREAL HUB | Modular UI Foundation (Mobile Optimised)
     Liquid Glass Theme with Dynamic Themes, Static Wallpapers, and Modular Engine
     Author: Firekiller
 ]]
@@ -10,12 +10,10 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
-local ContentProvider = game:GetService("ContentProvider")
 local HttpService = game:GetService("HttpService")
-local Stats = game:GetService("Stats")
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v1.1"
+local APP_VERSION = "v1.2 Mobile"
 local APP_AUTHOR = "Firekiller"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -35,7 +33,7 @@ local function ConnectButton(button, callback)
     local lastActivation = 0
     local function activate()
         local now = os.clock()
-        if now - lastActivation < 0.28 then return end
+        if now - lastActivation < 0.25 then return end
         lastActivation = now
         if callback then
             task.spawn(function()
@@ -69,7 +67,7 @@ local function ConnectButton(button, callback)
                 local dt = os.clock() - touchStartTime
                 local dist = (input.Position - touchStartPos).Magnitude
                 touchStartPos = nil
-                if dt < 0.35 and dist < 14 then
+                if dt < 0.4 and dist < 18 then
                     activate()
                 end
             end
@@ -124,7 +122,7 @@ local THEME_ORDER = { "Purple", "Blue", "Pink", "Green", "Yellow", "Orange", "Re
 local CurrentThemeName = "White"
 local CurrentAccent = THEMES.White
 local IsRainbowTheme = false
-local RainbowSpeed = 0.4
+local RainbowSpeed = 0.35
 
 local ThemeStrokes = {}
 local ThemeTexts = {}
@@ -200,13 +198,15 @@ local function ResetTheme()
     ApplyTheme("Purple")
 end
 
+local lastRainbowUpdate = 0
 trackConn(RunService.Heartbeat:Connect(function()
-    if not IsScriptRunning then return end
-    if IsRainbowTheme then
-        local hue = (os.clock() * RainbowSpeed) % 1
-        CurrentAccent = Color3.fromHSV(hue, 0.85, 1)
-        UpdateThemeColors()
-    end
+    if not IsScriptRunning or not IsRainbowTheme then return end
+    local now = os.clock()
+    if now - lastRainbowUpdate < 0.05 then return end
+    lastRainbowUpdate = now
+    local hue = (now * RainbowSpeed) % 1
+    CurrentAccent = Color3.fromHSV(hue, 0.85, 1)
+    UpdateThemeColors()
 end))
 
 -- ============================================================
@@ -226,7 +226,6 @@ local function SafeHttpGet(url)
     if okHttp and type(body) == "string" and #body > 50 then
         return body
     end
-
     if exRequest then
         local okReq, res = pcall(exRequest, { Url = url, Method = "GET" })
         if okReq and type(res) == "table" then
@@ -243,7 +242,6 @@ local function ResolveCustomAsset(relativePath, fallbackAssetId)
     if not exGetCustomAsset or not exIsFile then
         return fallbackAssetId
     end
-
     local candidatePaths = {
         relativePath,
         "EtherealHub/" .. relativePath,
@@ -251,7 +249,6 @@ local function ResolveCustomAsset(relativePath, fallbackAssetId)
         "assets/" .. relativePath:gsub("^assets/", ""),
         relativePath:gsub(".+/", "")
     }
-
     for _, path in ipairs(candidatePaths) do
         local okCheck, exists = pcall(exIsFile, path)
         if okCheck and exists then
@@ -261,7 +258,6 @@ local function ResolveCustomAsset(relativePath, fallbackAssetId)
             end
         end
     end
-
     return fallbackAssetId
 end
 
@@ -278,7 +274,7 @@ local function GetLogoAsset()
 end
 
 -- ============================================================
--- MODULE LOADER (Local Disk First, Optional Remote Base URL)
+-- MODULE LOADER
 -- ============================================================
 local LoadedModules = {}
 
@@ -286,14 +282,12 @@ local function RequireModule(relPath)
     if LoadedModules[relPath] then
         return LoadedModules[relPath]
     end
-
     local candidatePaths = {
         relPath,
         "EtherealHub/" .. relPath,
         "assets/" .. relPath,
         "modules/" .. relPath:gsub("^modules/", ""),
     }
-
     local readfileFn = readfile or (syn and syn.readfile)
     if exIsFile and readfileFn then
         for _, path in ipairs(candidatePaths) do
@@ -313,7 +307,6 @@ local function RequireModule(relPath)
             end
         end
     end
-
     if MODULE_BASE_URL ~= "" then
         local cacheBuster = tostring(os.time()) .. "_" .. tostring(math.random(1000, 9999))
         local remoteUrl = MODULE_BASE_URL .. "/" .. relPath .. "?t=" .. cacheBuster
@@ -333,46 +326,68 @@ local function RequireModule(relPath)
             end
         end
     end
-
     return nil
 end
 
 -- ============================================================
--- SILENT AIM ENGINE (NO CAMLOCK + SPECIFIC MOVE 100% ACCURACY)
+-- MOBILE-SAFE SILENT AIM ENGINE (NO CAMLOCK + SPECIFIC MOVE 100%)
 -- ============================================================
 local AimbotState = {
     Enabled = false,
-    TargetType = "Both", -- "Players", "NPCs", "Both"
+    TargetType = "Both", -- "Both", "Players", "NPCs"
     TargetPart = "HumanoidRootPart",
     MaxRange = 500,
     SpecificMoveEnabled = false,
     SpecificMoveName = "",
 }
 
-local function getCharacterRoot(model)
-    if not model or not model:IsA("Model") then return nil end
-    local humanoid = model:FindFirstChildOfClass("Humanoid")
-    if humanoid and humanoid.Health <= 0 then
-        return nil
+local cachedNPCModels = {}
+local lastNPCCacheTime = 0
+local inHookGuard = false
+
+local function refreshNPCCache()
+    local now = os.clock()
+    if now - lastNPCCacheTime < 0.65 then
+        return cachedNPCModels
     end
-    local preferred = model:FindFirstChild(AimbotState.TargetPart)
-    if preferred and preferred:IsA("BasePart") then
-        return preferred
+    lastNPCCacheTime = now
+    local list = {}
+    local myChar = lp and lp.Character
+
+    local function isPlayerModel(m)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr.Character == m then
+                return true
+            end
+        end
+        return false
     end
-    local fallback = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
-    if fallback and fallback:IsA("BasePart") then
-        return fallback
-    end
-    return nil
+
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") and obj ~= myChar and not isPlayerModel(obj) then
+                local hum = obj:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    table.insert(list, obj)
+                end
+            end
+        end
+    end)
+
+    cachedNPCModels = list
+    return cachedNPCModels
 end
 
-local function isPlayerCharacter(model)
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr.Character == model then
-            return true, plr
-        end
-    end
-    return false, nil
+local function getCharacterRoot(model)
+    if not model or not model.Parent then return nil end
+    local ok, part = pcall(function()
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health <= 0 then return nil end
+        local preferred = model:FindFirstChild(AimbotState.TargetPart)
+        if preferred and preferred:IsA("BasePart") then return preferred end
+        return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
+    end)
+    return ok and part or nil
 end
 
 local function getOriginPosition()
@@ -424,13 +439,8 @@ local function getBestSilentTarget()
 
     local function considerModel(model)
         if not model or model == myChar then return end
-        local isPlr = isPlayerCharacter(model)
-        if isPlr and AimbotState.TargetType == "NPCs" then return end
-        if (not isPlr) and AimbotState.TargetType == "Players" then return end
-
         local part = getCharacterRoot(model)
         if not part then return end
-
         local dist = (part.Position - origin).Magnitude
         if dist <= bestDist then
             bestDist = dist
@@ -447,24 +457,21 @@ local function getBestSilentTarget()
     end
 
     if AimbotState.TargetType == "NPCs" or AimbotState.TargetType == "Both" then
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("Model") and obj ~= myChar and obj:FindFirstChildOfClass("Humanoid") then
-                if not isPlayerCharacter(obj) then
-                    considerModel(obj)
-                end
-            end
+        local npcs = refreshNPCCache()
+        for _, npcModel in ipairs(npcs) do
+            considerModel(npcModel)
         end
     end
 
     return bestPart
 end
 
-local function redirectVectorArgs(args, targetPos, originPos)
+local function redirectRemoteArgs(args, targetPos, originPos)
     for i = 1, #args do
         local v = args[i]
         if typeof(v) == "Vector3" then
             if i == 1 and originPos and (v - originPos).Magnitude < 25 then
-                -- Keep ray start near origin when argument 1 is origin
+                -- Keep start near origin
             else
                 local mag = v.Magnitude
                 if mag > 0.001 then
@@ -481,74 +488,57 @@ end
 local hookInstalled = false
 local function installSilentAimHook()
     if hookInstalled then return end
-    if not hookmetamethod then return end
+    if not hookmetamethod or not newcclosure or not getnamecallmethod then return end
     hookInstalled = true
 
     local oldNamecall
-    local ok = pcall(function()
+    pcall(function()
         oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if IsScriptRunning and shouldApplySilentAim() and not checkcaller() then
-                local method = getnamecallmethod()
-                local targetPart = getBestSilentTarget()
-                if targetPart then
-                    local targetPos = targetPart.Position
-                    local args = { ... }
+            if IsScriptRunning and not inHookGuard and shouldApplySilentAim() then
+                local callerOk = true
+                if checkcaller then
+                    pcall(function() callerOk = not checkcaller() end)
+                end
+                if callerOk then
+                    inHookGuard = true
+                    local method = getnamecallmethod()
+                    local targetPart = getBestSilentTarget()
+                    if targetPart then
+                        local targetPos = targetPart.Position
+                        local args = { ... }
 
-                    if self == Workspace and method == "Raycast" and typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
-                        local origin = args[1]
-                        local len = args[2].Magnitude
-                        local dir = (targetPos - origin)
-                        if dir.Magnitude > 0.001 then
-                            args[2] = dir.Unit * math.max(len, dir.Magnitude + 4)
-                            return oldNamecall(self, unpack(args))
-                        end
-                    elseif self == Workspace and (method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay") and typeof(args[1]) == "Ray" then
-                        local ray = args[1]
-                        local len = ray.Direction.Magnitude
-                        local dir = (targetPos - ray.Origin)
-                        if dir.Magnitude > 0.001 then
-                            args[1] = Ray.new(ray.Origin, dir.Unit * math.max(len, dir.Magnitude + 4))
-                            return oldNamecall(self, unpack(args))
-                        end
-                    elseif method == "FireServer" or method == "InvokeServer" then
-                        if self:IsA("RemoteEvent") or self:IsA("UnreliableRemoteEvent") or self:IsA("RemoteFunction") then
-                            redirectVectorArgs(args, targetPos, getOriginPosition())
-                            return oldNamecall(self, unpack(args))
+                        if self == Workspace and method == "Raycast" and typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
+                            local origin = args[1]
+                            local len = args[2].Magnitude
+                            local dir = targetPos - origin
+                            if dir.Magnitude > 0.001 then
+                                args[2] = dir.Unit * math.max(len, dir.Magnitude + 4)
+                                inHookGuard = false
+                                return oldNamecall(self, unpack(args))
+                            end
+                        elseif self == Workspace and (method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay") and typeof(args[1]) == "Ray" then
+                            local ray = args[1]
+                            local len = ray.Direction.Magnitude
+                            local dir = targetPos - ray.Origin
+                            if dir.Magnitude > 0.001 then
+                                args[1] = Ray.new(ray.Origin, dir.Unit * math.max(len, dir.Magnitude + 4))
+                                inHookGuard = false
+                                return oldNamecall(self, unpack(args))
+                            end
+                        elseif method == "FireServer" or method == "InvokeServer" then
+                            if typeof(self) == "Instance" and (self:IsA("RemoteEvent") or self:IsA("UnreliableRemoteEvent") or self:IsA("RemoteFunction")) then
+                                redirectRemoteArgs(args, targetPos, getOriginPosition())
+                                inHookGuard = false
+                                return oldNamecall(self, unpack(args))
+                            end
                         end
                     end
+                    inHookGuard = false
                 end
             end
             return oldNamecall(self, ...)
         end))
     end)
-
-    local oldIndex
-    pcall(function()
-        oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-            if IsScriptRunning and shouldApplySilentAim() and not checkcaller() then
-                local targetPart = getBestSilentTarget()
-                if targetPart then
-                    local targetPos = targetPart.Position
-                    if tostring(key) == "Hit" then
-                        return CFrame.new(targetPos)
-                    elseif tostring(key) == "Target" then
-                        return targetPart
-                    elseif tostring(key) == "UnitRay" then
-                        local origin = getOriginPosition()
-                        local diff = targetPos - origin
-                        if diff.Magnitude > 0.001 then
-                            return Ray.new(origin, diff.Unit)
-                        end
-                    end
-                end
-            end
-            return oldIndex(self, key)
-        end))
-    end)
-
-    if not ok then
-        warn("[ETHEREAL HUB] hookmetamethod unavailable in this executor.")
-    end
 end
 
 _G.EtherealHub = {
@@ -562,11 +552,6 @@ _G.EtherealHub = {
             Mode = "Silent",
             MaxRange = 500,
             TargetPart = "HumanoidRootPart",
-        },
-        FOV = {
-            Radius = 100,
-            Mode = "Center",
-            Color = Color3.fromRGB(255, 255, 255),
         },
     },
     Require = function(_, path)
@@ -676,7 +661,7 @@ local function playCinematicIntro(onFinish)
     center.BackgroundTransparency = 1
 
     local scale = Instance.new("UIScale", center)
-    scale.Scale = 0.65
+    scale.Scale = 0.7
 
     local logoImg = Instance.new("ImageLabel", center)
     logoImg.Size = UDim2.new(0, 42, 0, 42)
@@ -706,29 +691,14 @@ local function playCinematicIntro(onFinish)
     sub.TextColor3 = Color3.fromRGB(255, 255, 255)
     sub.TextTransparency = 1
 
-    local halo = Instance.new("Frame", bg)
-    halo.AnchorPoint = Vector2.new(0.5, 0.5)
-    halo.Position = UDim2.new(0.5, 0, 0.5, 0)
-    halo.Size = UDim2.new(0, 80, 0, 80)
-    halo.BackgroundTransparency = 1
-    Instance.new("UICorner", halo).CornerRadius = UDim.new(1, 0)
-    local haloStroke = Instance.new("UIStroke", halo)
-    haloStroke.Color = CurrentAccent
-    haloStroke.Thickness = 1.8
-    haloStroke.Transparency = 0.2
-
     task.spawn(function()
-        TweenService:Create(scale, TweenInfo.new(0.65, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.0 }):Play()
-        TweenService:Create(title, TweenInfo.new(0.45), { TextTransparency = 0 }):Play()
-        TweenService:Create(sub, TweenInfo.new(0.45), { TextTransparency = 0 }):Play()
-        TweenService:Create(halo, TweenInfo.new(0.85, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = UDim2.new(0, 480, 0, 480) }):Play()
-        TweenService:Create(haloStroke, TweenInfo.new(0.85), { Transparency = 1 }):Play()
+        TweenService:Create(scale, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.0 }):Play()
+        TweenService:Create(title, TweenInfo.new(0.35), { TextTransparency = 0 }):Play()
+        TweenService:Create(sub, TweenInfo.new(0.35), { TextTransparency = 0 }):Play()
 
         local elapsed = 0
-        local minDuration = 1.2
-        local maxWait = 2.5
-        while elapsed < maxWait do
-            if elapsed >= minDuration and uiReadyToOpen then
+        while elapsed < 1.8 do
+            if elapsed >= 0.9 and uiReadyToOpen then
                 break
             end
             task.wait(0.05)
@@ -747,14 +717,14 @@ task.spawn(function()
     end)
 end)
 
-task.delay(3.0, function()
+task.delay(2.4, function()
     introCompleted = true
     triggerUIOpen()
     forceShowMain()
 end)
 
 -- ============================================================
--- UI FRAMEWORK: LIQUID GLASS COMPACT
+-- UI FRAMEWORK: LIQUID GLASS COMPACT (MOBILE OPTIMISED)
 -- ============================================================
 ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EtherealHub_UI"
@@ -769,21 +739,16 @@ end)
 
 local ToastContainer = Instance.new("Frame", ScreenGui)
 ToastContainer.Name = "ToastContainer"
-ToastContainer.Size = UDim2.new(0, 220, 1, -40)
-ToastContainer.Position = UDim2.new(1, -235, 0, 20)
+ToastContainer.Size = UDim2.new(0, 210, 0, 64)
+ToastContainer.Position = UDim2.new(1, -220, 1, -76)
 ToastContainer.BackgroundTransparency = 1
 ToastContainer.ZIndex = 500
-
-local ToastList = Instance.new("UIListLayout", ToastContainer)
-ToastList.SortOrder = Enum.SortOrder.LayoutOrder
-ToastList.VerticalAlignment = Enum.VerticalAlignment.Bottom
-ToastList.Padding = UDim.new(0, 8)
 
 local activeToast = nil
 local activeToastTimer = nil
 Notify = function(titleText, msgText, duration, force)
     if suspendSave and not force then return end
-    duration = duration or 2.5
+    duration = duration or 2.2
 
     if activeToastTimer then
         pcall(task.cancel, activeToastTimer)
@@ -795,10 +760,10 @@ Notify = function(titleText, msgText, duration, force)
     end
 
     local toast = Instance.new("Frame", ToastContainer)
-    toast.Size = UDim2.new(1, 0, 0, 48)
+    toast.Size = UDim2.new(1, 0, 0, 46)
     toast.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
-    toast.BackgroundTransparency = 0.25
-    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 12)
+    toast.BackgroundTransparency = 0.2
+    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 10)
 
     local stroke = Instance.new("UIStroke", toast)
     stroke.Color = CurrentAccent
@@ -807,31 +772,30 @@ Notify = function(titleText, msgText, duration, force)
     RegisterThemeStroke(stroke)
 
     local tLbl = Instance.new("TextLabel", toast)
-    tLbl.Size = UDim2.new(1, -24, 0, 16)
-    tLbl.Position = UDim2.new(0, 12, 0, 8)
+    tLbl.Size = UDim2.new(1, -20, 0, 15)
+    tLbl.Position = UDim2.new(0, 10, 0, 7)
     tLbl.BackgroundTransparency = 1
     tLbl.Text = titleText
     tLbl.Font = Enum.Font.GothamBold
-    tLbl.TextSize = 11
+    tLbl.TextSize = 10.5
     tLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     tLbl.TextXAlignment = Enum.TextXAlignment.Left
 
     local mLbl = Instance.new("TextLabel", toast)
-    mLbl.Size = UDim2.new(1, -24, 0, 14)
-    mLbl.Position = UDim2.new(0, 12, 0, 24)
+    mLbl.Size = UDim2.new(1, -20, 0, 14)
+    mLbl.Position = UDim2.new(0, 10, 0, 23)
     mLbl.BackgroundTransparency = 1
     mLbl.Text = msgText
     mLbl.Font = Enum.Font.Gotham
-    mLbl.TextSize = 9.5
-    mLbl.TextColor3 = Color3.fromRGB(180, 175, 195)
+    mLbl.TextSize = 9
+    mLbl.TextColor3 = Color3.fromRGB(185, 180, 200)
     mLbl.TextXAlignment = Enum.TextXAlignment.Left
+    mLbl.TextTruncate = Enum.TextTruncate.AtEnd
 
     activeToast = toast
     activeToastTimer = task.delay(duration, function()
         if toast and toast.Parent then
-            TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Quart), { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0) }):Play()
-            task.wait(0.25)
-            if toast and toast.Parent then toast:Destroy() end
+            pcall(function() toast:Destroy() end)
             if activeToast == toast then activeToast = nil end
         end
     end)
@@ -839,10 +803,10 @@ end
 
 local FloatingOpen = Instance.new("ImageButton", ScreenGui)
 FloatingOpen.Name = "FloatingOpen"
-FloatingOpen.Size = UDim2.new(0, 44, 0, 44)
-FloatingOpen.Position = UDim2.new(0, 15, 0.20, 0)
+FloatingOpen.Size = UDim2.new(0, 46, 0, 46)
+FloatingOpen.Position = UDim2.new(0, 14, 0.22, 0)
 FloatingOpen.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
-FloatingOpen.BackgroundTransparency = 0.2
+FloatingOpen.BackgroundTransparency = 0.15
 FloatingOpen.BorderSizePixel = 0
 FloatingOpen.Image = GetLogoAsset()
 FloatingOpen.ScaleType = Enum.ScaleType.Crop
@@ -851,7 +815,7 @@ FloatingOpen.Active = true
 FloatingOpen.Selectable = true
 FloatingOpen.ZIndex = 100
 FloatingOpen.Visible = false
-Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", FloatingOpen).CornerRadius = UDim.new(0, 10)
 
 Main = Instance.new("Frame", ScreenGui)
 Main.Name = "EtherealHub_MainWindow"
@@ -859,11 +823,11 @@ Main.Visible = false
 Main.Size = UDim2.new(0, 440, 0, 300)
 Main.Position = UDim2.new(0.5, -220, 0.5, -150)
 Main.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
-Main.BackgroundTransparency = 0.2
+Main.BackgroundTransparency = 0.16
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Active = true
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 22)
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 20)
 
 local MainScale = Instance.new("UIScale", Main)
 MainScale.Scale = 1
@@ -871,9 +835,9 @@ local GlassFrames = {}
 
 local function UpdateMobileScale()
     local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
-    local widthScale = (viewport.X - 24) / 440
-    local heightScale = (viewport.Y - 24) / 300
-    MainScale.Scale = math.clamp(math.min(widthScale, heightScale), 0.65, 1)
+    local widthScale = (viewport.X - 20) / 440
+    local heightScale = (viewport.Y - 20) / 300
+    MainScale.Scale = math.clamp(math.min(widthScale, heightScale), 0.62, 0.95)
 end
 UpdateMobileScale()
 if camera then
@@ -897,7 +861,7 @@ WallpaperImage.Image = ""
 WallpaperImage.ScaleType = Enum.ScaleType.Crop
 WallpaperImage.Active = false
 WallpaperImage.ZIndex = 0
-Instance.new("UICorner", WallpaperImage).CornerRadius = UDim.new(0, 22)
+Instance.new("UICorner", WallpaperImage).CornerRadius = UDim.new(0, 20)
 
 local WallpaperDimOverlay = Instance.new("Frame", Main)
 WallpaperDimOverlay.Name = "WallpaperDimOverlay"
@@ -907,7 +871,7 @@ WallpaperDimOverlay.BackgroundTransparency = 0.35
 WallpaperDimOverlay.BorderSizePixel = 0
 WallpaperDimOverlay.Active = false
 WallpaperDimOverlay.ZIndex = 1
-Instance.new("UICorner", WallpaperDimOverlay).CornerRadius = UDim.new(0, 22)
+Instance.new("UICorner", WallpaperDimOverlay).CornerRadius = UDim.new(0, 20)
 
 local rainContainer = Instance.new("Frame", Main)
 rainContainer.Name = "RainAnimationLayer"
@@ -916,11 +880,12 @@ rainContainer.BackgroundTransparency = 1
 rainContainer.ClipsDescendants = true
 rainContainer.Active = false
 rainContainer.ZIndex = 2
-Instance.new("UICorner", rainContainer).CornerRadius = UDim.new(0, 22)
+Instance.new("UICorner", rainContainer).CornerRadius = UDim.new(0, 20)
 
-local RainEnabled = true
-local MaxRainDrops = 14
-local RainPoolCapacity = 30
+-- Off by default for smooth mobile FPS; toggleable in Visuals
+local RainEnabled = false
+local MaxRainDrops = 10
+local RainPoolCapacity = 16
 local rainPool = {}
 local dropTweens = {}
 local rainActive = false
@@ -928,7 +893,7 @@ local rainActive = false
 for i = 1, RainPoolCapacity do
     local drop = Instance.new("Frame", rainContainer)
     drop.Name = "RainDrop_" .. i
-    drop.Size = UDim2.new(0, 2, 0, 20)
+    drop.Size = UDim2.new(0, 2, 0, 18)
     drop.Position = UDim2.new(0, 0, -0.2, 0)
     drop.BackgroundColor3 = CurrentAccent
     drop.BackgroundTransparency = 1
@@ -945,20 +910,18 @@ local function animateDrop(dropIndex)
         if drop then drop.Visible = false end
         return
     end
-
     local drop = rainPool[dropIndex]
     if not drop then return end
 
     local startX = math.random(1, 99) / 100
     local targetX = startX - (math.random(3, 8) / 100)
-    local dropLen = math.random(14, 26)
-    local startTrans = math.random(2, 5) / 10
-    local duration = math.random(4, 9) / 10
+    local dropLen = math.random(12, 22)
+    local duration = math.random(5, 9) / 10
 
     drop.Size = UDim2.new(0, 2, 0, dropLen)
     drop.Position = UDim2.new(startX, 0, -0.15, 0)
     drop.BackgroundColor3 = CurrentAccent
-    drop.BackgroundTransparency = startTrans
+    drop.BackgroundTransparency = 0.35
     drop.Visible = true
 
     if dropTweens[dropIndex] then
@@ -974,7 +937,7 @@ local function animateDrop(dropIndex)
     tw.Completed:Connect(function(playbackState)
         if playbackState == Enum.PlaybackState.Completed or playbackState == nil then
             if IsScriptRunning and Main.Visible and RainEnabled and dropIndex <= MaxRainDrops then
-                task.delay(math.random(1, 5) / 50, function()
+                task.delay(0.05, function()
                     if IsScriptRunning and Main.Visible and RainEnabled and dropIndex <= MaxRainDrops then
                         animateDrop(dropIndex)
                     else
@@ -996,8 +959,7 @@ local function StartRainAnimation()
     rainActive = true
     local count = math.clamp(MaxRainDrops, 1, RainPoolCapacity)
     for i = 1, count do
-        local stagger = (i - 1) * 0.06
-        task.delay(stagger, function()
+        task.delay((i - 1) * 0.08, function()
             if rainActive and Main.Visible and RainEnabled and i <= MaxRainDrops then
                 animateDrop(i)
             end
@@ -1047,11 +1009,11 @@ RegisterThemeStroke(lStroke)
 
 local Title = Instance.new("TextLabel", Header)
 Title.Position = UDim2.new(0, 46, 0, 6)
-Title.Size = UDim2.new(0, 200, 0, 16)
+Title.Size = UDim2.new(0, 220, 0, 16)
 Title.BackgroundTransparency = 1
 Title.Text = APP_TITLE .. "  •  " .. APP_VERSION
 Title.Font = Enum.Font.GothamBold
-Title.TextSize = 13
+Title.TextSize = 12.5
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.ZIndex = 16
@@ -1069,10 +1031,10 @@ SubTitle.ZIndex = 16
 
 local function createHeaderBtn(symbol, offsetRight, color, callback)
     local btn = Instance.new("TextButton", Header)
-    btn.Size = UDim2.new(0, 24, 0, 24)
-    btn.Position = UDim2.new(1, offsetRight, 0.5, -12)
+    btn.Size = UDim2.new(0, 26, 0, 26)
+    btn.Position = UDim2.new(1, offsetRight, 0.5, -13)
     btn.BackgroundColor3 = Color3.fromRGB(15, 12, 22)
-    btn.BackgroundTransparency = 0.5
+    btn.BackgroundTransparency = 0.45
     btn.Text = symbol
     btn.Font = Enum.Font.GothamBold
     btn.TextSize = 12
@@ -1091,15 +1053,12 @@ end
 local function minimizeUI()
     Main.Visible = false
     FloatingOpen.Visible = true
-    Notify(APP_TITLE, "Minimized. Tap floating button to reopen.")
+    Notify(APP_TITLE, "Minimized. Tap logo to reopen.")
 end
 
 maximizeUI = function()
     FloatingOpen.Visible = false
     forceShowMain()
-    TweenService:Create(Main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-        Size = UDim2.new(0, 440, 0, 300), Position = UDim2.new(0.5, -220, 0.5, -150)
-    }):Play()
 end
 
 local function fullCloseUI()
@@ -1118,8 +1077,8 @@ local function fullCloseUI()
     end)
 end
 
-createHeaderBtn("-", -60, Color3.fromRGB(255, 255, 255), minimizeUI)
-createHeaderBtn("X", -30, Color3.fromRGB(255, 75, 75), fullCloseUI)
+createHeaderBtn("-", -62, Color3.fromRGB(255, 255, 255), minimizeUI)
+createHeaderBtn("X", -32, Color3.fromRGB(255, 75, 75), fullCloseUI)
 ConnectButton(FloatingOpen, maximizeUI)
 
 local dragging, dragStart, startPos
@@ -1264,17 +1223,13 @@ local function SelectTabById(targetId)
         local dbtn = DockButtons[id]
         if dbtn then
             dbtn.isSelected = isTarget
-            TweenService:Create(dbtn.btn, TweenInfo.new(0.18), {
-                BackgroundColor3 = isTarget and CurrentAccent or Color3.fromRGB(20, 16, 32),
-                BackgroundTransparency = isTarget and 0.72 or 0.55,
-            }):Play()
-            TweenService:Create(dbtn.stroke, TweenInfo.new(0.18), {
-                Color = isTarget and CurrentAccent or Color3.fromRGB(48, 42, 68),
-                Thickness = isTarget and 1.2 or 0.8,
-            }):Play()
-            TweenService:Create(dbtn.pill, TweenInfo.new(0.18), { BackgroundTransparency = isTarget and 0 or 1 }):Play()
-            TweenService:Create(dbtn.icon, TweenInfo.new(0.18), { ImageColor3 = isTarget and CurrentAccent or Color3.fromRGB(200, 195, 225) }):Play()
-            TweenService:Create(dbtn.label, TweenInfo.new(0.18), { TextColor3 = isTarget and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(240, 235, 255) }):Play()
+            dbtn.btn.BackgroundColor3 = isTarget and CurrentAccent or Color3.fromRGB(20, 16, 32)
+            dbtn.btn.BackgroundTransparency = isTarget and 0.72 or 0.55
+            dbtn.stroke.Color = isTarget and CurrentAccent or Color3.fromRGB(48, 42, 68)
+            dbtn.stroke.Thickness = isTarget and 1.2 or 0.8
+            dbtn.pill.BackgroundTransparency = isTarget and 0 or 1
+            dbtn.icon.ImageColor3 = isTarget and CurrentAccent or Color3.fromRGB(200, 195, 225)
+            dbtn.label.TextColor3 = isTarget and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(240, 235, 255)
         end
     end
 end
@@ -1364,7 +1319,7 @@ local autoSaveThread = nil
 TriggerAutoSave = function()
     if suspendSave then return end
     if autoSaveThread then pcall(task.cancel, autoSaveThread) end
-    autoSaveThread = task.delay(0.25, function()
+    autoSaveThread = task.delay(0.3, function()
         if not suspendSave then SaveConfigProfile(true) end
     end)
 end
@@ -1432,7 +1387,7 @@ local function BuildTabEntity(tabId, tabName, iconId, orderIndex)
     local dockBtn = Instance.new("TextButton", BottomDock)
     dockBtn.Name = "DockBtn_" .. tabId
     dockBtn.LayoutOrder = orderIndex
-    dockBtn.Size = UDim2.new(1, 0, 0, 28)
+    dockBtn.Size = UDim2.new(1, 0, 0, 30)
     dockBtn.BackgroundColor3 = Color3.fromRGB(20, 16, 32)
     dockBtn.BackgroundTransparency = 0.55
     dockBtn.AutoButtonColor = false
@@ -1569,7 +1524,7 @@ local function AddButton(parentCard, btnText, callback)
     local btn = Instance.new("TextButton", parentCard)
     btn.Name = "Btn_" .. (btnText and btnText:sub(1, 16):gsub("[^%w_]+", "_") or "Button")
     btn.LayoutOrder = eCount
-    btn.Size = UDim2.new(1, 0, 0, 28)
+    btn.Size = UDim2.new(1, 0, 0, 30)
     btn.BackgroundColor3 = Color3.fromRGB(22, 18, 32)
     btn.BackgroundTransparency = 0.45
     btn.Text = btnText
@@ -1589,10 +1544,6 @@ local function AddButton(parentCard, btnText, callback)
     RegisterThemeStroke(bStroke)
 
     ConnectButton(btn, function()
-        TweenService:Create(btn, TweenInfo.new(0.1), { BackgroundTransparency = 0.15 }):Play()
-        task.delay(0.12, function()
-            TweenService:Create(btn, TweenInfo.new(0.18), { BackgroundTransparency = 0.45 }):Play()
-        end)
         if callback then pcall(callback) end
     end)
     UpdateCardGeometry(parentCard)
@@ -1607,7 +1558,7 @@ local function AddToggle(parentCard, titleText, descText, defaultState, callback
     local row = Instance.new("TextButton", parentCard)
     row.Name = "Toggle_" .. (titleText and titleText:sub(1, 16):gsub("[^%w_]+", "_") or "Toggle")
     row.LayoutOrder = eCount
-    row.Size = UDim2.new(1, 0, 0, descText and 36 or 28)
+    row.Size = UDim2.new(1, 0, 0, descText and 38 or 30)
     row.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
     row.BackgroundTransparency = 0.6
     row.Text = ""
@@ -1622,34 +1573,36 @@ local function AddToggle(parentCard, titleText, descText, defaultState, callback
     pad.PaddingRight = UDim.new(0, 8)
 
     local tLbl = Instance.new("TextLabel", row)
-    tLbl.Size = UDim2.new(1, -44, 0, 14)
-    tLbl.Position = UDim2.new(0, 0, 0, descText and 4 or 7)
+    tLbl.Size = UDim2.new(1, -46, 0, 14)
+    tLbl.Position = UDim2.new(0, 0, 0, descText and 4 or 8)
     tLbl.BackgroundTransparency = 1
     tLbl.Text = titleText
     tLbl.Font = Enum.Font.GothamBold
     tLbl.TextSize = 9.5
     tLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     tLbl.TextXAlignment = Enum.TextXAlignment.Left
+    tLbl.TextTruncate = Enum.TextTruncate.AtEnd
     tLbl.Active = false
     tLbl.ZIndex = 13
 
     if descText then
         local dLbl = Instance.new("TextLabel", row)
-        dLbl.Size = UDim2.new(1, -44, 0, 12)
-        dLbl.Position = UDim2.new(0, 0, 0, 19)
+        dLbl.Size = UDim2.new(1, -46, 0, 12)
+        dLbl.Position = UDim2.new(0, 0, 0, 20)
         dLbl.BackgroundTransparency = 1
         dLbl.Text = descText
         dLbl.Font = Enum.Font.Gotham
         dLbl.TextSize = 8
         dLbl.TextColor3 = Color3.fromRGB(150, 145, 170)
         dLbl.TextXAlignment = Enum.TextXAlignment.Left
+        dLbl.TextTruncate = Enum.TextTruncate.AtEnd
         dLbl.Active = false
         dLbl.ZIndex = 13
     end
 
     local switch = Instance.new("Frame", row)
-    switch.Size = UDim2.new(0, 34, 0, 18)
-    switch.Position = UDim2.new(1, -34, 0.5, -9)
+    switch.Size = UDim2.new(0, 36, 0, 20)
+    switch.Position = UDim2.new(1, -36, 0.5, -10)
     switch.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(32, 28, 44)
     Instance.new("UICorner", switch).CornerRadius = UDim.new(1, 0)
     switch.Active = false
@@ -1657,8 +1610,8 @@ local function AddToggle(parentCard, titleText, descText, defaultState, callback
     SetActiveToggle(switch, state)
 
     local knob = Instance.new("Frame", switch)
-    knob.Size = UDim2.new(0, 12, 0, 12)
-    knob.Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
+    knob.Size = UDim2.new(0, 14, 0, 14)
+    knob.Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
     knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
     knob.Active = false
@@ -1667,12 +1620,8 @@ local function AddToggle(parentCard, titleText, descText, defaultState, callback
     local function setState(nextState, runCallback)
         state = nextState == true
         SetActiveToggle(switch, state)
-        TweenService:Create(switch, TweenInfo.new(0.2, Enum.EasingStyle.Quart), {
-            BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(32, 28, 44)
-        }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Position = state and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
-        }):Play()
+        switch.BackgroundColor3 = state and CurrentAccent or Color3.fromRGB(32, 28, 44)
+        knob.Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
         if runCallback and callback then pcall(callback, state) end
         if not suspendSave and TriggerAutoSave then TriggerAutoSave() end
     end
@@ -1700,7 +1649,7 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     local container = Instance.new("Frame", parentCard)
     container.Name = "NumInput_" .. (titleText and titleText:sub(1, 16):gsub("[^%w_]+", "_") or "Number")
     container.LayoutOrder = eCount
-    container.Size = UDim2.new(1, 0, 0, 28)
+    container.Size = UDim2.new(1, 0, 0, 30)
     container.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
     container.BackgroundTransparency = 0.6
     container.Active = false
@@ -1712,7 +1661,7 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     pad.PaddingRight = UDim.new(0, 8)
 
     local tLbl = Instance.new("TextLabel", container)
-    tLbl.Size = UDim2.new(0.62, 0, 1, 0)
+    tLbl.Size = UDim2.new(0.60, 0, 1, 0)
     tLbl.Position = UDim2.new(0, 0, 0, 0)
     tLbl.BackgroundTransparency = 1
     tLbl.Text = titleText
@@ -1725,14 +1674,14 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     tLbl.ZIndex = 13
 
     local numBox = Instance.new("TextBox", container)
-    numBox.Size = UDim2.new(0.36, 0, 0, 20)
-    numBox.Position = UDim2.new(0.64, 0, 0.5, -10)
+    numBox.Size = UDim2.new(0.38, 0, 0, 22)
+    numBox.Position = UDim2.new(0.62, 0, 0.5, -11)
     numBox.BackgroundColor3 = Color3.fromRGB(26, 22, 38)
-    numBox.BackgroundTransparency = 0.25
+    numBox.BackgroundTransparency = 0.2
     numBox.Font = Enum.Font.GothamBold
     numBox.TextSize = 9.5
     numBox.TextColor3 = CurrentAccent
-    numBox.PlaceholderText = string.format("%s-%s", tostring(minVal), tostring(maxVal))
+    numBox.PlaceholderText = tostring(minVal) .. "-" .. tostring(maxVal)
     numBox.PlaceholderColor3 = Color3.fromRGB(130, 125, 150)
     numBox.Text = tostring(currentVal)
     numBox.ClearTextOnFocus = false
@@ -1741,12 +1690,6 @@ local function AddSlider(parentCard, titleText, minVal, maxVal, defaultVal, step
     numBox.ZIndex = 14
     Instance.new("UICorner", numBox).CornerRadius = UDim.new(0, 6)
     RegisterThemeText(numBox)
-
-    local boxStroke = Instance.new("UIStroke", numBox)
-    boxStroke.Color = CurrentAccent
-    boxStroke.Thickness = 0.9
-    boxStroke.Transparency = 0.55
-    RegisterThemeStroke(boxStroke)
 
     local function formatVal(v)
         if stepVal >= 1 and math.floor(stepVal) == stepVal then
@@ -1787,8 +1730,8 @@ end
 local function AddChoice(parentCard, label, values, defaultIndex, callback)
     local index = math.clamp(defaultIndex or 1, 1, #values)
     local expanded = false
-    local itemHeight = 22
-    local maxListHeight = math.min(#values * itemHeight + 4, 112)
+    local itemHeight = 24
+    local maxListHeight = math.min(#values * itemHeight + 4, 120)
 
     local eCount = (CardElementCounters[parentCard] or 0) + 1
     CardElementCounters[parentCard] = eCount
@@ -1796,13 +1739,13 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
     local wrapper = Instance.new("Frame", parentCard)
     wrapper.Name = "Dropdown_" .. (label and label:sub(1, 16):gsub("[^%w_]+", "_") or "Choice")
     wrapper.LayoutOrder = eCount
-    wrapper.Size = UDim2.new(1, 0, 0, 28)
+    wrapper.Size = UDim2.new(1, 0, 0, 30)
     wrapper.BackgroundTransparency = 1
     wrapper.ClipsDescendants = false
     wrapper.ZIndex = 14
 
     local headerBtn = Instance.new("TextButton", wrapper)
-    headerBtn.Size = UDim2.new(1, 0, 0, 28)
+    headerBtn.Size = UDim2.new(1, 0, 0, 30)
     headerBtn.Position = UDim2.new(0, 0, 0, 0)
     headerBtn.BackgroundColor3 = Color3.fromRGB(20, 16, 28)
     headerBtn.BackgroundTransparency = 0.5
@@ -1845,9 +1788,9 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
     local menuFrame = Instance.new("ScrollingFrame", wrapper)
     menuFrame.Name = "DropdownMenu"
     menuFrame.Size = UDim2.new(1, 0, 0, maxListHeight)
-    menuFrame.Position = UDim2.new(0, 0, 0, 30)
+    menuFrame.Position = UDim2.new(0, 0, 0, 32)
     menuFrame.BackgroundColor3 = Color3.fromRGB(16, 13, 24)
-    menuFrame.BackgroundTransparency = 0.08
+    menuFrame.BackgroundTransparency = 0.05
     menuFrame.BorderSizePixel = 0
     menuFrame.ScrollBarThickness = 3
     menuFrame.ScrollBarImageColor3 = CurrentAccent
@@ -1855,12 +1798,6 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
     menuFrame.Visible = false
     menuFrame.ZIndex = 45
     Instance.new("UICorner", menuFrame).CornerRadius = UDim.new(0, 8)
-
-    local mStroke = Instance.new("UIStroke", menuFrame)
-    mStroke.Color = CurrentAccent
-    mStroke.Thickness = 1
-    mStroke.Transparency = 0.45
-    RegisterThemeStroke(mStroke)
 
     local mPad = Instance.new("UIPadding", menuFrame)
     mPad.PaddingTop = UDim.new(0, 2)
@@ -1875,7 +1812,7 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
     local function setExpanded(nextOpen)
         expanded = nextOpen == true
         menuFrame.Visible = expanded
-        wrapper.Size = UDim2.new(1, 0, 0, expanded and (32 + maxListHeight) or 28)
+        wrapper.Size = UDim2.new(1, 0, 0, expanded and (34 + maxListHeight) or 30)
         UpdateCardGeometry(parentCard)
     end
 
@@ -1903,7 +1840,7 @@ local function AddChoice(parentCard, label, values, defaultIndex, callback)
         optBtn.LayoutOrder = i
         optBtn.Size = UDim2.new(1, 0, 0, itemHeight - 2)
         optBtn.BackgroundColor3 = (i == index) and Color3.fromRGB(36, 28, 52) or Color3.fromRGB(22, 18, 34)
-        optBtn.BackgroundTransparency = 0.25
+        optBtn.BackgroundTransparency = 0.2
         optBtn.Font = Enum.Font.GothamBold
         optBtn.TextSize = 8.5
         optBtn.TextColor3 = (i == index) and CurrentAccent or Color3.fromRGB(235, 230, 255)
@@ -1942,7 +1879,7 @@ local function AddInput(parentCard, titleText, placeholderText, defaultVal, call
     local container = Instance.new("Frame", parentCard)
     container.Name = "Input_" .. (titleText and titleText:sub(1, 16):gsub("[^%w_]+", "_") or "Input")
     container.LayoutOrder = eCount
-    container.Size = UDim2.new(1, 0, 0, 48)
+    container.Size = UDim2.new(1, 0, 0, 50)
     container.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
     container.BackgroundTransparency = 0.6
     container.Active = false
@@ -1966,10 +1903,10 @@ local function AddInput(parentCard, titleText, placeholderText, defaultVal, call
     lbl.ZIndex = 13
 
     local tb = Instance.new("TextBox", container)
-    tb.Size = UDim2.new(1, 0, 0, 20)
+    tb.Size = UDim2.new(1, 0, 0, 22)
     tb.Position = UDim2.new(0, 0, 0, 22)
     tb.BackgroundColor3 = Color3.fromRGB(24, 20, 34)
-    tb.BackgroundTransparency = 0.3
+    tb.BackgroundTransparency = 0.25
     tb.Font = Enum.Font.Gotham
     tb.TextSize = 9
     tb.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -2087,12 +2024,12 @@ end
 
 local VisualsPage = Pages["Visuals"]
 do
-    local visCard = CreateCard(VisualsPage, "Visual Controls")
+    local visCard = CreateCard(VisualsPage, "Visual Controls (Mobile)")
     AddToggle(visCard, "Neon Rain Layer", "Toggle animated rain streaks", RainEnabled, function(state)
         RainEnabled = state
         if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
     end)
-    AddSlider(visCard, "Raindrop Density", 4, 30, MaxRainDrops, 2, function(val)
+    AddSlider(visCard, "Raindrop Density", 4, 16, MaxRainDrops, 2, function(val)
         MaxRainDrops = val
         if RainEnabled and Main.Visible then StopRainAnimation(); StartRainAnimation() end
     end)
@@ -2111,7 +2048,7 @@ local ThemesPage = Pages["Themes"]
 do
     local themeCard = CreateCard(ThemesPage, "Theme & Wallpaper")
     local tGrid = Instance.new("Frame", themeCard)
-    tGrid.Size = UDim2.new(1, 0, 0, 60)
+    tGrid.Size = UDim2.new(1, 0, 0, 62)
     tGrid.BackgroundTransparency = 1
     tGrid.ZIndex = 11
     local tgLayout = Instance.new("UIGridLayout", tGrid)
@@ -2130,19 +2067,9 @@ do
         tBtn.Selectable = true
         tBtn.ZIndex = 12
         Instance.new("UICorner", tBtn).CornerRadius = UDim.new(0, 6)
-        local btnStr = Instance.new("UIStroke", tBtn)
-        btnStr.Color = (name == CurrentThemeName) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 35, 55)
-        btnStr.Thickness = (name == CurrentThemeName) and 1.5 or 0.8
         ThemeButtons[name] = tBtn
         ConnectButton(tBtn, function()
             ApplyTheme(name)
-            for bName, b in pairs(ThemeButtons) do
-                local s = b:FindFirstChildOfClass("UIStroke")
-                if s then
-                    s.Color = (bName == name) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 35, 55)
-                    s.Thickness = (bName == name) and 1.5 or 0.8
-                end
-            end
             Notify("Theme", "Theme updated to " .. name)
         end)
     end
