@@ -1,5 +1,5 @@
 --[[
-    ETHEREAL HUB | Modular UI Foundation (Mobile Optimised)
+    ETHEREAL HUB | Modular UI Foundation (Smooth Mobile + Safe Silent Aim)
     Liquid Glass Theme with Dynamic Themes, Static Wallpapers, and Modular Engine
     Author: Firekiller
 ]]
@@ -13,7 +13,7 @@ local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 
 local APP_TITLE = "ETHEREAL HUB"
-local APP_VERSION = "v1.2 Mobile"
+local APP_VERSION = "v1.3 Mobile"
 local APP_AUTHOR = "Firekiller"
 local DEFAULT_WALLPAPER_ID = "rbxassetid://103674761222554"
 local DEFAULT_LOGO_ID = "rbxassetid://133155251609559"
@@ -33,7 +33,7 @@ local function ConnectButton(button, callback)
     local lastActivation = 0
     local function activate()
         local now = os.clock()
-        if now - lastActivation < 0.25 then return end
+        if now - lastActivation < 0.22 then return end
         lastActivation = now
         if callback then
             task.spawn(function()
@@ -48,31 +48,6 @@ local function ConnectButton(button, callback)
     pcall(function() button.Activated:Connect(activate) end)
     pcall(function() button.MouseButton1Click:Connect(activate) end)
     pcall(function() button.TouchTap:Connect(activate) end)
-
-    local touchStartPos = nil
-    local touchStartTime = 0
-
-    pcall(function()
-        button.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-                touchStartPos = input.Position
-                touchStartTime = os.clock()
-            end
-        end)
-    end)
-
-    pcall(function()
-        button.InputEnded:Connect(function(input)
-            if (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) and touchStartPos then
-                local dt = os.clock() - touchStartTime
-                local dist = (input.Position - touchStartPos).Magnitude
-                touchStartPos = nil
-                if dt < 0.4 and dist < 18 then
-                    activate()
-                end
-            end
-        end)
-    end)
 end
 
 local lp = Players.LocalPlayer
@@ -202,7 +177,7 @@ local lastRainbowUpdate = 0
 trackConn(RunService.Heartbeat:Connect(function()
     if not IsScriptRunning or not IsRainbowTheme then return end
     local now = os.clock()
-    if now - lastRainbowUpdate < 0.05 then return end
+    if now - lastRainbowUpdate < 0.08 then return end
     lastRainbowUpdate = now
     local hue = (now * RainbowSpeed) % 1
     CurrentAccent = Color3.fromHSV(hue, 0.85, 1)
@@ -330,7 +305,7 @@ local function RequireModule(relPath)
 end
 
 -- ============================================================
--- MOBILE-SAFE SILENT AIM ENGINE (NO CAMLOCK + SPECIFIC MOVE 100%)
+-- NON-FREEZING SILENT AIM ENGINE (NO CAMLOCK + SPECIFIC MOVE 100%)
 -- ============================================================
 local AimbotState = {
     Enabled = false,
@@ -341,53 +316,66 @@ local AimbotState = {
     SpecificMoveName = "",
 }
 
-local cachedNPCModels = {}
-local lastNPCCacheTime = 0
-local inHookGuard = false
+local trackedNPCs = {}
+local npcTrackerStarted = false
 
-local function refreshNPCCache()
-    local now = os.clock()
-    if now - lastNPCCacheTime < 0.65 then
-        return cachedNPCModels
-    end
-    lastNPCCacheTime = now
-    local list = {}
-    local myChar = lp and lp.Character
-
-    local function isPlayerModel(m)
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr.Character == m then
-                return true
-            end
+local function isPlayerCharacter(model)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character == model then
+            return true
         end
-        return false
     end
+    return false
+end
 
-    pcall(function()
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("Model") and obj ~= myChar and not isPlayerModel(obj) then
-                local hum = obj:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0 then
-                    table.insert(list, obj)
-                end
+local function tryTrackNPCModel(obj)
+    if not obj or not obj:IsA("Model") or obj == (lp and lp.Character) then return end
+    if isPlayerCharacter(obj) then return end
+    local hum = obj:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health > 0 then
+        trackedNPCs[obj] = hum
+    end
+end
+
+local function startNPCTracker()
+    if npcTrackerStarted then return end
+    npcTrackerStarted = true
+
+    task.spawn(function()
+        for _, child in ipairs(Workspace:GetChildren()) do
+            if child:IsA("Model") then
+                tryTrackNPCModel(child)
             end
         end
     end)
 
-    cachedNPCModels = list
-    return cachedNPCModels
+    trackConn(Workspace.ChildAdded:Connect(function(child)
+        if not IsScriptRunning then return end
+        if child:IsA("Model") then
+            task.delay(0.15, function()
+                if IsScriptRunning and child.Parent then
+                    tryTrackNPCModel(child)
+                end
+            end)
+        end
+    end))
+
+    trackConn(Workspace.ChildRemoved:Connect(function(child)
+        trackedNPCs[child] = nil
+    end))
 end
 
 local function getCharacterRoot(model)
     if not model or not model.Parent then return nil end
-    local ok, part = pcall(function()
-        local hum = model:FindFirstChildOfClass("Humanoid")
-        if hum and hum.Health <= 0 then return nil end
-        local preferred = model:FindFirstChild(AimbotState.TargetPart)
-        if preferred and preferred:IsA("BasePart") then return preferred end
-        return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
-    end)
-    return ok and part or nil
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then
+        return nil
+    end
+    local preferred = model:FindFirstChild(AimbotState.TargetPart)
+    if preferred and preferred:IsA("BasePart") then
+        return preferred
+    end
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
 end
 
 local function getOriginPosition()
@@ -457,9 +445,12 @@ local function getBestSilentTarget()
     end
 
     if AimbotState.TargetType == "NPCs" or AimbotState.TargetType == "Both" then
-        local npcs = refreshNPCCache()
-        for _, npcModel in ipairs(npcs) do
-            considerModel(npcModel)
+        for npcModel, hum in pairs(trackedNPCs) do
+            if not npcModel or not npcModel.Parent or not hum or hum.Health <= 0 then
+                trackedNPCs[npcModel] = nil
+            else
+                considerModel(npcModel)
+            end
         end
     end
 
@@ -471,7 +462,7 @@ local function redirectRemoteArgs(args, targetPos, originPos)
         local v = args[i]
         if typeof(v) == "Vector3" then
             if i == 1 and originPos and (v - originPos).Magnitude < 25 then
-                -- Keep start near origin
+                -- Keep ray start near origin
             else
                 local mag = v.Magnitude
                 if mag > 0.001 then
@@ -488,54 +479,69 @@ end
 local hookInstalled = false
 local function installSilentAimHook()
     if hookInstalled then return end
+    startNPCTracker()
     if not hookmetamethod or not newcclosure or not getnamecallmethod then return end
     hookInstalled = true
 
     local oldNamecall
     pcall(function()
         oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if IsScriptRunning and not inHookGuard and shouldApplySilentAim() then
-                local callerOk = true
-                if checkcaller then
-                    pcall(function() callerOk = not checkcaller() end)
-                end
-                if callerOk then
-                    inHookGuard = true
-                    local method = getnamecallmethod()
-                    local targetPart = getBestSilentTarget()
-                    if targetPart then
-                        local targetPos = targetPart.Position
-                        local args = { ... }
-
-                        if self == Workspace and method == "Raycast" and typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
-                            local origin = args[1]
-                            local len = args[2].Magnitude
-                            local dir = targetPos - origin
-                            if dir.Magnitude > 0.001 then
-                                args[2] = dir.Unit * math.max(len, dir.Magnitude + 4)
-                                inHookGuard = false
-                                return oldNamecall(self, unpack(args))
-                            end
-                        elseif self == Workspace and (method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay") and typeof(args[1]) == "Ray" then
-                            local ray = args[1]
-                            local len = ray.Direction.Magnitude
-                            local dir = targetPos - ray.Origin
-                            if dir.Magnitude > 0.001 then
-                                args[1] = Ray.new(ray.Origin, dir.Unit * math.max(len, dir.Magnitude + 4))
-                                inHookGuard = false
-                                return oldNamecall(self, unpack(args))
-                            end
-                        elseif method == "FireServer" or method == "InvokeServer" then
-                            if typeof(self) == "Instance" and (self:IsA("RemoteEvent") or self:IsA("UnreliableRemoteEvent") or self:IsA("RemoteFunction")) then
-                                redirectRemoteArgs(args, targetPos, getOriginPosition())
-                                inHookGuard = false
-                                return oldNamecall(self, unpack(args))
-                            end
-                        end
-                    end
-                    inHookGuard = false
-                end
+            -- Fast exit: only touch combat remotes or Workspace raycasts when enabled
+            if not IsScriptRunning or not AimbotState.Enabled then
+                return oldNamecall(self, ...)
             end
+
+            local method = getnamecallmethod()
+            local isCombatRemote = (method == "FireServer" or method == "InvokeServer")
+                and typeof(self) == "Instance"
+                and (self:IsA("RemoteEvent") or self:IsA("UnreliableRemoteEvent") or self:IsA("RemoteFunction"))
+
+            local isWorkspaceRay = (self == Workspace)
+                and (method == "Raycast" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay")
+
+            if not isCombatRemote and not isWorkspaceRay then
+                return oldNamecall(self, ...)
+            end
+
+            if checkcaller and pcall(checkcaller) and checkcaller() then
+                return oldNamecall(self, ...)
+            end
+
+            if not shouldApplySilentAim() then
+                return oldNamecall(self, ...)
+            end
+
+            local targetPart = getBestSilentTarget()
+            if not targetPart then
+                return oldNamecall(self, ...)
+            end
+
+            local targetPos = targetPart.Position
+            local args = { ... }
+
+            if isWorkspaceRay then
+                if method == "Raycast" and typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
+                    local origin = args[1]
+                    local len = args[2].Magnitude
+                    local dir = targetPos - origin
+                    if dir.Magnitude > 0.001 then
+                        args[2] = dir.Unit * math.max(len, dir.Magnitude + 4)
+                        return oldNamecall(self, unpack(args))
+                    end
+                elseif (method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay") and typeof(args[1]) == "Ray" then
+                    local ray = args[1]
+                    local len = ray.Direction.Magnitude
+                    local dir = targetPos - ray.Origin
+                    if dir.Magnitude > 0.001 then
+                        args[1] = Ray.new(ray.Origin, dir.Unit * math.max(len, dir.Magnitude + 4))
+                        return oldNamecall(self, unpack(args))
+                    end
+                end
+            elseif isCombatRemote then
+                redirectRemoteArgs(args, targetPos, getOriginPosition())
+                return oldNamecall(self, unpack(args))
+            end
+
             return oldNamecall(self, ...)
         end))
     end)
@@ -692,13 +698,13 @@ local function playCinematicIntro(onFinish)
     sub.TextTransparency = 1
 
     task.spawn(function()
-        TweenService:Create(scale, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.0 }):Play()
-        TweenService:Create(title, TweenInfo.new(0.35), { TextTransparency = 0 }):Play()
-        TweenService:Create(sub, TweenInfo.new(0.35), { TextTransparency = 0 }):Play()
+        TweenService:Create(scale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.0 }):Play()
+        TweenService:Create(title, TweenInfo.new(0.3), { TextTransparency = 0 }):Play()
+        TweenService:Create(sub, TweenInfo.new(0.3), { TextTransparency = 0 }):Play()
 
         local elapsed = 0
-        while elapsed < 1.8 do
-            if elapsed >= 0.9 and uiReadyToOpen then
+        while elapsed < 1.5 do
+            if elapsed >= 0.8 and uiReadyToOpen then
                 break
             end
             task.wait(0.05)
@@ -717,14 +723,14 @@ task.spawn(function()
     end)
 end)
 
-task.delay(2.4, function()
+task.delay(2.0, function()
     introCompleted = true
     triggerUIOpen()
     forceShowMain()
 end)
 
 -- ============================================================
--- UI FRAMEWORK: LIQUID GLASS COMPACT (MOBILE OPTIMISED)
+-- UI FRAMEWORK: LIQUID GLASS COMPACT (MOBILE SMOOTH)
 -- ============================================================
 ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EtherealHub_UI"
@@ -748,7 +754,7 @@ local activeToast = nil
 local activeToastTimer = nil
 Notify = function(titleText, msgText, duration, force)
     if suspendSave and not force then return end
-    duration = duration or 2.2
+    duration = duration or 2.0
 
     if activeToastTimer then
         pcall(task.cancel, activeToastTimer)
@@ -882,10 +888,9 @@ rainContainer.Active = false
 rainContainer.ZIndex = 2
 Instance.new("UICorner", rainContainer).CornerRadius = UDim.new(0, 20)
 
--- Off by default for smooth mobile FPS; toggleable in Visuals
 local RainEnabled = false
-local MaxRainDrops = 10
-local RainPoolCapacity = 16
+local MaxRainDrops = 8
+local RainPoolCapacity = 12
 local rainPool = {}
 local dropTweens = {}
 local rainActive = false
@@ -916,7 +921,7 @@ local function animateDrop(dropIndex)
     local startX = math.random(1, 99) / 100
     local targetX = startX - (math.random(3, 8) / 100)
     local dropLen = math.random(12, 22)
-    local duration = math.random(5, 9) / 10
+    local duration = math.random(6, 10) / 10
 
     drop.Size = UDim2.new(0, 2, 0, dropLen)
     drop.Position = UDim2.new(startX, 0, -0.15, 0)
@@ -937,7 +942,7 @@ local function animateDrop(dropIndex)
     tw.Completed:Connect(function(playbackState)
         if playbackState == Enum.PlaybackState.Completed or playbackState == nil then
             if IsScriptRunning and Main.Visible and RainEnabled and dropIndex <= MaxRainDrops then
-                task.delay(0.05, function()
+                task.delay(0.08, function()
                     if IsScriptRunning and Main.Visible and RainEnabled and dropIndex <= MaxRainDrops then
                         animateDrop(dropIndex)
                     else
@@ -959,7 +964,7 @@ local function StartRainAnimation()
     rainActive = true
     local count = math.clamp(MaxRainDrops, 1, RainPoolCapacity)
     for i = 1, count do
-        task.delay((i - 1) * 0.08, function()
+        task.delay((i - 1) * 0.1, function()
             if rainActive and Main.Visible and RainEnabled and i <= MaxRainDrops then
                 animateDrop(i)
             end
@@ -1368,9 +1373,9 @@ local function BuildTabEntity(tabId, tabName, iconId, orderIndex)
     page.Name = tabId .. "Page"
     page.Size = UDim2.new(1, 0, 1, 0)
     page.BackgroundTransparency = 1
-    page.ScrollBarThickness = 5
+    page.ScrollBarThickness = 4
     page.ScrollBarImageColor3 = CurrentAccent
-    page.ScrollBarImageTransparency = 0.2
+    page.ScrollBarImageTransparency = 0.25
     page.AutomaticCanvasSize = Enum.AutomaticSize.None
     page.CanvasSize = UDim2.new(0, 0, 0, 400)
     page.ClipsDescendants = true
@@ -1536,12 +1541,6 @@ local function AddButton(parentCard, btnText, callback)
     btn.Selectable = true
     btn.ZIndex = 12
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-    local bStroke = Instance.new("UIStroke", btn)
-    bStroke.Color = CurrentAccent
-    bStroke.Thickness = 1
-    bStroke.Transparency = 0.5
-    RegisterThemeStroke(bStroke)
 
     ConnectButton(btn, function()
         if callback then pcall(callback) end
@@ -2029,7 +2028,7 @@ do
         RainEnabled = state
         if RainEnabled and Main.Visible then StartRainAnimation() else StopRainAnimation() end
     end)
-    AddSlider(visCard, "Raindrop Density", 4, 16, MaxRainDrops, 2, function(val)
+    AddSlider(visCard, "Raindrop Density", 4, 12, MaxRainDrops, 2, function(val)
         MaxRainDrops = val
         if RainEnabled and Main.Visible then StopRainAnimation(); StartRainAnimation() end
     end)
